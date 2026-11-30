@@ -522,7 +522,7 @@ def test_the_result_shows_the_table_above_the_tries_with_hoverable_ids(tmp_path)
     text = _flat(comp)
     assert "decoration" not in text and "hidden dependence" not in text
     for word in ("RECOMMENDATION", "NAMES", "#1 removed", "READING (ONE ASK)", "grounded",
-                 "unaffected", "untested",
+                 "unaffected", "no try about it yet", "stable",
                  "summary", "not about it: 1 of 1 stayed", "level -3", "the tries · 2",
                  "not measured — boom", "running the edited scene: removed tanker_1"):
         assert word in text, word

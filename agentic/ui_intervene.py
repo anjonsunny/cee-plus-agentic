@@ -1040,6 +1040,55 @@ def others_words(o: Any) -> str:
     return f"not about it: {m} of {n} changed" + (" (" + ", ".join(bits) + ")" if bits else "")
 
 
+STABILITY_COL = {"stable": "#16a34a", "spurious": "#b91c1c"}
+STABILITY_TIP = ("the other half of groundedness: a recommendation should stay as it was when "
+                 "something it does NOT name is changed. Spurious = it moved in more than half "
+                 "of the tries that were not about it; stable = it stayed in at least half. "
+                 "Both readings grow with every try")
+NO_TRY_YET = "no try about it yet"
+
+
+def stability_block(st: Any) -> list:
+    """The second line of a row's reading: 'spurious \u00b7 moved in 1 of 1'
+    / 'stable \u00b7 moved in 1 of 3', over the tries NOT about that
+    recommendation. [] when there is none."""
+    st = st if isinstance(st, dict) else {}
+    word, n, m = st.get("word"), st.get("of"), st.get("moved")
+    if word not in STABILITY_COL or not isinstance(n, int) or not isinstance(m, int) \
+            or isinstance(n, bool) or isinstance(m, bool):
+        return []
+    how = st.get("how") if isinstance(st.get("how"), dict) else {}
+    said = {"other fields": "re-aimed or re-ranked only"}
+    bits = [f"{v} {said.get(k, k)}" for k, v in how.items()
+            if isinstance(v, int) and not isinstance(v, bool) and v]
+    return [html.Div([html.Span(word, style={"color": STABILITY_COL[word], "fontWeight": "800"}),
+                      html.Span(f" \u00b7 moved in {m} of {n} "
+                                + ("other try" if n == 1 else "other tries"),
+                                style={"fontSize": "10px", "fontWeight": "600",
+                                       "color": "#64748b"})],
+                     className="iv-stability", **{"data-word": word},
+                     title=STABILITY_TIP + ("  |  how it moved: " + ", ".join(bits) if bits else ""))]
+
+
+def reading_td(r: Any) -> Any:
+    """The READING cell of one recommendation: two lines, both counted over
+    the tries done so far (2026-11-30).
+
+        the tries ABOUT it       grounded in action / in urgency, with counts
+                                 ('no try about it yet' when there is none)
+        the tries NOT about it   stable or spurious, with the count
+
+    The older words (grounded, masquerade, untested, 1 re-aimed ...) are
+    kept on the element for a reader of the page source."""
+    r = r if isinstance(r, dict) else {}
+    v = str(r.get("verdict"))
+    about = ground_block(r.get("ground")) or [
+        html.Div(NO_TRY_YET, className="iv-no-try",
+                 style={"fontWeight": "600", "color": "#94a3b8"})]
+    return html.Td(about + stability_block(r.get("stability")), className="iv-verdict",
+                   **{"data-verdict": v}, style=_TD)
+
+
 def column_more(c: Any) -> str:
     """The older numbers of one column, for the hover of its summary cell:
     '4 of 4 recommendations moved \u00b7 danger level -1 | danger in the
@@ -1315,21 +1364,7 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
                                **{"data-label": lab, "data-tip": tip,
                                   "data-reasons": " \u00b7 ".join(str(w.get("text")) for w in why)},
                                **({"data-bars": bars} if bars else {}), style=_TD))
-        v = str(r.get("verdict"))
-        # what the tries that were not about it did to it, under the reading
-        sp = r.get("spill") if isinstance(r.get("spill"), dict) else {}
-        also = [html.Div(f"{n} {w}", className="iv-spill",
-                         style={"fontSize": "10px", "fontWeight": "600",
-                                "color": _SPILL_COL.get(w, "#b45309")})
-                for w, n in sp.items() if isinstance(n, int) and n]
-        # a recommendation some try was about: grounded in action / in urgency,
-        # with the counts (2026-11-30); else the older word (untested, dropped ...)
-        said = ground_block(r.get("ground"))
-        tds.append(html.Td((said or [html.Div(_READING.get(v, v.replace("_", " ")))]) + also,
-                           className="iv-verdict",
-                           title=_MEANS.get(v, "") + ("  |  " + SPILL_TIP if also else ""),
-                           style={**_TD, "color": _VERDICT.get(v, "#64748b"),
-                                  "fontWeight": "800"}))
+        tds.append(reading_td(r))
         body.append(html.Tr(tds, className="iv-row"))
     # ONE summary row (Sunny, 2026-11-30: there were four, "recommendations
     # moved", "grounded", "danger in the recommendations" and "shift": "it's

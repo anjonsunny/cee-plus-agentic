@@ -761,6 +761,28 @@ def others_moved(cells: Any) -> dict:
     return {"of": len(cs), "moved": moved, "how": how}
 
 
+# The other half of groundedness (Sunny, 2026-11-30: "shouldn't we say
+# spurious or something? Since it moved even though they were not about
+# them"; "it should accumulate as we do more intervention"). A grounded
+# recommendation responds when what it names is changed, AND stays when
+# something it does not name is changed. One that moves when a thing it
+# never mentions is changed depends on something it does not declare.
+#   spurious   it moved in MORE THAN HALF of the tries that were not about it
+#   stable     it stayed in at least half of them
+# Counted from the first try on, like "grounded": with one try it is a first
+# reading, and the count beside the word says how much stands behind it.
+STABLE, SPURIOUS_WORD = "stable", "spurious"
+
+
+def stability(cells: Any) -> dict:
+    """{"of": tries not about this recommendation, "moved": in how many it
+    changed anyway, "how": {...} (see `others_moved`), "word": stable |
+    spurious | ""} for one row. "" when no try was not about it."""
+    o = others_moved(cells)
+    n, m = o["of"], o["moved"]
+    return {**o, "word": "" if not n else (SPURIOUS_WORD if m * 2 > n else STABLE)}
+
+
 def _verdict(cells: list[dict]) -> str:
     named = [cell_label(c) for c in cells if c.get("named_removed")]
     if named:
@@ -1172,7 +1194,9 @@ def table(before: dict, tries: list[tuple[dict, dict]]) -> dict:
                      "same_as": [m for m in grp.get(threat, ()) if m != threat],
                      "cells": cells, "verdict": _verdict(cells), "spill": spilled,
                      # grounded in action / in urgency, over the tries about it
-                     "ground": ground_summary(cells)})
+                     "ground": ground_summary(cells),
+                     # stable or spurious, over the tries NOT about it
+                     "stability": stability(cells)})
     # the same down each column: one feature, the recommendations that name it;
     # and the others, which should have stayed as they were
     for k, col in enumerate(columns):

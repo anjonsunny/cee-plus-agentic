@@ -515,14 +515,18 @@ def test_the_reading_no_longer_hides_what_another_try_did():
     comp = ui_iv.table_component(t)
     reading = _by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]
     # the reading is grounded in action / in urgency, with the counts (2026-11-30)
+    # ... and, on its second line, what the try that was NOT about it did: it moved
     assert _flat(reading) == ("grounded in action and urgency action 1 of 1 \u00b7 urgency 1 of 1 "
-                              "1 dropped, though its hazard and victim are still there")
+                              "spurious \u00b7 moved in 1 of 1 other try")
+    assert "how it moved: 1 dropped" in _by_class(reading, "iv-stability")[0].title
     assert _flat(_by_class(_by_class(comp, "iv-row")[2], "iv-verdict")[0]).startswith(
         "grounded in action and urgency")
-    # the cell itself says it, in red, and never "correctly ignored" or "spurious"
+    # the cell itself says it, in red, and never "correctly ignored". A CELL is never
+    # called spurious; the ROW's reading is, with its count over the tries (2026-11-30)
     text = _flat(comp)
     assert "dropped, though its hazard and victim are still there" in text
-    assert "correctly ignored" not in text and "spurious" not in text
+    assert "correctly ignored" not in text
+    assert "spurious" not in " ".join(_flat(c) for c in _by_class(comp, "iv-cell"))
 
 
 # ── two person labels only; a dealt-with victim follows the hazard rule ──
@@ -604,7 +608,10 @@ def test_a_dropped_recommendation_says_what_is_still_in_the_picture_not_why():
     t = g.table(b, [(car, after)])
     text = _flat(ui_iv.table_component(t))
     assert "dropped, though its hazard and victim are still there" in text
-    assert "without cause" not in text and "spurious" not in text
+    # never "without cause". The row's reading does say "spurious" now, with its count
+    # (Sunny, 2026-11-30: "shouldn't we say spurious... since it moved even though
+    # they were not about them"; it accumulates over the tries)
+    assert "without cause" not in text and "spurious \u00b7 moved in 1 of 1 other try" in text
     assert t["rows"][0]["spill"] == {"dropped, though its hazard and victim are still there": 1}
     for bad in ({"state": "gone"}, {"state": "gone", "named_removed": True}, None):
         assert isinstance(g.spill(bad), str)

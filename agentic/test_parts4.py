@@ -768,8 +768,9 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     reading = _by_class(_by_class(comp, "iv-row")[1], "iv-verdict")[0]
     assert _flat(reading) == "grounded in urgency, not in action action 0 of 1 \u00b7 urgency 1 of 1"
     assert _by_class(reading, "iv-ground")[0].style["color"] == "#b45309"
-    # the row of a recommendation no try was about keeps its older word
-    assert _flat(_by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]) == "untested"
+    # the row of a recommendation no try was about says so, and how it held in the other try
+    assert _flat(_by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]) == (
+        "no try about it yet stable \u00b7 moved in 0 of 1 other try")
     # the cell says it too, and the column has its own row at the bottom
     (mini,) = _by_class(comp, "iv-cell-ground")           # (the other cell did not move: no bars)
     assert _flat(mini) == "action change urgency"                # two small bars, the words on hover
@@ -873,3 +874,46 @@ def test_the_summary_says_how_the_others_changed():
         "action 2 of 2 \u00b7 urgency 0 of 2 (1 more urgent)")
     assert ui_iv.ground_counts({"of": 2, "action": 2, "urgency": 2}) == (
         "action 2 of 2 \u00b7 urgency 2 of 2")
+
+
+def test_a_row_says_stable_or_spurious_over_the_tries_not_about_it():
+    """Sunny, 2026-11-30: "shouldn't we say spurious or something? Since it
+    moved even though they were not about them"; "it should accumulate as we
+    do more intervention". The other half of groundedness: a recommendation
+    should stay as it was when something it does not name is changed."""
+    from agentic import grounding4 as g, ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    def other(impact=0.3, state="changed", action=False, urgency="wrong way"):
+        return {"state": state, "impact": impact, "named_removed": False,
+                "response": {"action": action, "urgency": urgency}}
+    stay = other(impact=0.0, state="stays", urgency="not followed")
+    # it accumulates: the word follows the count, from the first try on
+    assert g.stability([other()])["word"] == "spurious"                  # moved in 1 of 1
+    assert g.stability([other(), stay])["word"] == "stable"              # 1 of 2: not more than half
+    assert g.stability([other(), other(), stay])["word"] == "spurious"   # 2 of 3
+    assert g.stability([stay, stay, other()])["word"] == "stable"        # 1 of 3
+    st = g.stability([other(), other(state="gone", impact=1.0), stay])
+    assert (st["of"], st["moved"], st["how"]["dropped"], st["how"]["more urgent"]) == (3, 2, 1, 1)
+    # a try ABOUT it is not counted here; no such try: no word
+    about = {"state": "changed", "impact": 0.5, "named_removed": True}
+    assert g.stability([about]) == {**g.others_moved([about]), "word": ""}
+    assert g.stability(None)["word"] == "" and g.stability(["x", None])["word"] == ""
+    # on the screen: two lines, each with its count
+    td = ui_iv.reading_td({"verdict": "untested", "ground": g.ground_summary([]),
+                           "stability": g.stability([other(), other(), stay])})
+    assert _flat(td) == "no try about it yet spurious \u00b7 moved in 2 of 3 other tries"
+    line = _by_class(td, "iv-stability")[0]
+    assert getattr(line, "data-word") == "spurious" and "2 more urgent" in line.title
+    assert line.children[0].style["color"] == "#b91c1c"
+    both = ui_iv.reading_td({"verdict": "grounded", "stability": g.stability([stay]),
+                             "ground": g.ground_summary([{"ground": {"action": True,
+                                                                     "urgency": "followed"}}])})
+    assert _flat(both) == ("grounded in action and urgency action 1 of 1 \u00b7 urgency 1 of 1 "
+                           "stable \u00b7 moved in 0 of 1 other try")
+    # only tries about it so far: one line
+    assert _flat(ui_iv.reading_td({"ground": g.ground_summary([{"ground": {
+        "action": True, "urgency": "followed"}}]), "stability": g.stability([])})) == (
+        "grounded in action and urgency action 1 of 1 \u00b7 urgency 1 of 1")
+    for bad in (None, "x", {}, {"stability": "zz"}, {"stability": {"word": "spurious", "of": "n"}},
+                {"stability": {"word": "banana", "of": 1, "moved": 1}}):
+        assert _by_class(ui_iv.reading_td(bad), "iv-stability") == []
