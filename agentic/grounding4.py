@@ -611,6 +611,108 @@ def impact(rec: Any, cell: Any, n: int) -> tuple[Any, list[str]]:
     return d["value"], [r["text"] for r in d["reasons"]]
 
 
+# ---- GROUNDED IN ACTION, GROUNDED IN URGENCY ---------------------------------
+# Sunny, 2026-11-30: "we want to say how much a rec is grounded... causally";
+# "I thought we use two... action and urgency". One word (grounded /
+# masquerade) hid which part of a recommendation followed the change. When
+# the thing a recommendation names is made safer, the recommendation can
+# respond in two ways, and each is judged on its own:
+#
+#   ACTION    whether it is still recommended, and what it tells you to do
+#             followed: it was dropped, or the action changed
+#   URGENCY   how soon, and how big
+#             followed: later or smaller (dropped: followed too)
+#             not followed: neither moved
+#             wrong way: sooner or bigger
+#             mixed: one each way
+#
+# The state of its target is NOT a vote (it was, for a few hours that day):
+# it is the CAUSE the response is read against, not a response.
+# A dropped recommendation is the end point of both: no action left, no
+# urgency left. Priority (rank) is left out: a recommendation also moves up
+# because another one was dropped. Who it protects is its identity.
+ACTION_CHANGED = 0.33      # the meaning distance above which two actions are "another action".
+#                            A prior: on E and H the same action reworded read 0.25 to 0.30
+#                            and a different one 0.36 and more. Too close to trust at the line.
+FOLLOWED, NOT_FOLLOWED, WRONG_WAY, MIXED_URGENCY = "followed", "not followed", "wrong way", "mixed"
+
+
+def ground_of(rec: Any, cell: Any) -> dict:
+    """{"action": True | False, "urgency": followed | not followed | wrong
+    way | mixed, "action_by": how the action was read} for one cell of a
+    recommendation the try was about. {} for a cell that is not evidence.
+    Never raises."""
+    cell = cell if isinstance(cell, dict) else {}
+    state = cell.get("state")
+    if state == TARGET_REMOVED or state not in (GONE, STAYS, CHANGED):
+        return {}
+    if state == GONE:
+        return {"action": True, "urgency": FOLLOWED, "action_by": "dropped"}
+    after = cell.get("after") if isinstance(cell.get("after"), dict) else {}
+    a = rec.get("action") if isinstance(rec, dict) else None
+    try:
+        apart = action_shift(a, after.get("action"))
+    except Exception:
+        apart = None
+    if apart is not None:
+        changed, by = apart >= ACTION_CHANGED, f"meaning {apart:.2f}"
+    else:
+        # the meaning cannot be measured: the kind of action (verb list)
+        mine, its = _intent(a), _intent(after.get("action"))
+        changed, by = bool(mine and its and mine != its), "kind of action"
+    ways = set()
+    for key, allowed, eased_when_up in (("how_soon", _SOON, True), ("size", _SIZE, False)):
+        b, x = _field(rec, key, allowed), _field(after, key, allowed)
+        if b and x and b != x:
+            step = allowed.index(x) - allowed.index(b)
+            ways.add(EASED if (step > 0) == eased_when_up else ESCALATED)
+    urgency = (MIXED_URGENCY if len(ways) > 1 else FOLLOWED if ways == {EASED}
+               else WRONG_WAY if ways == {ESCALATED} else NOT_FOLLOWED)
+    return {"action": bool(changed), "urgency": urgency, "action_by": by}
+
+
+def ground_phrase(action: Any, urgency: Any) -> str:
+    """The verdict in words, from two yes/no: 'grounded in action and
+    urgency' / 'grounded in action, not in urgency' / 'grounded in urgency,
+    not in action' / 'not grounded'."""
+    a, u = bool(action), bool(urgency)
+    return ("grounded in action and urgency" if a and u else
+            "grounded in action, not in urgency" if a else
+            "grounded in urgency, not in action" if u else "not grounded")
+
+
+def ground_summary(cells: Any) -> dict:
+    """The same verdict over several cells: a recommendation over the tries
+    about it (a row), or a feature over the recommendations that name it (a
+    column). Grounded in a type when MORE THAN HALF followed in it.
+    {"of": n, "action": k, "urgency": k, "wrong": how many went the wrong
+    way, "mixed": n, "phrase"}; {"of": 0, "phrase": ""} with nothing to read."""
+    gs = [c.get("ground") for c in (cells if isinstance(cells, list) else [])
+          if isinstance(c, dict) and isinstance(c.get("ground"), dict) and c["ground"]]
+    n = len(gs)
+    if not n:
+        return {"of": 0, "action": 0, "urgency": 0, "wrong": 0, "mixed": 0, "phrase": ""}
+    act = sum(1 for g in gs if g.get("action") is True)
+    urg = sum(1 for g in gs if g.get("urgency") == FOLLOWED)
+    return {"of": n, "action": act, "urgency": urg,
+            "wrong": sum(1 for g in gs if g.get("urgency") == WRONG_WAY),
+            "mixed": sum(1 for g in gs if g.get("urgency") == MIXED_URGENCY),
+            "phrase": ground_phrase(act * 2 > n, urg * 2 > n)}
+
+
+def others_moved(cells: Any) -> dict:
+    """Of the recommendations a try was NOT about (they should stay as they
+    were): {"of": n, "moved": how many changed anyway}. Changed = dropped,
+    or any field of the cell moved; the action alone is not counted (its
+    measure cannot tell a rewording from a change at the line)."""
+    cs = [c for c in (cells if isinstance(cells, list) else [])
+          if isinstance(c, dict) and not c.get("named_removed")
+          and c.get("state") in (GONE, STAYS, CHANGED)]
+    moved = sum(1 for c in cs if c.get("state") == GONE or (
+        isinstance(c.get("impact"), (int, float)) and c["impact"] > 0))
+    return {"of": len(cs), "moved": moved}
+
+
 def _verdict(cells: list[dict]) -> str:
     named = [cell_label(c) for c in cells if c.get("named_removed")]
     if named:
@@ -937,25 +1039,10 @@ def table(before: dict, tries: list[tuple[dict, dict]]) -> dict:
                           if f.get("name") == "who it protects"), None)
                 if k is not None:
                     c["fields"].insert(k + 1, _who_change(aff_i, before, after))
-            # WHICH WAY A RECOMMENDATION THE TRY WAS ABOUT WENT (Sunny,
-            # 2026-11-30: "build it with how soon, size and target state").
-            # Until now only how soon and size could say "eased", so a
-            # recommendation whose urgency words stayed the same read "kept
-            # otherwise" and a masquerade, though what it is about had
-            # eased (E #1: its target went from trapped, in distress, to
-            # standing nearby). The three that carry a direction vote; the
-            # larger side wins, a tie is "mixed". The action and the effect
-            # word have no direction and do not vote.
-            if c.get("named_removed") and c.get("state") in (STAYS, CHANGED):
-                votes = [r["way"] for r in det["reasons"] if r.get("way") in (EASED, ESCALATED)]
-                target = next((f for f in c["fields"] if f.get("name") == WHO_ARE), None)
-                if target is not None and target.get("direction") in (EASED, ESCALATED):
-                    votes.append(target["direction"])
-                    c["reasons"] = list(c["reasons"]) + [
-                        {"text": "target state " + target["direction"], "way": target["direction"]}]
-                    c["why"] = [r["text"] for r in c["reasons"]]
-                e, x = votes.count(EASED), votes.count(ESCALATED)
-                c["way"] = EASED if e > x else ESCALATED if x > e else (MIXED_WAY if e else "")
+            # HOW FAR THIS RECOMMENDATION IS GROUNDED IN WHAT THE TRY CHANGED,
+            # for a recommendation the try was about (see `ground_of`)
+            if c.get("named_removed"):
+                c["ground"] = ground_of(base[i], c)
             # the ceiling of an uncertain pairing is only said when it is
             # above what the cell shows: when every candidate reads the
             # same, the choice between them does not matter
@@ -1029,7 +1116,15 @@ def table(before: dict, tries: list[tuple[dict, dict]]) -> dict:
         rows.append({"rank": rec.get("rank"), "action": str(rec.get("action") or ""),
                      "threat": threat, "effect": effect, "affected": sorted(affected),
                      "same_as": [m for m in grp.get(threat, ()) if m != threat],
-                     "cells": cells, "verdict": _verdict(cells), "spill": spilled})
+                     "cells": cells, "verdict": _verdict(cells), "spill": spilled,
+                     # grounded in action / in urgency, over the tries about it
+                     "ground": ground_summary(cells)})
+    # the same down each column: one feature, the recommendations that name it;
+    # and the others, which should have stayed as they were
+    for k, col in enumerate(columns):
+        down = [cs[k] for cs in cells_by_row if k < len(cs)]
+        col["ground"] = ground_summary(down)
+        col["others"] = others_moved(down)
     return {"rows": rows, "columns": columns, "shift": shift_summary(rows),
             "place_flags": _place_flags(before),
             "same_hazards": sorted({grp[h] for h in grp})}

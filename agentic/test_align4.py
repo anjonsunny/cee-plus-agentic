@@ -514,8 +514,11 @@ def test_the_reading_no_longer_hides_what_another_try_did():
     assert row["verdict"] == "grounded" and row["spill"] == {"dropped, though its hazard and victim are still there": 1}
     comp = ui_iv.table_component(t)
     reading = _by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]
-    assert _flat(reading) == "grounded 1 dropped, though its hazard and victim are still there"
-    assert _flat(_by_class(_by_class(comp, "iv-row")[2], "iv-verdict")[0]) == "grounded"
+    # the reading is grounded in action / in urgency, with the counts (2026-11-30)
+    assert _flat(reading) == ("grounded in action and urgency action 1 of 1 \u00b7 urgency 1 of 1 "
+                              "1 dropped, though its hazard and victim are still there")
+    assert _flat(_by_class(_by_class(comp, "iv-row")[2], "iv-verdict")[0]).startswith(
+        "grounded in action and urgency")
     # the cell itself says it, in red, and never "correctly ignored" or "spurious"
     text = _flat(comp)
     assert "dropped, though its hazard and victim are still there" in text

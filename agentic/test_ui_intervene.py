@@ -940,7 +940,8 @@ def test_a_cell_says_what_happened_to_the_advice_then_the_label():
     by = {_flat(r).split()[0]: _flat(_by_class(r, "iv-cell")) for r in rows}
     assert by["#1"] == "unaffected"                       # the uneventful cell, said quietly
     # compact: a bar with its number, one word, the small reasons
-    assert by["#2"] == "kept, though its hazard was removed"      # masquerade is not quiet
+    # masquerade is not quiet; and it is grounded in neither action nor urgency
+    assert by["#2"] == "kept, though its hazard was removed not grounded"
     # it now protects one thing more: a small change, by how much (not a flat 0.40)
     assert by["#3"] == "0.17 unaffected 1 of 1 targets kept, 1 new"
     assert by["#4"] == "1.00 dropped, though its hazard and victim are still there"
@@ -1516,7 +1517,8 @@ def test_gone_spurious_and_target_removed_still_exist_when_the_hazard_has_no_adv
     assert t["columns"][0]["of"] == 4                     # every row counts in a victim try
     comp = ui_iv.table_component(t)
     cells = {_flat(r).split()[0]: _flat(_by_class(r, "iv-cell")) for r in _by_class(comp, "iv-row")}
-    assert cells["#3"] == "1.00 dropped"                  # the try was about it
+    # the try was about it: dropped is the end point of both types
+    assert cells["#3"] == "1.00 dropped grounded in action and urgency"
     assert cells["#2"] == "1.00 dropped, though its hazard and victim are still there"    # the try was not
     # a HAZARD try: advice whose only target was the removed hazard is bookkeeping
     before = _res(["fire_1", "spill_1", "man_1"],

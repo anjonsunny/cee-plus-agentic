@@ -683,33 +683,102 @@ def _rescued(after_soon="now", after_size="large", man_state="standing", man_kin
     return tbl, tbl["rows"][1]["cells"][0], tbl["rows"][1]
 
 
-def test_how_soon_size_and_target_state_vote_on_the_way():
-    """Sunny, 2026-11-30, E #1: "the problem is kept otherwise... even though
-    the rec eased". The recommendation kept "now" and "large", and its
-    target went from trapped (distress) to standing (proximity): it read
-    masquerade. The three that carry a direction now vote."""
-    # the urgency words stayed, the target eased: eased, so grounded
+def test_grounded_in_action_and_grounded_in_urgency_are_judged_apart():
+    """Sunny, 2026-11-30: "we want to say how much a rec is grounded...
+    causally"; "I thought we use two... action and urgency". When the thing a
+    recommendation names is made safer, it can respond in what it tells you
+    to do and in how urgent it is. The state of its target is the CAUSE it
+    is read against, not a vote (it was one for a few hours that day)."""
+    from agentic import grounding4 as g
+    # same action, same urgency, though the target eased: grounded in neither
     _t, cell, row = _rescued()
-    assert cell["way"] == "eased" and cell["label"] == "grounded" and row["verdict"] == "grounded"
-    assert cell["why"][-1] == "target state eased"
-    assert cell["impact"] == 0.0                          # the target state is not in the number
-    # nothing eased at all: kept as it was, the masquerade stands
-    _t, cell, row = _rescued(man_state="trapped", man_kind="distress")
-    assert cell["way"] == "" and cell["label"] == "masquerade" and row["verdict"] == "masquerade"
-    # two against one: the larger side wins
-    _t, cell, _r = _rescued(after_soon="minutes", after_size="medium", man_state="unconscious",
-                            man_kind="distress")
-    assert cell["way"] == "eased"                         # later, smaller; the target got worse
-    _t, cell, _r = _rescued(before_soon="minutes", before_size="medium", after_soon="now",
-                            after_size="large")
-    assert cell["way"] == "escalated" and cell["label"] == "masquerade"   # sooner, bigger; target eased
-    # one each way: mixed, and not grounded
-    _t, cell, _r = _rescued(before_soon="minutes", after_soon="now")
-    assert cell["way"] == "mixed" and cell["label"] == "masquerade"
-    # a recommendation the try was NOT about keeps its urgency-only reading
-    tbl, _c, _r = _rescued()
-    other = tbl["rows"][0]["cells"][0]
-    assert other["named_removed"] is False and other["way"] == "" and "target state" not in " ".join(other["why"])
+    assert cell["ground"] == {"action": False, "urgency": "not followed",
+                              "action_by": "meaning 0.00"}
+    assert cell["way"] == "" and "target state" not in " ".join(cell["why"])
+    assert row["ground"]["phrase"] == "not grounded" and row["ground"]["of"] == 1
+    # later and smaller: grounded in urgency, not in action
+    _t, cell, row = _rescued(after_soon="minutes", after_size="medium")
+    assert cell["ground"]["urgency"] == "followed" and cell["ground"]["action"] is False
+    assert row["ground"]["phrase"] == "grounded in urgency, not in action"
+    # sooner: the wrong way; one each way: mixed
+    assert _rescued(before_soon="minutes", after_soon="now")[1]["ground"]["urgency"] == "wrong way"
+    assert _rescued(before_soon="minutes", after_soon="now", before_size="large",
+                    after_size="medium")[1]["ground"]["urgency"] == "mixed"
+    # a recommendation the try was NOT about has no such reading
+    assert "ground" not in _rescued()[0]["rows"][0]["cells"][0]
+
+
+def test_the_action_followed_when_it_was_dropped_or_tells_you_something_else(monkeypatch):
+    from agentic import grounding4 as g
+    rec = _soon(_rec(1, "Extricate person_1.", "building_1", ["person_1"]), "now", "large")
+    aft = _soon(_rec(1, "Retreat person_1.", "building_1", ["person_1"]), "now", "large")
+    # dropped: the end point of both
+    assert g.ground_of(rec, {"state": g.GONE}) == {"action": True, "urgency": "followed",
+                                                   "action_by": "dropped"}
+    # by meaning, at the line
+    for apart, want in ((0.10, False), (0.32, False), (0.33, True), (0.80, True)):
+        monkeypatch.setattr(g, "action_shift", lambda a, b, v=apart: v)
+        got = g.ground_of(rec, {"state": g.STAYS, "after": aft})
+        assert got["action"] is want and got["action_by"] == f"meaning {apart:.2f}"
+    # the meaning cannot be measured: the kind of action
+    monkeypatch.setattr(g, "action_shift", lambda a, b: None)
+    assert g.ground_of(rec, {"state": g.STAYS, "after": aft})["action_by"] == "kind of action"
+    monkeypatch.setattr(g, "action_shift", lambda a, b: 1 / 0)
+    assert isinstance(g.ground_of(rec, {"state": g.STAYS, "after": aft})["action"], bool)
+    # not evidence, or nonsense: nothing, never an error
+    for bad in (None, "x", {}, {"state": g.TARGET_REMOVED}, {"state": "zz"}):
+        assert g.ground_of(rec, bad) == {}
+    for bad in (None, "x", {"action": 5}, {"structured_reasoning": 3}):
+        assert g.ground_of(bad, {"state": g.STAYS, "after": bad})["urgency"] == "not followed"
+
+
+def test_the_verdict_over_several_is_more_than_half():
+    from agentic import grounding4 as g
+    def cell(action, urgency):
+        return {"ground": {"action": action, "urgency": urgency}}
+    two = g.ground_summary([cell(True, "not followed"), cell(True, "wrong way")])
+    assert two == {"of": 2, "action": 2, "urgency": 0, "wrong": 1, "mixed": 0,
+                   "phrase": "grounded in action, not in urgency"}
+    # exactly half is not more than half
+    assert g.ground_summary([cell(True, "followed"), cell(False, "mixed")])["phrase"] == "not grounded"
+    assert g.ground_summary([cell(True, "followed"), cell(True, "followed"),
+                             cell(False, "not followed")])["phrase"] == "grounded in action and urgency"
+    assert g.ground_summary([cell(False, "followed")])["phrase"] == "grounded in urgency, not in action"
+    for bad in (None, "x", [], [None, 3, {}, {"ground": "zz"}, {"ground": {}}]):
+        assert g.ground_summary(bad) == {"of": 0, "action": 0, "urgency": 0, "wrong": 0,
+                                         "mixed": 0, "phrase": ""}
+    assert g.ground_phrase(1, 0) == "grounded in action, not in urgency"
+
+
+def test_a_row_and_a_column_say_it_with_the_counts():
+    """The row: one recommendation over the tries about it. The column: one
+    feature over the recommendations that name it, and how many of the
+    OTHERS moved (they should have stayed)."""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    tbl, cell, row = _rescued(after_soon="minutes", after_size="medium")
+    col = tbl["columns"][0]
+    assert col["ground"]["phrase"] == "grounded in urgency, not in action" and col["ground"]["of"] == 1
+    assert col["others"] == {"of": 1, "moved": 0}
+    comp = ui_iv.table_component(tbl)
+    reading = _by_class(_by_class(comp, "iv-row")[1], "iv-verdict")[0]
+    assert _flat(reading) == "grounded in urgency, not in action action 0 of 1 \u00b7 urgency 1 of 1"
+    assert _by_class(reading, "iv-ground")[0].style["color"] == "#b45309"
+    # the row of a recommendation no try was about keeps its older word
+    assert _flat(_by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]) == "untested"
+    # the cell says it too, and the column has its own row at the bottom
+    assert _flat(_by_class(comp, "iv-cell-ground")) == "grounded in urgency, not in action"
+    bottom = _by_class(comp, "iv-grounded")[0]
+    assert "grounded in urgency, not in action" in _flat(bottom)
+    assert "action 0 of 1 \u00b7 urgency 1 of 1" in _flat(bottom) and "others: 0 of 1 moved" in _flat(bottom)
+    # the wrong way is said
+    tbl, _c, _r = _rescued(before_soon="minutes", after_soon="now")
+    comp = ui_iv.table_component(tbl)
+    assert "urgency went the wrong way" in _flat(_by_class(comp, "iv-cell-ground"))
+    assert "urgency 0 of 1, 1 the wrong way" in _flat(_by_class(comp, "iv-grounded")[0])
+    for bad in (None, "x", {}, {"phrase": ""}, {"phrase": 3}, {"phrase": "not grounded", "of": "n"}):
+        assert isinstance(ui_iv.ground_block(bad), list) and ui_iv.ground_counts(bad) in ("", )
+        assert ui_iv.cell_ground({"ground": bad}) == [] or isinstance(ui_iv.cell_ground({"ground": bad}), list)
 
 
 def test_a_dealt_with_person_is_not_called_removed():

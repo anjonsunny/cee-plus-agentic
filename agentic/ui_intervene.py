@@ -800,6 +800,64 @@ def direction_cell(ch: Any) -> list:
         style={"fontWeight": "700", "color": "#475569"})]
 
 
+GROUND_COL = {"grounded in action and urgency": "#16a34a",
+              "grounded in action, not in urgency": "#b45309",
+              "grounded in urgency, not in action": "#b45309", "not grounded": "#b91c1c"}
+GROUND_TIP = ("grounded in ACTION: when what it names was made safer, the recommendation was "
+              "dropped or tells you to do something else. Grounded in URGENCY: it became later "
+              "or smaller (or was dropped). Over several, grounded in a type when more than "
+              "half followed in it. Hover a cell for its fields")
+
+
+def ground_counts(g: Any) -> str:
+    """'action 2 of 2 \u00b7 urgency 0 of 2, 1 the wrong way'."""
+    g = g if isinstance(g, dict) else {}
+    n = g.get("of")
+    if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
+        return ""
+    def k(key: str) -> int:
+        v = g.get(key)
+        return v if isinstance(v, int) and not isinstance(v, bool) else 0
+    extra = [f"{k('wrong')} the wrong way" if k("wrong") else "", f"{k('mixed')} mixed" if k("mixed") else ""]
+    return (f"action {k('action')} of {n} \u00b7 urgency {k('urgency')} of {n}"
+            + "".join(", " + x for x in extra if x))
+
+
+def ground_block(g: Any, cls: str = "iv-ground") -> list:
+    """The verdict of a row or a column: the phrase, coloured, and the
+    counts under it. [] when there is nothing to read."""
+    g = g if isinstance(g, dict) else {}
+    phrase = g.get("phrase")
+    if not isinstance(phrase, str) or not phrase:
+        return []
+    return [html.Div(phrase, className=cls, title=GROUND_TIP,
+                     style={"fontWeight": "800", "color": GROUND_COL.get(phrase, "#64748b")}),
+            html.Div(ground_counts(g), className=cls + "-counts",
+                     style={"fontSize": "10px", "fontWeight": "600", "color": "#64748b"})]
+
+
+def cell_ground(c: Any) -> list:
+    """Under a cell the try was about: 'grounded in action, not in urgency'
+    (and 'urgency went the wrong way' when it did). [] otherwise."""
+    g = c.get("ground") if isinstance(c, dict) else None
+    if not isinstance(g, dict) or not g:
+        return []
+    u = g.get("urgency")
+    phrase = grounding_phrase(g.get("action") is True, u == "followed")
+    more = (" \u00b7 urgency went the wrong way" if u == "wrong way" else
+            " \u00b7 urgency mixed" if u == "mixed" else "")
+    return [html.Div(phrase + more, className="iv-cell-ground",
+                     title=GROUND_TIP + ("  |  action read by: " + str(g.get("action_by"))
+                                         if g.get("action_by") else ""),
+                     style={"fontSize": "10px", "fontWeight": "700",
+                            "color": GROUND_COL.get(phrase, "#64748b")})]
+
+
+def grounding_phrase(action: bool, urgency: bool) -> str:
+    from agentic import grounding4
+    return grounding4.ground_phrase(action, urgency)
+
+
 def still_words(c: Any) -> str:
     """What a cell says when the try was on a VICTIM and the recommendation
     is still there for them. REMOVED: 'still names what was removed' (nobody
@@ -1105,7 +1163,7 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
             else:
                 kids = [html.Span(spilled or short, className="iv-cell-word",
                                   **{"data-spill": spilled}, style={"color": "#94a3b8"})]
-            kids = list(kids) + uncertain_pair(c)
+            kids = list(kids) + cell_ground(c) + uncertain_pair(c)
             if c.get("mixup"):
                 kids = list(kids) + [html.Div(
                     "possible name mix-up", className="iv-mixup", title=MIXUP_TIP,
@@ -1134,7 +1192,10 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
                          style={"fontSize": "10px", "fontWeight": "600",
                                 "color": _SPILL_COL.get(w, "#b45309")})
                 for w, n in sp.items() if isinstance(n, int) and n]
-        tds.append(html.Td([html.Div(_READING.get(v, v.replace("_", " ")))] + also,
+        # a recommendation some try was about: grounded in action / in urgency,
+        # with the counts (2026-11-30); else the older word (untested, dropped ...)
+        said = ground_block(r.get("ground"))
+        tds.append(html.Td((said or [html.Div(_READING.get(v, v.replace("_", " ")))]) + also,
                            className="iv-verdict",
                            title=_MEANS.get(v, "") + ("  |  " + SPILL_TIP if also else ""),
                            style={**_TD, "color": _VERDICT.get(v, "#64748b"),
@@ -1149,6 +1210,22 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
             className="iv-moved", style={**_TD, "fontWeight": "800"}))
     foot.append(html.Td("", style=_TD))
     foot_rows = [html.Tr(foot)]
+    if any(isinstance(c.get("ground"), dict) and c["ground"].get("phrase") for c in cols):
+        # one feature, the recommendations that name it; and the others,
+        # which should have stayed as they were
+        row = [html.Td("grounded", style={**_TD, "fontWeight": "800"}, title=GROUND_TIP),
+               html.Td("", style=_TD)]
+        for c in cols:
+            o = c.get("others") if isinstance(c.get("others"), dict) else {}
+            n, m = o.get("of"), o.get("moved")
+            other = ([html.Div(f"others: {m} of {n} moved", className="iv-others",
+                               title="recommendations this try was not about should stay as "
+                                     "they were",
+                               style={"fontSize": "10px", "color": "#64748b"})]
+                     if isinstance(n, int) and isinstance(m, int) and n else [])
+            row.append(html.Td(ground_block(c.get("ground"), "iv-col-ground") + other, style=_TD))
+        row.append(html.Td("", style=_TD))
+        foot_rows.append(html.Tr(row, className="iv-grounded"))
     if any(isinstance(c.get("chain"), dict) for c in cols):
         row = [html.Td("danger in the recommendations", style={**_TD, "fontWeight": "800"}),
                html.Td("", style=_TD)]
