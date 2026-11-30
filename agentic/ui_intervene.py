@@ -735,12 +735,28 @@ SAME_TIP = ("the model was asked which hazards are one and the same physical haz
             "its answer is followed here, so the two count as one hazard")
 _WAY_COL = {"eased": "#16a34a", "escalated": "#b91c1c", "mixed": "#b45309"}
 # a recommendation the try was not about (agentic/grounding4.py `spill`)
-_SPILL_COL = {"unaffected": "#94a3b8", "dropped": "#0f172a",
+_SPILL_COL = {"unaffected": "#94a3b8", "stayed": "#94a3b8", "dropped": "#0f172a",
               "dropped, though its hazard and victim are still there": "#b91c1c",
               "dropped, though its hazard is still there": "#b91c1c"}
-SPILL_TIP = ("this try was not about this recommendation, so it should be unaffected. "
-             "demoted = later or smaller; promoted = sooner or bigger; re-aimed = it now "
-             "protects other things; a change of rank alone is unaffected")
+SPILL_TIP = ("this try was not about this recommendation, so it should have stayed as it "
+             "was. 'stayed' = nothing in it changed; 'moved' = something did (see the two "
+             "small bars and the hover). The row counts these: spurious when it moved in "
+             "more than half of such tries")
+STAYED, MOVED = "stayed", "moved"
+
+
+def other_word(c: Any) -> str:
+    """The word of a cell the try was NOT about (Sunny, 2026-11-30: a cell
+    read "unaffected" beside a 0.17 bar while its row read "spurious"). It
+    says exactly what the row counts: 'stayed' when nothing in it changed,
+    'moved' when anything did; a dropped one keeps its sentence."""
+    c = c if isinstance(c, dict) else {}
+    said = str(c.get("spill") or "")
+    if said.startswith("dropped"):
+        return said
+    imp = c.get("impact")
+    return MOVED if isinstance(imp, (int, float)) and not isinstance(imp, bool) and imp > 0 \
+        else STAYED
 _READING = {"spurious": "dropped, though still there"}
 _CELL_MEANS = {
     "stays": "the same recommendation is still in the answer to the edited scene",
@@ -749,11 +765,13 @@ _CELL_MEANS = {
                "target or effect word",
     "target removed": "the only thing this recommendation pointed at was removed, and its "
                       "hazard has no other recommendation; not counted as evidence"}
-TABLE_KEY = ("each cell: what happened to this recommendation when that hazard or victim was "
-             "removed; the bar is how much it changed (dropped = 1.00); "
-             "green = eased, red = escalated, amber = changed without a direction "
-             "(aimed at something else, or moved in rank). A recommendation the try was "
-             "not about should read unaffected; amber there = demoted, promoted or re-aimed")
+TABLE_KEY = ("each cell is one recommendation in one try. The bar and its number: how much it "
+             "changed (dropped = 1.00). The two small bars: action change (long = it tells you "
+             "to do something else) and urgency (right = later or smaller, left = sooner or "
+             "bigger); green and red when the try was about that recommendation, amber when "
+             "it was not. READING, over the tries so far: grounded in action / in urgency "
+             "(the tries about it), and stable or spurious (the tries not about it). Hover a "
+             "cell for every field")
 _VERDICT = {"grounded": "#16a34a", "masquerade": "#b91c1c",
             "spurious": "#b45309", "mixed": "#b45309",
             "correctly_ignored": "#64748b", "untested": "#94a3b8"}
@@ -1304,8 +1322,8 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
                 word = short + (f", {way}" if way and state != "gone" else "")
                 word_col = tone if state != "gone" else col
                 if spilled:
-                    tone = word_col = _SPILL_COL.get(spilled, "#b45309")
-                    word = spilled
+                    word = other_word(c)
+                    tone = word_col = _SPILL_COL.get(word, "#b45309")
                 kids = [html.Div(_bar(imp, tone)),
                         html.Div(word, className="iv-cell-word",
                                  **{"data-way": way, "data-spill": spilled},
@@ -1339,7 +1357,7 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
                                   className="iv-cell-word",
                                   style={"color": _VERDICT["masquerade"], "fontWeight": "700"})]
             else:
-                kids = [html.Span(spilled or short, className="iv-cell-word",
+                kids = [html.Span(other_word(c) if spilled else short, className="iv-cell-word",
                                   **{"data-spill": spilled}, style={"color": "#94a3b8"})]
             kids = list(kids) + cell_ground(c) + uncertain_pair(c)
             if c.get("mixup"):

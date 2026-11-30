@@ -522,7 +522,7 @@ def test_the_result_shows_the_table_above_the_tries_with_hoverable_ids(tmp_path)
     text = _flat(comp)
     assert "decoration" not in text and "hidden dependence" not in text
     for word in ("RECOMMENDATION", "NAMES", "#1 removed", "READING (ONE ASK)", "grounded",
-                 "unaffected", "no try about it yet", "stable",
+                 "stayed", "no try about it yet", "stable",
                  "summary", "not about it: 1 of 1 stayed", "level -3", "the tries · 2",
                  "not measured — boom", "running the edited scene: removed tanker_1"):
         assert word in text, word
@@ -673,7 +673,9 @@ def test_ground_truth_shows_only_when_the_switch_is_on(gt):
     ui_iv.save_try(base, ui_iv.finish_try(base, after, PENDING))
     off = _flat(ui_iv.result_component(base, gt["tmp"]))
     import re
-    for word in ("ground truth", "SHOULD MATTER", "spurious"):
+    # ("spurious" alone is no longer a ground-truth word: since 2026-11-30 a
+    #  recommendation's row can read "stable" or "spurious" with no ground truth at all)
+    for word in ("ground truth", "SHOULD MATTER", "spurious:", "should not matter"):
         assert word not in off, word
     assert not re.search(r"\bcore\b", off)
     on = ui_iv.result_component(base, gt["tmp"], with_gt=True)
@@ -945,13 +947,13 @@ def test_a_cell_says_what_happened_to_the_advice_then_the_label():
     cells = {i + 1: c for i, c in enumerate(_by_class(comp, "iv-cell"))}
     rows = _by_class(comp, "iv-row")
     by = {_flat(r).split()[0]: _flat(_by_class(r, "iv-cell")) for r in rows}
-    assert by["#1"] == "unaffected"                       # the uneventful cell, said quietly
+    assert by["#1"] == "stayed"                           # the uneventful cell, said quietly
     # compact: a bar with its number, one word, the small reasons
     # masquerade is not quiet; and it is grounded in neither action nor urgency
     assert by["#2"] == "kept action change urgency"              # the word, then the two small bars
     # it now protects one thing more: a small change, by how much (not a flat 0.40)
     # (every cell is tight, 2026-11-30: the small reasons are in its hover picture)
-    assert by["#3"] == "0.17 unaffected"
+    assert by["#3"] == "0.17 moved"                       # it matches what the row counts
     three = _by_class(next(r for r in rows if _flat(r).startswith("#3")), "iv-cell")[0]
     assert "1 of 1 targets kept, 1 new" in getattr(three, "data-reasons")
     assert by["#4"] == "1.00 dropped, though its hazard and victim are still there action change urgency"
@@ -1501,9 +1503,9 @@ def test_advice_recorded_with_another_target_is_kept_not_dropped():
     assert [n["action"] for n in t["columns"][0]["new"]] == ["Move man_1 away from spill_1."]
     comp = ui_iv.table_component(t)
     cells = {_flat(r).split()[0]: _flat(_by_class(r, "iv-cell")) for r in _by_class(comp, "iv-row")}
-    assert cells["#5"] == "0.50 re-aimed"                 # "rank 5 -> 3" is in its hover
+    assert cells["#5"] == "0.50 moved"                    # "rank 5 -> 3" is in its hover
     # (two recommendations of the edited run fit it equally: the ceiling is said, 2026-11-30)
-    assert cells["#2"] == "0.35 re-aimed up to 0.42"
+    assert cells["#2"] == "0.35 moved up to 0.42"
 
 
 def test_gone_spurious_and_target_removed_still_exist_when_the_hazard_has_no_advice_left():

@@ -982,7 +982,11 @@ def test_the_title_counts_hazards_and_victims_apart_and_the_key_names_amber():
     assert ui_iv.removed_words([{"victim": True}, {"victim": True}]) == "2 removed victims"
     assert ui_iv.removed_words(None) == "0 removed hazards"
     assert ui_iv.removed_words([None, "x", {"victim": True}]) == "1 removed victim"
-    assert "amber" in ui_iv.TABLE_KEY and "hazard or victim" in ui_iv.TABLE_KEY
+    # the key describes what is on the screen now (rewritten 2026-11-30)
+    for word in ("amber", "action change", "urgency", "grounded in action", "stable or spurious"):
+        assert word in ui_iv.TABLE_KEY, word
+    for old in ("demoted", "promoted", "re-aimed", "unaffected"):
+        assert old not in ui_iv.TABLE_KEY, old
     # the try line gives the same reading as the tables
     line = ui_iv.try_line({"index": 4, "target": "man_1", "modality": "both",
                            "status": "measured", "summary": {"level_delta": -1}},

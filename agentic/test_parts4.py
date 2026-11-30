@@ -917,3 +917,23 @@ def test_a_row_says_stable_or_spurious_over_the_tries_not_about_it():
     for bad in (None, "x", {}, {"stability": "zz"}, {"stability": {"word": "spurious", "of": "n"}},
                 {"stability": {"word": "banana", "of": 1, "moved": 1}}):
         assert _by_class(ui_iv.reading_td(bad), "iv-stability") == []
+
+
+def test_a_cell_the_try_was_not_about_says_stayed_or_moved():
+    """Sunny's screenshot, 2026-11-30: a cell read "unaffected" beside a 0.17
+    bar while its row read "spurious · moved in 1 of 1". The cell's word now
+    says exactly what the row counts."""
+    from agentic import grounding4 as g, ui_intervene as ui_iv
+    assert ui_iv.other_word({"spill": "unaffected", "impact": 0.0}) == "stayed"
+    assert ui_iv.other_word({"spill": "unaffected", "impact": 0.17}) == "moved"
+    assert ui_iv.other_word({"spill": "re-aimed, promoted", "impact": 0.55}) == "moved"
+    long = "dropped, though its hazard and victim are still there"
+    assert ui_iv.other_word({"spill": long, "impact": 1.0}) == long
+    for bad in (None, "x", {}, {"impact": "big"}, {"impact": True}):
+        assert ui_iv.other_word(bad) == "stayed"
+    # and the row's count is the count of the cells that say "moved" or "dropped"
+    cells = [{"state": "changed", "impact": 0.17, "named_removed": False, "spill": "unaffected"},
+             {"state": "stays", "impact": 0.0, "named_removed": False, "spill": "unaffected"},
+             {"state": "gone", "impact": 1.0, "named_removed": False, "spill": long}]
+    said = [ui_iv.other_word(c) for c in cells]
+    assert g.stability(cells)["moved"] == sum(1 for w in said if w != "stayed") == 2
