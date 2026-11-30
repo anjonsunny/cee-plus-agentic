@@ -1051,6 +1051,12 @@ def table(before: dict, tries: list[tuple[dict, dict]]) -> dict:
             # for a recommendation the try was about (see `ground_of`)
             if c.get("named_removed"):
                 c["ground"] = ground_of(base[i], c)
+            else:
+                # a recommendation the try was NOT about: the same two
+                # readings, for the two small bars of its cell. Not a
+                # verdict (it should simply have stayed as it was), so it
+                # is kept apart from "ground" and never counted as one.
+                c["response"] = ground_of(base[i], c)
             # the ceiling of an uncertain pairing is only said when it is
             # above what the cell shows: when every candidate reads the
             # same, the choice between them does not matter

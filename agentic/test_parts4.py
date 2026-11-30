@@ -768,7 +768,7 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     # the row of a recommendation no try was about keeps its older word
     assert _flat(_by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]) == "untested"
     # the cell says it too, and the column has its own row at the bottom
-    mini = _by_class(comp, "iv-cell-ground")[0]
+    (mini,) = _by_class(comp, "iv-cell-ground")           # (the other cell did not move: no bars)
     assert _flat(mini) == "action urgency"                # two small bars, the words on hover
     assert getattr(mini, "data-phrase") == "grounded in urgency, not in action"
     assert mini.title == "grounded in urgency, not in action"
