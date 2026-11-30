@@ -1979,6 +1979,7 @@ def test_the_action_measure_never_raises_and_reads_the_same_text_as_zero(monkeyp
             return 0.4321
     monkeypatch.setattr(g.iv4, "_frozen", lambda: Fake())
     monkeypatch.setattr(g, "_ACTION_CACHE", {})
+    monkeypatch.setattr(g, "_local_model", lambda: True)      # (the model is on this machine)
     assert g.action_shift("Rescue him.", "Move him back.") == 0.432
     assert g.action_shift("Rescue him.", "Move him back.") == 0.432 and len(calls) == 1   # kept
 
@@ -1992,3 +1993,41 @@ def test_the_action_measure_never_raises_and_reads_the_same_text_as_zero(monkeyp
         monkeypatch.setattr(g.iv4, "_frozen", lambda v=odd: type("F", (), {
             "rec_semantic_shift": lambda self, x, y: v})())
         assert g.action_shift("A b.", "C d.") is None
+
+
+def test_the_action_measure_never_waits_on_the_network(monkeypatch):
+    """2026-11-30: the UI restarted, the sentence model was looked up on
+    huggingface.co, the site answered "too many requests", and the first
+    page waited about 45 seconds ("it's not loading when I choose a
+    re-run"). The model is read from this machine only; when it is not
+    there, the action is not measured."""
+    from agentic import grounding4 as g
+    calls = []
+
+    class Fake:
+        _ST_MODEL = None
+
+        def rec_semantic_shift(self, x, y):
+            calls.append("asked")
+            return 0.4
+    fake = Fake()
+    monkeypatch.setattr(g.iv4, "_frozen", lambda: fake)
+    monkeypatch.setattr(g, "_ACTION_CACHE", {})
+    # switched off (as in the tests), or not on this machine: not measured, nothing asked
+    monkeypatch.setattr(g, "_ST_STATE", {"tried": False, "ok": False})
+    monkeypatch.setenv("CEE_DISABLE_SEMANTIC", "1")
+    assert g.action_shift("Rescue him.", "Move him back.") is None and calls == []
+    assert g._ST_STATE == {"tried": True, "ok": False}
+    # it is tried ONCE per process, not at every cell
+    monkeypatch.delenv("CEE_DISABLE_SEMANTIC")
+    assert g.action_shift("Rescue her.", "Move her back.") is None and calls == []
+    # already loaded by something else in this process: used as it is
+    monkeypatch.setattr(g, "_ST_STATE", {"tried": False, "ok": False})
+    fake._ST_MODEL = object()
+    assert g.action_shift("Rescue them.", "Move them back.") == 0.4 and calls == ["asked"]
+    # the same text needs no model at all
+    monkeypatch.setattr(g, "_ST_STATE", {"tried": True, "ok": False})
+    assert g.action_shift("Go.", "Go.") == 0.0
+    # the loader is asked for local files only
+    import inspect
+    assert "local_files_only=True" in inspect.getsource(g._local_model)

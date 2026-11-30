@@ -27,6 +27,7 @@ counts come later.
 """
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from agentic import intervention4 as iv4, parts4, same4
@@ -452,6 +453,36 @@ EASED, ESCALATED, MIXED_WAY = "eased", "escalated", "mixed"
 
 
 _ACTION_CACHE: dict[tuple[str, str], Any] = {}
+_ST_STATE = {"tried": False, "ok": False}
+
+
+def _local_model() -> bool:
+    """Load the sentence model from THIS machine only, once, and hand it to
+    the frozen arm's measure. True when it is ready.
+
+    The frozen arm loads it by name, and that asks huggingface.co about the
+    files every time the process starts. The UI restarts on every code
+    change; on 2026-11-30 the site answered "too many requests" and each
+    restart then waited about 45 seconds in retries before the first page
+    could be drawn ("it's not loading when I choose a re-run"). A table on
+    the screen must never wait on the network: when the model is not stored
+    locally, the action is simply not measured."""
+    if _ST_STATE["tried"]:
+        return _ST_STATE["ok"]
+    _ST_STATE["tried"] = True
+    try:
+        iv = iv4._frozen()
+        if getattr(iv, "_ST_MODEL", None) is None:
+            if os.environ.get("CEE_DISABLE_SEMANTIC"):
+                return False
+            os.environ.setdefault("USE_TF", "0")
+            os.environ.setdefault("TRANSFORMERS_NO_ADVISORY_WARNINGS", "1")
+            from sentence_transformers import SentenceTransformer
+            iv._ST_MODEL = SentenceTransformer("all-MiniLM-L6-v2", local_files_only=True)
+        _ST_STATE["ok"] = True
+    except Exception:
+        _ST_STATE["ok"] = False
+    return _ST_STATE["ok"]
 
 
 def action_shift(before_action: Any, after_action: Any) -> Any:
@@ -477,6 +508,8 @@ def action_shift(before_action: Any, after_action: Any) -> Any:
     if a == b:
         return 0.0
     if (a, b) not in _ACTION_CACHE:
+        if not _local_model():
+            return None                       # not on this machine: never ask the network here
         try:
             v = iv4._frozen().rec_semantic_shift([{"action": a}], [{"action": b}])
         except Exception:
