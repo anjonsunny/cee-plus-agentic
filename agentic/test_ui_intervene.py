@@ -1938,28 +1938,25 @@ def test_the_action_is_a_field_of_the_cell_shown_and_not_counted(monkeypatch):
     monkeypatch.setattr(g, "action_shift", lambda a, b: 0.36)
     det = g.impact_detail(before, cell, 4)
     first = det["fields"][0]
-    assert (first["name"], first["size"], first["direction"]) == ("action", 0.36, "changed")
+    assert (first["name"], first["size"], first["direction"]) == ("action", 0.36, "another action")
     assert first["counted"] is False
     assert det["value"] == 0.0 and det["way"] == ""          # not counted, no direction
     data = json.loads(ui_iv.cell_bars(before["action"], {**cell, "fields": det["fields"],
                                                          "impact": det["value"]}))
     # just the bar and its number: no sentence under it (Sunny, 2026-11-25)
-    assert data["rows"][0] == {"name": "action", "size": 0.36, "direction": "changed",
+    assert data["rows"][0] == {"name": "action", "size": 0.36, "direction": "another action",
                                "was": "", "now": ""}
     assert data["top"] == ["before: Extricate person_1 from the window.",
                            "after: Retreat person_1 to a safe distance."]
-    # its direction is the recommendation's own, from how soon and size
-    def act_dir(**q):
+    # it has no direction, and borrows none: sooner or later is the how soon bar's to say
+    def act_field(apart, **q):
+        monkeypatch.setattr(g, "action_shift", lambda a, b: apart)
         aft = {**after, "structured_reasoning": {**after["structured_reasoning"], **q}}
-        return g.impact_detail(before, {"state": g.STAYS, "after": aft}, 4)["fields"][0]["direction"]
-    assert act_dir(how_soon="minutes") == "eased"                 # now -> minutes
-    assert act_dir(size="medium") == "eased"                      # large -> medium
-    before_later = {**before, "structured_reasoning": {**before["structured_reasoning"],
-                                                       "how_soon": "later"}}
-    assert g.impact_detail(before_later, cell, 4)["fields"][0]["direction"] == "escalated"   # later -> now
-    assert g.impact_detail({**before_later}, {"state": g.STAYS, "after": {
-        **after, "structured_reasoning": {**after["structured_reasoning"], "size": "small"}}}, 4
-    )["fields"][0]["direction"] == "changed"                      # one each way: no direction
+        return g.impact_detail(before, {"state": g.STAYS, "after": aft}, 4)["fields"][0]
+    assert act_field(0.36, how_soon="minutes")["direction"] == "another action"
+    assert act_field(0.18, how_soon="minutes")["direction"] == "same action"     # E #4: not "eased"
+    assert act_field(0.33)["direction"] == "another action"                      # at the line
+    assert act_field(0.18)["size"] == 0.18 and act_field(0.18)["signed"] == 0.0
     # the measure that cannot be read, or breaks, leaves the cell as it was
     monkeypatch.setattr(g, "action_shift", lambda a, b: None)
     assert "action" not in [f["name"] for f in g.impact_detail(before, cell, 4)["fields"]]

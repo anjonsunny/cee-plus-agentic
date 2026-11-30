@@ -531,8 +531,16 @@ def impact_detail(rec: Any, cell: Any, n: int) -> dict:
     except Exception:
         act = None
     if act is not None:
-        fields.append({**parts4.part("action", act, parts4.CHANGED), "before": "", "after": "",
-                       "counted": False})
+        # "another action" or "same action", by the same line the cell's small
+        # action bar uses. It has NO direction of its own, and none is
+        # borrowed (for a while it took the direction of how soon and size,
+        # and a recommendation with the same action, made sooner, read
+        # "action escalated" in the picture while its small bar said the
+        # action had not changed: E #4, 2026-11-30). Which way a
+        # recommendation went is the how soon and size bars below.
+        fields.append({"name": "action", "size": round(max(0.0, min(1.0, float(act))), 3),
+                       "direction": "another action" if act >= ACTION_CHANGED else "same action",
+                       "signed": 0.0, "before": "", "after": "", "counted": False})
     who_size = eff_size = 0.0
     if state == CHANGED:
         # by how much: losing one target of four is not losing all of them
@@ -595,12 +603,6 @@ def impact_detail(rec: Any, cell: Any, n: int) -> dict:
           sb or "?", sa or "?")
     ways = {r["way"] for r in reasons if r["way"]}
     way = MIXED_WAY if len(ways) > 1 else (ways.pop() if ways else "")
-    # The action bar says HOW MUCH (the embedding); its DIRECTION is the
-    # recommendation's own, read off how soon and size (Sunny, 2026-11-25:
-    # "embedding should show how much it changed... and then other feature
-    # should show direction"). Neither moved, or one each way: no direction.
-    if act is not None and way in (EASED, ESCALATED):
-        fields[0] = {**fields[0], **parts4.part("action", act, way)}
     return {"value": round(min(1.0, total), 3), "reasons": reasons, "way": way,
             "fields": fields}
 
