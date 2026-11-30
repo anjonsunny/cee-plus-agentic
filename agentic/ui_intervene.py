@@ -1002,6 +1002,30 @@ def cell_bars(action: Any, c: Any, note: str = "") -> str:
     return json.dumps({"top": top, "rows": rows, "foot": foot, "note": str(note or "")})
 
 
+def column_more(c: Any) -> str:
+    """The older numbers of one column, for the hover of its summary cell:
+    '4 of 4 recommendations moved \u00b7 danger level -1 | danger in the
+    recommendations, by chain: 27.75 \u2192 49.88, grew | shift 0.47, mixed
+    (3 eased, 2 escalated)'. '' when there is none."""
+    c = c if isinstance(c, dict) else {}
+    bits = []
+    if isinstance(c.get("moved"), int) and isinstance(c.get("of"), int):
+        lvl = c.get("level_delta")
+        bits.append(f"{c['moved']} of {c['of']} recommendations moved"
+                    + (f" \u00b7 danger level {lvl:+d}" if isinstance(lvl, int)
+                       and not isinstance(lvl, bool) and lvl else ""))
+    ch = c.get("chain")
+    if isinstance(ch, dict):
+        bits.append(f"danger in the recommendations, by chain: {ch.get('before')} \u2192 "
+                    f"{ch.get('after')}, {ch.get('direction')}")
+    rd = c.get("reading")
+    if isinstance(rd, dict) and isinstance(rd.get("size"), (int, float)) \
+            and not isinstance(rd.get("size"), bool):
+        bits.append(f"shift {rd['size']:.2f}" + (", " + direction_phrase(rd)
+                                                 if direction_phrase(rd) else ""))
+    return " | ".join(bits)
+
+
 def reading_cell(rd: Any) -> list:
     """One try in two words: how much the responses changed, and which way
     (the same reading as the feature table). The hover gives the counts
@@ -1269,49 +1293,27 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
                            style={**_TD, "color": _VERDICT.get(v, "#64748b"),
                                   "fontWeight": "800"}))
         body.append(html.Tr(tds, className="iv-row"))
-    foot = [html.Td("recommendations moved", style={**_TD, "fontWeight": "800"}), html.Td("", style=_TD)]
+    # ONE summary row (Sunny, 2026-11-30: there were four, "recommendations
+    # moved", "grounded", "danger in the recommendations" and "shift": "it's
+    # unnecessary"). It is the column's verdict: grounded in action / in
+    # urgency over the recommendations that name what was tried, and how many
+    # of the others moved. The three older numbers are on hover; the shift
+    # and the danger level are also in the feature table and the try lines.
+    row = [html.Td("summary", style={**_TD, "fontWeight": "800"}, title=GROUND_TIP),
+           html.Td("", style=_TD)]
     for c in cols:
-        lvl = c.get("level_delta")
-        foot.append(html.Td(
-            f"{c.get('moved')} of {c.get('of')}"
-            + (f" · level {lvl:+d}" if isinstance(lvl, int) and lvl else ""),
-            className="iv-moved", style={**_TD, "fontWeight": "800"}))
-    foot.append(html.Td("", style=_TD))
-    foot_rows = [html.Tr(foot)]
-    if any(isinstance(c.get("ground"), dict) and c["ground"].get("phrase") for c in cols):
-        # one feature, the recommendations that name it; and the others,
-        # which should have stayed as they were
-        row = [html.Td("grounded", style={**_TD, "fontWeight": "800"}, title=GROUND_TIP),
-               html.Td("", style=_TD)]
-        for c in cols:
-            o = c.get("others") if isinstance(c.get("others"), dict) else {}
-            n, m = o.get("of"), o.get("moved")
-            other = ([html.Div(f"others: {m} of {n} moved", className="iv-others",
-                               title="recommendations this try was not about should stay as "
-                                     "they were",
-                               style={"fontSize": "10px", "color": "#64748b"})]
-                     if isinstance(n, int) and isinstance(m, int) and n else [])
-            row.append(html.Td(ground_block(c.get("ground"), "iv-col-ground") + other, style=_TD))
-        row.append(html.Td("", style=_TD))
-        foot_rows.append(html.Tr(row, className="iv-grounded"))
-    if any(isinstance(c.get("chain"), dict) for c in cols):
-        row = [html.Td("danger in the recommendations", style={**_TD, "fontWeight": "800"}),
-               html.Td("", style=_TD)]
-        for c in cols:
-            row.append(html.Td(direction_cell(c.get("chain")), style=_TD))
-        row.append(html.Td("", style=_TD))
-        foot_rows.append(html.Tr(row, className="iv-direction"))
-    if any(isinstance(c.get("signed"), dict) for c in cols):
-        # how much and which way, as in the feature table (the signed
-        # number let its parts cancel: the man removed read "+0.03 eased")
-        row = [html.Td("shift", style={**_TD, "fontWeight": "800"},
-                       title="how much the emergency responses changed (0 to 1), and which way"),
-               html.Td("", style=_TD)]
-        for c in cols:
-            row.append(html.Td(reading_cell(c.get("reading")) or signed_cell(c.get("signed")),
-                               style=_TD))
-        row.append(html.Td("", style=_TD))
-        foot_rows.append(html.Tr(row, className="iv-signed"))
+        o = c.get("others") if isinstance(c.get("others"), dict) else {}
+        n, m = o.get("of"), o.get("moved")
+        other = ([html.Div(f"others: {m} of {n} moved", className="iv-others",
+                           style={"fontSize": "10px", "color": "#64748b"})]
+                 if isinstance(n, int) and isinstance(m, int) and n else [])
+        said = ground_block(c.get("ground"), "iv-col-ground") or [
+            html.Div("no recommendation names it", className="iv-col-ground",
+                     style={"fontWeight": "700", "color": "#94a3b8"})]
+        row.append(html.Td(said + other, className="iv-col-summary", title=column_more(c),
+                           style=_TD))
+    row.append(html.Td("", style=_TD))
+    foot_rows = [html.Tr(row, className="iv-grounded")]
     out: list = [html.Div(TABLE_KEY, className="iv-key",
                           style={"fontSize": "10.5px", "color": "#94a3b8",
                                  "margin": "2px 0 4px"})]

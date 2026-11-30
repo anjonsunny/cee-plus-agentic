@@ -523,7 +523,7 @@ def test_the_result_shows_the_table_above_the_tries_with_hoverable_ids(tmp_path)
     assert "decoration" not in text and "hidden dependence" not in text
     for word in ("RECOMMENDATION", "NAMES", "#1 removed", "READING (ONE ASK)", "grounded",
                  "unaffected", "untested",
-                 "recommendations moved", "1 of 2", "level -3", "the tries · 2",
+                 "summary", "others: 0 of 1 moved", "level -3", "the tries · 2",
                  "not measured — boom", "running the edited scene: removed tanker_1"):
         assert word in text, word
     assert {"fire_1", "tanker_1", "man_1"} <= set(_oids(comp))
@@ -791,10 +791,14 @@ def test_the_table_shows_direction_by_chain(tmp_path):
     assert one["chain"]["direction"] == "eased"
     ui_iv.save_try(base, one)
     comp = ui_iv.result_component(base, tmp_path)
-    text = _flat(comp)
-    assert "danger in the recommendations" in text and "by chain:" in text
-    (cell,) = _by_class(comp, "iv-chain")
-    assert "eased" in _flat(cell) and "before:" in cell.title and "after:" in cell.title
+    # ONE summary row at the bottom (2026-11-30: there were four); the danger in the
+    # recommendations is in the hover of the column's summary cell
+    assert "danger in the recommendations" not in _flat(comp)
+    (col,) = _by_class(comp, "iv-col-summary")
+    assert "danger in the recommendations, by chain:" in col.title and ", eased" in col.title
+    assert "recommendations moved" in col.title and "shift 0." in col.title
+    (cell,) = ui_iv.direction_cell(one["chain"])
+    assert "eased" in _flat(cell)
     # the hover names the chain of an arrow that has one
     cell = ui_iv.direction_cell({"before": 15.0, "after": 13.0, "direction": "eased",
                                  "before_arrows": [{"source": "fire_1", "effect": "may_spread_to",
@@ -864,7 +868,10 @@ def test_the_table_shows_the_signed_shift(tmp_path):
     # the bottom row: how much and which way (the signed number let its
     # parts cancel: C_tanker, the man removed, read "+0.03 eased")
     assert "signed shift" not in _flat(comp)
-    (cell,) = _by_class(comp, "iv-signed-value")
+    assert _by_class(comp, "iv-signed-value") == []      # no "shift" row any more: one summary row
+    before, pairs = ui_iv.try_pairs(base, tmp_path, ui_iv.load_tries(base))
+    from agentic import declared4
+    (cell,) = ui_iv.reading_cell(declared4.try_reading(before, pairs[0]))
     assert _flat(cell).endswith("\u00b7 eased \u00b7 its recommendations dropped")
     assert cell.style["color"] == "#16a34a"
     assert "level:" in cell.title and "dropped" in cell.title
