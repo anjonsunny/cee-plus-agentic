@@ -1488,7 +1488,8 @@ def test_advice_recorded_with_another_target_is_kept_not_dropped():
     comp = ui_iv.table_component(t)
     cells = {_flat(r).split()[0]: _flat(_by_class(r, "iv-cell")) for r in _by_class(comp, "iv-row")}
     assert cells["#5"] == "0.50 re-aimed rank 5 \u2192 3"
-    assert cells["#2"] == "0.35 re-aimed"
+    # (two recommendations of the edited run fit it equally: the ceiling is said, 2026-11-30)
+    assert cells["#2"] == "0.35 re-aimed up to 0.42 \u00b7 uncertain pairing"
 
 
 def test_gone_spurious_and_target_removed_still_exist_when_the_hazard_has_no_advice_left():

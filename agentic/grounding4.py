@@ -259,40 +259,76 @@ def _match_column(base: list[dict], after_recs: list[dict], removed: set[str],
         cells[i] = {"state": state, "named_removed": quads[i][0] in removed,
                     "after": after_recs[j]["rec"], "after_quad": after_recs[j]["quad"]}
 
-    # THE CLOSEST PAIR FIRST, AND EACH AFTER-RECOMMENDATION ONCE (Sunny,
-    # 2026-11-25: "two rec use the same after rec... we just don't do it if
-    # it is already used"; "we have to make sure we consider the closest
-    # ones"). Every pair that names the same hazard is scored, the closest
-    # pair is given out first, and a recommendation that is taken is never
-    # given again. Before this the pairing went in four rounds and, inside
-    # a round, the first recommendation in the list won; one left without a
-    # partner could share one that was taken (E ui_3b05a27e: "extricate the
-    # man" and "move the officers back" both read as kept in "retreat all
-    # three").
-    #   closer = the very same hazard (before a "same hazard as" mate), then
-    #   more of the same things protected, then the same effect word, then
-    #   the closer action by meaning (the same kind of action when the
-    #   meaning cannot be measured), then the closer rank
-    def closeness(i: int, j: int) -> tuple:
-        _threat, effect, affected = quads[i]
+    # PAIR ON HAZARD AND TARGET, NOTHING ELSE; EACH AFTER-RECOMMENDATION ONCE.
+    #
+    # 2026-11-25 (Sunny): "two rec use the same after rec... we just don't
+    # do it if it is already used". Every pair that names the same hazard is
+    # scored, the best pair is given out first, and a recommendation that is
+    # taken is never given again.
+    #
+    # 2026-11-30 (Sunny): "if we take the closer ones aren't we minimizing
+    # the after intervention effect? What if the action changed so much that
+    # the distance between two actions is maximum". Right: the effect word,
+    # the action and the rank are what a try may CHANGE, so they must not
+    # help pick the partner, or the pairing itself pushes the measured
+    # change down. What makes two recommendations "the same one" is their
+    # IDENTITY only:
+    #     the very same hazard (before a "same hazard as" mate), then
+    #     more of the same targets (the things protected)
+    # Several candidates can tie on that. Then the true partner is not
+    # known, and the change the cell shows depends on the choice:
+    #     the CLOSEST of the tied ones is taken, so that a scene that did
+    #     not change reads zero (two recommendations about the same hazard
+    #     and target, written again, must pair each with itself);
+    #     the FARTHEST of them is kept beside it as the ceiling
+    #     (`impact_max`), and the cell is marked an uncertain pairing.
+    # A cell with one number is solid; one with a range is a guess between
+    # the two.
+    n_all = max(len(base), len(after_recs))
+
+    def identity(i: int, j: int) -> tuple:
+        _threat, _effect, affected = quads[i]
         left, now = affected - removed, after_recs[j]["quad"][2]
         union = left | now
         shared = len(left & now) / len(union) if union else 1.0
-        rec, aft = base[i], after_recs[j]["rec"]
-        try:
-            apart = action_shift(rec.get("action"), aft.get("action"))
-        except Exception:
-            apart = None
-        if apart is None:
-            mine = _intent(rec.get("action"))
-            apart = 0.0 if mine and _intent(aft.get("action")) == mine else 1.0
-        rb, ra = _rank(rec), _rank(aft)
-        gap = abs(rb - ra) if rb is not None and ra is not None else 99
-        # the very same hazard before one the model only called "the same
-        # hazard as" it (E: "clear rubble_1" was paired with "shore up
-        # building_1" while "cordon and clear rubble_1" was listed as new)
-        exact = 0 if after_recs[j].get("hazard", after_recs[j]["quad"][0]) == _quad(rec)[0] else 1
-        return (exact, -shared, 0 if after_recs[j]["quad"][1] == effect else 1, apart, gap, i, j)
+        exact = 0 if after_recs[j].get("hazard", after_recs[j]["quad"][0]) == _quad(base[i])[0] else 1
+        return (exact, -round(shared, 6))
+
+    def trial(i: int, j: int) -> dict:
+        """The cell row i would have with after-recommendation j."""
+        a = after_recs[j]
+        _threat, effect, affected = quads[i]
+        left, now = affected - removed, a["quad"][2]
+        union = left | now
+        return {"state": STAYS if same(i, a) else CHANGED, "after": a["rec"],
+                "effect_changed": a["quad"][1] != effect,
+                "targets_kept": len(left & now), "targets_before": len(left),
+                "targets_new": len(now - left),
+                "target_shift": round(1.0 - len(left & now) / len(union), 3) if union else 0.0}
+
+    _changes: dict[tuple[int, int], tuple] = {}
+
+    def change(i: int, j: int) -> tuple:
+        """(how much row i would read changed with j, how far the two
+        actions are apart): the order among candidates that tie on identity."""
+        if (i, j) not in _changes:
+            rec, aft = base[i], after_recs[j]["rec"]
+            try:
+                value = impact_detail(rec, trial(i, j), n_all)["value"] or 0.0
+            except Exception:
+                value = 1.0
+            try:
+                apart = action_shift(rec.get("action"), aft.get("action"))
+            except Exception:
+                apart = None
+            if apart is None:
+                mine = _intent(rec.get("action"))
+                apart = 0.0 if mine and _intent(aft.get("action")) == mine else 1.0
+            _changes[(i, j)] = (float(value), float(apart))
+        return _changes[(i, j)]
+
+    def closeness(i: int, j: int) -> tuple:
+        return (*identity(i, j), *change(i, j), i, j)
 
     def may_pair(i: int, j: int) -> bool:
         if after_recs[j]["quad"][0] != quads[i][0]:
@@ -311,6 +347,15 @@ def _match_column(base: list[dict], after_recs: list[dict], removed: set[str],
             # recommendation that names the removed hazard and now
             # protects other things is adjusted like any other
             take(i, j, STAYS if same(i, after_recs[j]) else CHANGED)
+            # every candidate that is as much "the same recommendation" as
+            # the one taken: with more than one, the pairing is a guess
+            ties = [k for k in range(len(after_recs))
+                    if may_pair(i, k) and identity(i, k) == identity(i, j)]
+            if len(ties) > 1:
+                far = max(ties, key=lambda k: (change(i, k), -k))
+                cells[i]["pair_of"] = len(ties)
+                cells[i]["impact_max"] = round(change(i, far)[0], 3)
+                cells[i]["pair_max_rank"] = _rank(after_recs[far]["rec"])
     # THE SAME VICTIM UNDER ANOTHER HAZARD WORD (B_pool ui_b3ada51c, Sunny,
     # 2026-11-20): before, "rescue the child" named the pool as its hazard;
     # after the edit the model named the child itself. No recommendation
@@ -890,6 +935,14 @@ def table(before: dict, tries: list[tuple[dict, dict]]) -> dict:
                           if f.get("name") == "who it protects"), None)
                 if k is not None:
                     c["fields"].insert(k + 1, _who_change(aff_i, before, after))
+            # the ceiling of an uncertain pairing is only said when it is
+            # above what the cell shows: when every candidate reads the
+            # same, the choice between them does not matter
+            mx = c.get("impact_max")
+            if not (isinstance(mx, (int, float)) and isinstance(c["impact"], (int, float))
+                    and mx > c["impact"] + 0.005):
+                for k in ("impact_max", "pair_of", "pair_max_rank"):
+                    c.pop(k, None)
             c["label"] = cell_label(c)            # after the way: a dealt-with hazard reads it
             # is what it names still in the edited picture? (for a dropped one)
             c["hazard_there"] = any(m in after_ids for m in (grp.get(t_i) or (t_i,)))

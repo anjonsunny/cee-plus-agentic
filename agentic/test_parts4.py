@@ -541,17 +541,90 @@ def test_the_very_same_hazard_is_closer_than_one_the_model_called_the_same():
     assert _paired(grounding4.table(b, [({"target": "person_1"}, a)]))[1] == (1, "stays")
 
 
-def test_pairing_reads_the_action_by_meaning_when_it_can(monkeypatch):
+def test_among_candidates_that_tie_the_action_by_meaning_only_breaks_what_is_left(monkeypatch):
+    """The partner is picked on hazard and target. Among those that tie, the
+    closest by the cell's own number; the action's meaning only when that
+    ties too."""
     from agentic import grounding4
-    b = _pair_scene([_rec(1, "Extricate person_1 from the window.", "building_1", ["person_1"])])
-    a = _pair_scene([_rec(1, "Shield person_1.", "building_1", ["person_1"]),
+    b = _pair_scene([_rec(2, "Extricate person_1 from the window.", "building_1", ["person_1"])])
+    a = _pair_scene([_rec(2, "Shield person_1.", "building_1", ["person_1"]),
                      _rec(2, "Pull person_1 out of the window.", "building_1", ["person_1"])])
     far = {"Shield person_1.": 0.8, "Pull person_1 out of the window.": 0.1}
     monkeypatch.setattr(grounding4, "action_shift", lambda x, y: far.get(y))
-    assert _paired(grounding4.table(b, [({"target": "road_1"}, a)]))[1] == (2, "stays")
+    tbl = grounding4.table(b, [({"target": "road_1"}, a)])
+    assert tbl["rows"][0]["cells"][0]["after"]["action"] == "Pull person_1 out of the window."
     # a measure that breaks falls back to the kind of action, and never raises
     monkeypatch.setattr(grounding4, "action_shift", lambda x, y: 1 / 0)
-    assert _paired(grounding4.table(b, [({"target": "road_1"}, a)]))[1][1] == "stays"
+    assert grounding4.table(b, [({"target": "road_1"}, a)])["rows"][0]["cells"][0]["state"] == "stays"
     for bad in (None, {}, {"recommendations": [None, 3, {"rank": "x"}, {"structured_reasoning": 4}]}):
         grounding4.table(b, [({"target": "road_1"}, bad)])
         grounding4.table(bad, [({"target": "road_1"}, b)])
+
+
+def _soon(rec, how_soon, size):
+    return {**rec, "structured_reasoning": {**rec["structured_reasoning"],
+                                            "how_soon": how_soon, "size": size}}
+
+
+def test_the_effect_and_the_action_do_not_pick_the_partner():
+    """Sunny, 2026-11-30: "if we take the closer ones aren't we minimizing
+    the after intervention effect? What if the action changed so much that
+    the distance between two actions is maximum... same for effect words".
+    The identity of a recommendation is its hazard and its targets. One that
+    kept both and changed its effect word is still that one, changed: it is
+    not passed over for a recommendation about OTHER targets that happens to
+    keep the word."""
+    from agentic import grounding4
+    b = _pair_scene([_rec(1, "Extricate person_1.", "building_1", ["person_1"], effect="traps")])
+    a = _pair_scene([_rec(1, "Close road_1.", "building_1", ["road_1"], effect="traps"),
+                     _rec(2, "Watch person_1.", "building_1", ["person_1"], effect="may_harm")])
+    cell = grounding4.table(b, [({"target": "officer_1"}, a)])["rows"][0]["cells"][0]
+    assert cell["after"]["action"] == "Watch person_1." and cell["effect_changed"] is True
+    assert "impact_max" not in cell                       # one candidate on identity: solid
+
+
+def test_a_scene_that_did_not_change_reads_zero_whatever_the_order():
+    """Why the FARTHEST candidate cannot be the reading: two recommendations
+    about the same hazard and target, written again, must each pair with
+    itself."""
+    from agentic import grounding4
+    one = _soon(_rec(1, "Evacuate person_1.", "building_1", ["person_1"]), "now", "large")
+    two = _soon(_rec(2, "Shield person_1.", "building_1", ["person_1"]), "later", "small")
+    b = _pair_scene([one, two])
+    for after in ([one, two], [two, one]):
+        tbl = grounding4.table(b, [({"target": "road_1"}, _pair_scene(after))])
+        cells = [r["cells"][0] for r in tbl["rows"]]
+        assert [c["impact"] for c in cells] == [0.0, 0.0]
+        assert [c["after"]["action"] for c in cells] == ["Evacuate person_1.", "Shield person_1."]
+        # ... and each says what the other pairing would have read: the ceiling
+        assert all(c["pair_of"] == 2 and c["impact_max"] > 0.3 for c in cells)
+
+
+def test_an_uncertain_pairing_shows_its_ceiling():
+    from agentic import grounding4, ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    import json
+    before = _soon(_rec(1, "Extricate person_1.", "building_1", ["person_1"]), "now", "large")
+    near = _soon(_rec(1, "Retreat person_1.", "building_1", ["person_1"]), "now", "large")
+    far = _soon(_rec(2, "Shore up building_1.", "building_1", ["person_1"]), "later", "small")
+    tbl = grounding4.table(_pair_scene([before]), [({"target": "road_1", "index": 1},
+                                                    _pair_scene([far, near]))])
+    cell = tbl["rows"][0]["cells"][0]
+    assert cell["after"]["action"] == "Retreat person_1." and cell["impact"] == 0.0   # the closest
+    assert cell["pair_of"] == 2 and cell["pair_max_rank"] == 2
+    assert cell["impact_max"] == pytest.approx(0.2 + 0.15 + 0.15, abs=0.002)        # soon, size, rank
+    comp = ui_iv.table_component(tbl)
+    assert _flat(_by_class(comp, "iv-pair-range")) == "up to 0.50 \u00b7 uncertain pairing"
+    td = _by_class(comp, "iv-cell")[0]
+    top = json.loads(getattr(td, "data-bars"))["top"]
+    assert top[-1].startswith("uncertain pairing: 2 recommendations of the edited run fit equally")
+    assert "(#2) the cell would read 0.50" in top[-1]
+    # one candidate, or candidates that all read the same: nothing is said
+    solid = grounding4.table(_pair_scene([before]), [({"target": "road_1"}, _pair_scene([near]))])
+    assert "impact_max" not in solid["rows"][0]["cells"][0]
+    twin = grounding4.table(_pair_scene([before]), [({"target": "road_1"}, _pair_scene(
+        [near, {**near, "action": "Retreat person_1 now."}]))])
+    assert "impact_max" not in twin["rows"][0]["cells"][0]
+    assert _by_class(ui_iv.table_component(solid), "iv-pair-range") == []
+    for bad in (None, "x", {}, {"impact_max": "big"}, {"impact_max": True}):
+        assert ui_iv.uncertain_pair(bad) == []

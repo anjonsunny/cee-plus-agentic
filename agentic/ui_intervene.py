@@ -800,6 +800,29 @@ def direction_cell(ch: Any) -> list:
         style={"fontWeight": "700", "color": "#475569"})]
 
 
+PAIR_TIP = ("which recommendation of the edited run this one became is not known: more than "
+            "one names the same hazard and the same targets. The cell shows the closest of "
+            "them (so a scene that did not change reads zero); 'up to' is what it would read "
+            "with the farthest. The truth lies between the two.")
+
+
+def _ceiling(c: Any) -> Any:
+    mx = c.get("impact_max") if isinstance(c, dict) else None
+    return mx if isinstance(mx, (int, float)) and not isinstance(mx, bool) else None
+
+
+def uncertain_pair(c: Any) -> list:
+    """'up to 0.43 \u00b7 uncertain pairing' under a cell whose partner was
+    picked among several that are equally "the same recommendation" (Sunny,
+    2026-11-30). [] for a solid pairing."""
+    mx = _ceiling(c)
+    if mx is None:
+        return []
+    return [html.Div(f"up to {mx:.2f} \u00b7 uncertain pairing", className="iv-pair-range",
+                     title=PAIR_TIP, style={"fontSize": "10px", "fontWeight": "700",
+                                            "color": "#7c3aed"})]
+
+
 CELL_WEIGHTS = ("the bar is these, each times its weight: who it protects or the effect 0.35 "
                 "\u00b7 how soon 0.20 \u00b7 size 0.15 \u00b7 rank 0.15 \u00b7 state of its "
                 "hazard 0.15")
@@ -836,6 +859,13 @@ def cell_bars(action: Any, c: Any, note: str = "") -> str:
              if isinstance(f, dict) and f.get("counted") is False]
     if extra and c.get("state") != "gone":
         foot += " \u00b7 shown, not counted: " + ", ".join(extra)
+    mx = _ceiling(c)
+    if mx is not None:
+        n, far = c.get("pair_of"), c.get("pair_max_rank")
+        top.append(f"uncertain pairing: {n if isinstance(n, int) else 'several'} recommendations "
+                   f"of the edited run fit equally; this is the closest. With the farthest"
+                   + (f" (#{far})" if isinstance(far, int) and not isinstance(far, bool) else "")
+                   + f" the cell would read {mx:.2f}")
     return json.dumps({"top": top, "rows": rows, "foot": foot, "note": str(note or "")})
 
 
@@ -1062,6 +1092,7 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
             else:
                 kids = [html.Span(spilled or short, className="iv-cell-word",
                                   **{"data-spill": spilled}, style={"color": "#94a3b8"})]
+            kids = list(kids) + uncertain_pair(c)
             if c.get("mixup"):
                 kids = list(kids) + [html.Div(
                     "possible name mix-up", className="iv-mixup", title=MIXUP_TIP,
