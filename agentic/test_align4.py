@@ -387,9 +387,12 @@ def test_the_older_renaming_does_not_undo_the_tracking():
     assert g.renames(b, al) == {}
     t = g.table(b, [({"index": 1, "target": "house_1", "kind": "dealt with"}, al)])
     assert t["columns"][0]["also_removed"] == ["smoke_1"]              # went with the house fire
-    # the recommendation about the house's smoke is gone; the one about the car's is new
-    assert t["rows"][1]["cells"][0]["state"] == "gone"
-    assert [n["structured_reasoning"]["threat"] for n in t["columns"][0]["new"]] == ["smoke_2"]
+    # the recommendation about the house's smoke is not "dropped": the same
+    # action for the same car is still there, now naming the car's smoke
+    # (2026-11-30: the same action kept under another hazard)
+    cell = t["rows"][1]["cells"][0]
+    assert cell["state"] == "changed" and cell["hazard_changed"] == "smoke_2"
+    assert t["columns"][0]["new"] == []
 
 
 # ── the table check on H, 2026-11-23: four mistakes and five plain words ──
@@ -663,10 +666,21 @@ def test_the_intended_state_is_compared_with_the_state_the_model_saw():
     e = g.edit_seen(*_seen_pair("intact"), one)
     assert (e["seen"], e["as_intended"], e["head"]) == (True, False, "edit seen, not as intended")
     assert e["text"].endswith("model saw: intact \u2717 changed, but not as intended")
-    # the old state: the model did not see the edit, so the try is not a fair test
+    # the old state word, on a thing that was DEALT WITH: that is not "the model did
+    # not see it" (a shored-up building is still "collapsed": E, 2026-11-30). The
+    # state word did not change; the model's own description is given, no verdict
     e = g.edit_seen(*_seen_pair("burning"), one)
-    assert (e["seen"], e["head"]) == (False, "edit not seen")
-    assert e["text"] == "intended: burnt \u00b7 model saw: still burning \u2717 not a fair test"
+    assert (e["seen"], e["head"]) == (False, "state unchanged")
+    assert e["text"].startswith("intended: burnt \u00b7 model saw: still burning")
+    assert "not a fair test" not in e["text"] and "read the description" in e["text"]
+    described = _seen_pair("burning")
+    described[1]["detected_objects"][0]["description"] = "a house with a scorched roof"
+    e = g.edit_seen(*described, one)
+    assert e["description"] == "a house with a scorched roof"
+    assert "it describes it as: a house with a scorched roof" in e["text"]
+    # a REMOVED thing that is still there, in the same state, was not seen
+    e = g.edit_seen(*_seen_pair("burning"), {**one, "kind": "removed"})
+    assert e["head"] == "edit not seen" and "not a fair test" in e["text"]
     # nothing was intended: only whether the state changed
     plain = {"target": "house_1", "kind": "dealt with"}
     e = g.edit_seen(*_seen_pair("burnt"), plain)
@@ -737,7 +751,7 @@ def test_the_form_asks_for_the_intended_state_and_the_result_is_shown_either_way
     t = g.table(b2, [({"index": 1, "target": "house_1", "kind": "dealt with",
                        "intended_state": "burnt"}, {**a2, "recommendations": []})])
     (mark,) = _by_class(ui_iv.table_component(t), "iv-edit-seen")
-    assert _flat(mark) == "edit not seen" and mark.style["color"] == "#b91c1c"
+    assert _flat(mark) == "state unchanged" and mark.style["color"] == "#b45309"
     assert ui_iv.state_of(None, "x") == "" and ui_iv.state_options()
 
 

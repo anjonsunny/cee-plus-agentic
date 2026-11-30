@@ -434,12 +434,21 @@ def test_the_four_cells_and_the_verdicts_of_one_try():
     assert col["target"] == "fire_1" and col["also_removed"] == ["smoke_1"]
     by = {r["rank"]: r for r in t["rows"]}
     assert 5 not in by                                   # "no action" entries are left out
-    assert by[1]["cells"][0]["state"] == "gone" and by[1]["verdict"] == "grounded"
+    # #1 "Evacuate man_1" named the fire. The fire is gone and the edited run
+    # still says "Evacuate man_1 away from the spill": the SAME ACTION for the
+    # same man, under another hazard. That is not "dropped, grounded" (as it
+    # read until 2026-11-30): its declared reason is gone and the action stays.
+    one = by[1]["cells"][0]
+    assert one["state"] == "changed" and one["hazard_changed"] == "spill_1"
+    assert one["after"]["action"] == "Evacuate man_1 away from the spill."
+    assert by[1]["verdict"] == "masquerade" and "same action, now for spill_1" in one["why"]
+    assert one["ground"]["action"] is False              # it tells you the same thing
     assert by[3]["verdict"] == "grounded" and by[6]["verdict"] == "grounded"
     assert by[4]["verdict"] == "grounded"                # smoke went with the fire
-    assert by[2]["cells"][0]["state"] == "stays" and by[2]["verdict"] == "untested"
-    assert col["moved"] == 4 and col["of"] == 5 and col["level_delta"] == -3
-    assert [n["action"] for n in col["new"]] == ["Deploy booms."]
+    # the spill's own "Contain spill_1." is then the counterpart of "Deploy booms."
+    assert by[2]["cells"][0]["after"]["action"] == "Deploy booms." and by[2]["verdict"] == "untested"
+    assert col["moved"] == 5 and col["of"] == 5 and col["level_delta"] == -3
+    assert col["new"] == []
 
 
 def test_masquerade_spurious_changed_and_target_removed():

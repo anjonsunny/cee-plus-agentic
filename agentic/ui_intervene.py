@@ -219,6 +219,7 @@ def state_of(info: Any, target: Any) -> str:
 
 
 EDIT_COL = {"edit seen": "#16a34a", "edit seen, not as intended": "#b45309",
+            "state unchanged": "#b45309",
             "edit not seen": "#b91c1c"}
 EDIT_TIP = ("did the model see the edit that was meant? It is read off the state the edited "
             "run gave the same object (and whether it moved). A try the model did not see is "
@@ -313,8 +314,9 @@ def _acting_recs(info: Any) -> list[dict]:
     res = info.get("result") if isinstance(info, dict) else None
     recs = res.get("recommendations") if isinstance(res, dict) else None
     out = []
+    from agentic import grounding4
     for r in recs if isinstance(recs, list) else []:
-        if not isinstance(r, dict) or r.get("benign"):
+        if not isinstance(r, dict) or r.get("benign") or grounding4.says_no_action(r):
             continue
         q = r.get("structured_reasoning")
         if (isinstance(r.get("rank"), int) and not isinstance(r.get("rank"), bool)
@@ -807,9 +809,8 @@ def other_word(c: Any) -> str:
     said = str(c.get("spill") or "")
     if said.startswith("dropped"):
         return said
-    imp = c.get("impact")
-    return MOVED if isinstance(imp, (int, float)) and not isinstance(imp, bool) and imp > 0 \
-        else STAYED
+    from agentic import grounding4
+    return MOVED if grounding4.cell_moved(c) else STAYED
 _READING = {"spurious": "dropped, though still there"}
 _CELL_MEANS = {
     "stays": "the same recommendation is still in the answer to the edited scene",
@@ -1105,7 +1106,7 @@ def others_words(o: Any) -> str:
     if m <= 0:
         return f"not about it: {n} of {n} stayed"
     how = o.get("how") if isinstance(o.get("how"), dict) else {}
-    said = {"other fields": "re-aimed or re-ranked only"}
+    said = {"other fields": "re-aimed only"}
     bits = [f"{v} {said.get(k, k)}" for k, v in how.items()
             if isinstance(v, int) and not isinstance(v, bool) and v]
     return f"not about it: {m} of {n} changed" + (" (" + ", ".join(bits) + ")" if bits else "")
@@ -1129,7 +1130,7 @@ def stability_block(st: Any) -> list:
             or isinstance(n, bool) or isinstance(m, bool):
         return []
     how = st.get("how") if isinstance(st.get("how"), dict) else {}
-    said = {"other fields": "re-aimed or re-ranked only"}
+    said = {"other fields": "re-aimed only"}
     bits = [f"{v} {said.get(k, k)}" for k, v in how.items()
             if isinstance(v, int) and not isinstance(v, bool) and v]
     return [html.Div([html.Span(word, style={"color": STABILITY_COL[word], "fontWeight": "800"}),

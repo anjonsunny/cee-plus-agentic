@@ -28,6 +28,7 @@ counts come later.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 from agentic import intervention4 as iv4, parts4, same4
@@ -83,11 +84,27 @@ def _quad(rec: dict) -> tuple[str, str, frozenset]:
                       if str(x).strip()))
 
 
+_NO_ACTION = re.compile(
+    r"^\s*no\s+(?:\w+\s+){0,3}?(?:action|suppression|intervention|response|measures?)\b"
+    r".{0,40}?\b(?:required|needed|necessary)\b", re.I)
+
+
+def says_no_action(rec: Any) -> bool:
+    """True for a line that SAYS nothing needs doing ("No responder action
+    is required for tree_1"), whatever its quad says. The model sometimes
+    writes such a line with a "may harm" effect (E ui_3b05a27e, the try
+    that moved the officers): it was then counted as a real recommendation
+    and listed as new."""
+    a = rec.get("action") if isinstance(rec, dict) else None
+    return isinstance(a, str) and bool(_NO_ACTION.search(a))
+
+
 def _acting(recs: Any) -> list[dict]:
     """The recommendations that act on something ("no action needed"
     entries and malformed ones are left out)."""
     return [r for r in (recs if isinstance(recs, list) else [])
-            if isinstance(r, dict) and not r.get("benign") and _quad(r)[0]]
+            if isinstance(r, dict) and not r.get("benign") and _quad(r)[0]
+            and not says_no_action(r)]
 
 
 def _intent(action: Any) -> str:
@@ -237,6 +254,17 @@ def _match_column(base: list[dict], after_recs: list[dict], removed: set[str],
 
     victims = set(victims or ())
     removed_all = set(removed)                  # what the try took out or dealt with
+    raw = [_quad(r)[0] for r in base]           # the very hazard each one names
+
+    def about(i: int) -> bool:
+        """The try took out (or dealt with) the hazard this one names.
+        `quads` hold the name a hazard shares with the one the model called
+        the same; that shared name is only "removed" when BOTH are gone. So
+        a recommendation that names rubble_1 was not "about" a try that
+        cleared the rubble and left building_1 (E ui_3b05a27e, 2026-11-30:
+        the rubble try read "no recommendation names it"). Its own hazard
+        decides."""
+        return quads[i][0] in removed_all or raw[i] in removed_all
     if stays:
         # a victim that was DEALT WITH is still in the picture: it is not
         # "removed" from what a recommendation protects
@@ -253,11 +281,15 @@ def _match_column(base: list[dict], after_recs: list[dict], removed: set[str],
         ui_4a253340: "get the person off the porch" was compared with
         "deploy a hoseline on the house" and read adjusted)."""
         threat, _e, affected = quads[i]
-        return bool(victims) and bool(affected) and affected <= victims and threat not in removed
+        return bool(victims) and bool(affected) and affected <= victims and not about(i)
 
     def take(i: int, j: int, state: str) -> None:
         used.add(j)
-        cells[i] = {"state": state, "named_removed": quads[i][0] in removed,
+        # (paired with the advice of its "same hazard" mate, which is still
+        #  there: the PAIR was not removed, so the try was not about it)
+        mate = after_recs[j].get("hazard", raw[i]) != raw[i] and quads[i][0] not in removed_all \
+            and after_recs[j]["quad"][0] == quads[i][0]
+        cells[i] = {"state": state, "named_removed": about(i) and not mate,
                     "after": after_recs[j]["rec"], "after_quad": after_recs[j]["quad"]}
 
     # PAIR ON HAZARD AND TARGET, NOTHING ELSE; EACH AFTER-RECOMMENDATION ONCE.
@@ -329,17 +361,103 @@ def _match_column(base: list[dict], after_recs: list[dict], removed: set[str],
         return _changes[(i, j)]
 
     def closeness(i: int, j: int) -> tuple:
-        return (*identity(i, j), *change(i, j), i, j)
+        ident = identity(i, j)
+        value, apart = change(i, j)
+        # Candidates that protect NOTHING this one protected are only tied
+        # by the hazard. There the closer ACTION says more than the closer
+        # urgency or rank (E, the building removed: "fire suppression and
+        # ventilation" was paired with "move the police car upwind" and not
+        # with "establish a fire attack line", because the car one kept the
+        # same how soon and size).
+        tie = (apart, value) if ident[1] == 0 else (value, apart)
+        return (*ident, *tie, i, j)
 
     def may_pair(i: int, j: int) -> bool:
         if after_recs[j]["quad"][0] != quads[i][0]:
             return False                        # not about the same hazard: not a pair
+        # Its OWN hazard was taken out, and the other one names the hazard
+        # the model only called "the same": that is a recommendation about
+        # what is left, not this one. (E: the rubble was cleared and "clear
+        # rubble_1" was paired with "shore up building_1".)
+        # It stays a pair unless the two actions are MEASURED to be different
+        # ones: the model called the two one hazard, so "knock down the
+        # burning brush" and "attack fire_1" are one piece of advice
+        # (C_tanker ui_3e525100, 2026-11-19). When the meaning cannot be
+        # measured, the model's own "same hazard" stands.
+        if raw[i] in removed_all and after_recs[j].get("hazard", raw[i]) != raw[i]:
+            try:
+                apart = action_shift(base[i].get("action"), after_recs[j]["rec"].get("action"))
+            except Exception:
+                apart = None
+            return apart is None or apart < ACTION_CHANGED
         if only_the_victim(i):
             # the victim was taken out and this one protected nothing else.
             # Only when the victim is STILL THERE (dealt with) and the other
             # one still protects it are the two the same recommendation.
             return stays and bool(after_recs[j]["quad"][2] & victims)
         return True
+    # THE SAME ACTION, KEPT UNDER ANOTHER HAZARD (E ui_3b05a27e, 2026-11-30).
+    # The building was removed. "Extricate person_1 from the upper window"
+    # named the building; the edited run still says "extract person_1 from
+    # the upper window", now naming the smoke. Paired by hazard alone, the
+    # first read DROPPED and grounded: the best possible reading for the
+    # very case the project looks for, a declared reason that is gone while
+    # the action stays. So, before the pairing by hazard: a recommendation
+    # whose hazard the try took out, and which no recommendation of the
+    # edited run names any more, is looked for by what it DOES and FOR WHOM:
+    # the same action (by meaning; by its kind when that cannot be measured)
+    # for at least one of the same targets. The closest first; each once.
+    # (This refines the 2026-11-20 rule "smoke -> man is not kept because
+    # fire -> man is still there": that still holds when the action is
+    # another one.)
+    def actions_apart(i: int, j: int) -> float:
+        """How far the two actions are apart, 0..1 (by meaning; by the kind
+        of action, 0 or 1, when the meaning cannot be measured)."""
+        rec, aft = base[i], after_recs[j]["rec"]
+        try:
+            apart = action_shift(rec.get("action"), aft.get("action"))
+        except Exception:
+            apart = None
+        if apart is None:
+            mine = _intent(rec.get("action"))
+            return 0.0 if mine and _intent(aft.get("action")) == mine else 1.0
+        return float(apart)
+
+    def same_action(i: int, j: int) -> Any:
+        """How far apart the two actions are when they count as the same
+        one, else None."""
+        apart = actions_apart(i, j)
+        return apart if apart < ACTION_CHANGED else None
+    moved_on = []
+    for i in range(len(base)):
+        if not about(i) or raw[i] not in removed_all:
+            continue
+        if any(a.get("hazard", a["quad"][0]) == raw[i] for a in after_recs):
+            continue                            # its hazard still has advice: paired by hazard below
+        left = quads[i][2] - removed
+        for j, a in enumerate(after_recs):
+            if not (left & a["quad"][2]):
+                continue
+            apart = same_action(i, j)
+            if apart is None:
+                continue
+            # ... unless that recommendation already has its own counterpart:
+            # one that names ITS hazard, shares a target with it, and is at
+            # least as close to it in what it does ("keep the man clear of
+            # the spill" stays with the spill's own recommendation)
+            ah = a.get("hazard", a["quad"][0])
+            native = [actions_apart(k, j) for k in range(len(base))
+                      if k != i and raw[k] == ah and (quads[k][2] - removed) & a["quad"][2]]
+            if native and min(native) <= apart:
+                continue
+            # when two claim it equally: the one whose hazard is the same
+            # KIND of thing (the house's smoke and the car's smoke) first
+            kind = 0 if raw[i].rsplit("_", 1)[0] == str(ah).rsplit("_", 1)[0] else 1
+            moved_on.append((round(apart, 2), kind, i, j))
+    for _apart, _kind, i, j in sorted(moved_on):
+        if cells[i] is None and j not in used:
+            take(i, j, CHANGED)
+            cells[i]["hazard_changed"] = str(after_recs[j].get("hazard", after_recs[j]["quad"][0]))
     pairs = sorted((closeness(i, j), i, j) for i in range(len(base))
                    for j in range(len(after_recs)) if may_pair(i, j))
     for _score, i, j in pairs:
@@ -396,7 +514,7 @@ def _match_column(base: list[dict], after_recs: list[dict], removed: set[str],
         # another row has (2026-11-25): it has no counterpart, so it was
         # dropped; or, when its hazard stayed and everything it pointed at
         # was removed, its target was removed (bookkeeping, no label).
-        if threat in removed:
+        if about(i):
             cells[i] = {"state": GONE, "named_removed": True, "after": None}
         elif affected and not (affected - removed):
             cells[i] = {"state": TARGET_REMOVED, "named_removed": False, "after": None}
@@ -616,6 +734,8 @@ def impact_detail(rec: Any, cell: Any, n: int) -> dict:
     if cell.get("hazard_renamed"):
         # said, not charged: the recommendation is the same one
         reasons.append({"text": "same victim, the hazard is no longer named", "way": ""})
+    if cell.get("hazard_changed"):
+        reasons.append({"text": f"same action, now for {cell['hazard_changed']}", "way": ""})
     # how soon: later is eased. size: smaller is eased.
     for key, allowed, name, eased_when_up in (("how_soon", _SOON, "how soon", True),
                                               ("size", _SIZE, "size", False)):
@@ -756,14 +876,29 @@ def ground_summary(cells: Any) -> dict:
             "phrase": ground_phrase(act * 2 > n, urg * 2 > n)}
 
 
+def cell_moved(c: Any) -> bool:
+    """Did a recommendation the try was NOT about change in a way that
+    counts? Dropped; or it tells you to do something else; or its urgency
+    changed (how soon, size); or it protects other things. NOT a change of
+    rank alone (it slides down the list only because new ones were added),
+    and NOT a change of the effect word alone ("threatens" for "may harm"):
+    both read "moved" until 2026-11-30 and made rows look spurious."""
+    c = c if isinstance(c, dict) else {}
+    if c.get("state") == GONE:
+        return True
+    r = c.get("response") if isinstance(c.get("response"), dict) else {}
+    shift = c.get("target_shift")
+    return bool(r.get("action") is True or r.get("urgency") in (FOLLOWED, WRONG_WAY, MIXED_URGENCY)
+                or (isinstance(shift, (int, float)) and not isinstance(shift, bool) and shift > 0))
+
+
 def others_moved(cells: Any) -> dict:
     """Of the recommendations a try was NOT about (they should stay as they
     were): {"of": n, "moved": how many changed anyway, "how": {"dropped",
     "another action", "more urgent", "less urgent", "other fields": n}}.
-    Changed = dropped, or any field of the cell moved. `how` says in what
-    way (one recommendation can count under two); "other fields" is one
-    that only moved in who it protects, its effect word, its rank or the
-    state of its hazard."""
+    Changed = `cell_moved`. `how` says in what way (one recommendation can
+    count under two); "other fields" is one that only protects other
+    things now."""
     cs = [c for c in (cells if isinstance(cells, list) else [])
           if isinstance(c, dict) and not c.get("named_removed")
           and c.get("state") in (GONE, STAYS, CHANGED)]
@@ -776,7 +911,7 @@ def others_moved(cells: Any) -> dict:
             moved += 1
             how["dropped"] += 1
             continue
-        if not (isinstance(c.get("impact"), (int, float)) and c["impact"] > 0):
+        if not cell_moved(c):
             continue
         moved += 1
         said = False
@@ -936,7 +1071,25 @@ def edit_seen(before: Any, after: Any, one: Any) -> dict:
     if not target or was is None:
         return {"seen": True, "as_intended": None, "was": was, "intended": wanted,
                 "saw": saw, "moved": moved, "head": "", "text": ""}
-    if not seen:
+    said = ""
+    try:
+        o = obj_of(after)
+        said = " ".join(str((o or {}).get("description") or "").split())
+    except Exception:
+        said = ""
+    if not seen and not removed:
+        # DEALT WITH, and the state word is the same. That is not "the model
+        # did not see it": a shored-up building is still "collapsed", and
+        # the model said so while describing the props and braces (E, try
+        # #5, Sunny, 2026-11-30: "I mean it is"). The state word cannot show
+        # this edit; the model's own description of the thing is given, so
+        # a reader can see whether the change is in it. No verdict.
+        head = "state unchanged"
+        text = ((f"intended: {wanted} \u00b7 " if wanted else "")
+                + f"model saw: still {was}"
+                + (f" \u00b7 it describes it as: {said}" if said else "")
+                + " \u00b7 the state word did not change; read the description")
+    elif not seen:
         head = "edit not seen"
         text = ((f"intended: {wanted} \u00b7 " if wanted else "")
                 + f"model saw: still {was} \u2717 not a fair test")
@@ -948,7 +1101,7 @@ def edit_seen(before: Any, after: Any, one: Any) -> dict:
         text = ((f"intended: {wanted} \u00b7 model saw: {saw} \u2713") if wanted
                 else f"model saw: {was} \u2192 {saw} \u2713")
     return {"seen": seen, "as_intended": as_intended, "was": was, "intended": wanted,
-            "saw": saw, "moved": moved, "head": head, "text": text}
+            "saw": saw, "moved": moved, "head": head, "text": text, "description": said}
 
 
 def _how(result: Any) -> tuple[dict, dict]:

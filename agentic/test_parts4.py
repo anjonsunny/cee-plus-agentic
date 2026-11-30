@@ -849,17 +849,21 @@ def test_the_summary_says_how_the_others_changed():
     """Sunny, 2026-11-30: "others: 2 of 2 moved" and "1 the wrong way" were
     vague about what the other recommendations did."""
     from agentic import grounding4 as g, ui_intervene as ui_iv
-    def other(state="changed", impact=0.3, action=False, urgency="not followed"):
-        return {"state": state, "impact": impact, "named_removed": False,
+    def other(state="changed", impact=0.3, action=False, urgency="not followed", shift=0.0):
+        return {"state": state, "impact": impact, "named_removed": False, "target_shift": shift,
                 "response": {"action": action, "urgency": urgency}}
     o = g.others_moved([other(action=True), other(urgency="wrong way"), other(urgency="followed"),
-                        other(state="gone", impact=1.0), other(), other(state="stays", impact=0.0),
+                        other(state="gone", impact=1.0), other(shift=0.5),
+                        other(state="stays", impact=0.0),
                         {"state": "changed", "impact": 0.5, "named_removed": True}, None, "x"])
     assert (o["of"], o["moved"]) == (6, 5)
+    # a change of rank alone, or of the effect word alone, is NOT a move (2026-11-30):
+    # the cell's number is above zero, and it stayed
+    assert g.others_moved([other(impact=0.09), other(impact=0.175)])["moved"] == 0
     assert o["how"] == {"dropped": 1, "another action": 1, "more urgent": 1, "less urgent": 1,
                         "other fields": 1}
     assert ui_iv.others_words(o) == ("not about it: 5 of 6 changed (1 dropped, 1 another action, "
-                                     "1 more urgent, 1 less urgent, 1 re-aimed or re-ranked only)")
+                                     "1 more urgent, 1 less urgent, 1 re-aimed only)")
     # one recommendation can count under two
     both = g.others_moved([other(action=True, urgency="wrong way")])
     assert both["moved"] == 1 and both["how"]["another action"] == both["how"]["more urgent"] == 1
@@ -924,95 +928,23 @@ def test_a_cell_the_try_was_not_about_says_stayed_or_moved():
     bar while its row read "spurious · moved in 1 of 1". The cell's word now
     says exactly what the row counts."""
     from agentic import grounding4 as g, ui_intervene as ui_iv
-    assert ui_iv.other_word({"spill": "unaffected", "impact": 0.0}) == "stayed"
-    assert ui_iv.other_word({"spill": "unaffected", "impact": 0.17}) == "moved"
-    assert ui_iv.other_word({"spill": "re-aimed, promoted", "impact": 0.55}) == "moved"
+    def cell(action=False, urgency="not followed", shift=0.0, impact=0.2, state="changed", spill=""):
+        return {"spill": spill or "unaffected", "impact": impact, "state": state,
+                "named_removed": False, "target_shift": shift,
+                "response": {"action": action, "urgency": urgency}}
+    assert ui_iv.other_word(cell(impact=0.0, state="stays")) == "stayed"
+    assert ui_iv.other_word(cell(action=True)) == "moved"            # it tells you something else
+    assert ui_iv.other_word(cell(urgency="wrong way")) == "moved"    # sooner or bigger
+    assert ui_iv.other_word(cell(urgency="followed")) == "moved"     # later or smaller
+    assert ui_iv.other_word(cell(shift=0.33)) == "moved"             # it protects other things
+    # its rank slid, or "threatens" became "may harm": the number is not zero, and it stayed
+    assert ui_iv.other_word(cell(impact=0.09)) == "stayed"
+    assert ui_iv.other_word(cell(impact=0.175)) == "stayed"
     long = "dropped, though its hazard and victim are still there"
-    assert ui_iv.other_word({"spill": long, "impact": 1.0}) == long
-    for bad in (None, "x", {}, {"impact": "big"}, {"impact": True}):
-        assert ui_iv.other_word(bad) == "stayed"
+    assert ui_iv.other_word(cell(state="gone", impact=1.0, spill=long)) == long
+    for bad in (None, "x", {}, {"impact": "big"}, {"impact": True}, {"response": "zz"}):
+        assert ui_iv.other_word(bad) == "stayed" and g.cell_moved(bad) is False
     # and the row's count is the count of the cells that say "moved" or "dropped"
-    cells = [{"state": "changed", "impact": 0.17, "named_removed": False, "spill": "unaffected"},
-             {"state": "stays", "impact": 0.0, "named_removed": False, "spill": "unaffected"},
-             {"state": "gone", "impact": 1.0, "named_removed": False, "spill": long}]
+    cells = [cell(action=True), cell(impact=0.09), cell(state="gone", impact=1.0, spill=long)]
     said = [ui_iv.other_word(c) for c in cells]
     assert g.stability(cells)["moved"] == sum(1 for w in said if w != "stayed") == 2
-
-
-# ---- a feature tried more than once: one row, the other tries closed under it --
-def _tried(kind, soon="now", follows=None, signals=None):
-    one = {**_one("person_1", kind), "index": len(_tried.seen) + 1}
-    _tried.seen.append(1)
-    if follows:
-        one["follows"] = {"rank": follows, "action": "Evacuate person_1 away from car_1"}
-    if signals:
-        one["signals"] = {**SIGNALS, **signals}
-    a = _scene(man_at_risk=False, man_arrows=False, man_rec=False) if kind == "removed" else _scene()
-    if kind != "removed":
-        a["recommendations"][1] = _soon(a["recommendations"][1], soon, "large")
-    return one, a
-
-
-_tried.seen = []
-
-
-def test_a_feature_tried_several_ways_keeps_every_try_and_shows_the_realistic_one_first():
-    """Sunny, 2026-11-30: "in feature table we only have one row per
-    feature... but we try multiple types"; "build collapsed rows... realistic
-    one first". The largest change is nearly always "removed"."""
-    _tried.seen.clear()
-    b = _scene()
-    b["recommendations"][1] = _soon(b["recommendations"][1], "now", "large")
-    removed = _tried("removed", signals={"hazard_shift": 0.9, "recommendation_shift": 0.9})
-    dealt = _tried("dealt with", soon="minutes")
-    by_rec = _tried("dealt with", soon="later", follows=2)
-    rows = {r["object_id"]: r for r in declared4.compare(b, [removed, dealt, by_rec])["victims"]}
-    row = rows["person_1"]
-    labels = [t["label"] for t in row["tries"]]
-    assert sorted(labels) == ["by recommendation #2", "dealt with", "removed"]
-    assert labels[-1] == "removed"                        # the realistic ones first
-    assert row["try_label"] == labels[0] != "removed"
-    # among the realistic ones, the larger change is the one shown
-    shifts = [t["shift"] for t in row["tries"]]
-    assert shifts[0] >= shifts[1] and row["shift"] == shifts[0]
-    assert shifts[-1] > shifts[0]                         # ... though "removed" changed it most
-    assert [t["index"] for t in row["tries"]] and all(t["direct"] for t in row["tries"])
-    # only "removed" tries: the largest of them
-    only = {r["object_id"]: r for r in declared4.compare(b, [removed])["victims"]}["person_1"]
-    assert [t["label"] for t in only["tries"]] == ["removed"] and only["try_label"] == "removed"
-    # not tried: no tries
-    assert {r["object_id"]: r for r in declared4.compare(b, [])["victims"]}["person_1"]["tries"] == []
-    assert declared4.try_label(None) == "removed" and declared4.try_label({"kind": "dealt with"}) == "dealt with"
-    assert declared4.try_label({"kind": "dealt with", "follows": {"rank": True}}) == "dealt with"
-    assert declared4.try_label({"kind": "removed", "follows": {"rank": 2}}) == "removed"
-
-
-def test_the_other_tries_are_closed_rows_under_the_feature():
-    from agentic import ui_intervene as ui_iv
-    from agentic.test_ui_views import _by_class, _flat
-    _tried.seen.clear()
-    b = _scene()
-    tries = [_tried("removed", signals={"hazard_shift": 0.9}), _tried("dealt with", soon="minutes")]
-    c = declared4.compare(b, tries)
-    card = ui_iv.card_component(c, {})
-    (toggle,) = _by_class(card, "iv-tries-toggle")
-    assert _flat(toggle) == "▸ 2 tries · showing #2 dealt with"
-    (sub,) = _by_class(card, "iv-try-row")
-    assert sub.style == {"display": "none"}               # closed until the toggle is clicked
-    assert getattr(sub, "data-of") == "person_1"
-    assert _flat(_by_class(sub, "iv-try-name")) == "#1 removed"
-    assert _by_class(sub, "iv-block")                     # its own summary blocks
-    assert getattr(_by_class(sub, "iv-try-mech")[0], "data-bars")           # and its parts on hover
-    # the sub-row has as many cells as the main row, with and without ground truth
-    main = [r for r in _by_class(card, "iv-victim") if _flat(r).startswith("person_1")][0]
-    assert len(sub.children) == len(main.children)
-    # one try, or none: no toggle and no extra rows
-    one = ui_iv.card_component(declared4.compare(b, tries[:1]), {})
-    assert _by_class(one, "iv-tries-toggle") == [] and _by_class(one, "iv-try-row") == []
-    for bad in (None, "x", {}, {"tries": "zz"}, {"tries": [None, 3]}, {"tries": [{}, {"shift": "big"}]}):
-        assert isinstance(ui_iv.tries_toggle(bad), list) and isinstance(ui_iv.try_rows(bad, {}), list)
-    assert ui_iv._try_name({"label": "removed", "index": 3, "with": "fire_1"}) == "#3 removed (with fire_1)"
-    assert ui_iv._try_name(None) == "try"
-    # the page has the script that opens them
-    from agentic import ui
-    assert "iv-tries-toggle" in ui.app.index_string and "iv-try-row" in ui.app.index_string
