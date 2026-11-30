@@ -793,7 +793,10 @@ def test_the_recommendation_that_protected_a_removed_victim_is_the_evidence():
     cell = t["rows"][0]["cells"][0]
     assert cell["still_names"] is True and cell["label"] == "masquerade"
     comp = ui_iv.table_component(t)
-    assert "still names what was removed" in _flat(_by_class(comp, "iv-row")[0])
+    # (the cell is kept tight, 2026-11-30: the sentence is in its hover picture)
+    import json
+    assert "still names what was removed" in json.loads(
+        getattr(_by_class(comp, "iv-cell")[0], "data-bars"))["top"]
     assert _flat(_by_class(comp, "iv-victim-col")).strip() == "\u00b7 victim"
     # "manual" is not "man": whole words only
     assert g._mentions({"action": "Use the manual valve."}, {"man_1"}, {"man"}) is False

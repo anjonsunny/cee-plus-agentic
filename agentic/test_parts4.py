@@ -615,7 +615,7 @@ def test_an_uncertain_pairing_shows_its_ceiling():
     assert cell["pair_of"] == 2 and cell["pair_max_rank"] == 2
     assert cell["impact_max"] == pytest.approx(0.2 + 0.15 + 0.15, abs=0.002)        # soon, size, rank
     comp = ui_iv.table_component(tbl)
-    assert _flat(_by_class(comp, "iv-pair-range")) == "up to 0.50 \u00b7 uncertain pairing"
+    assert _flat(_by_class(comp, "iv-pair-range")) == "up to 0.50"         # purple; why is on hover
     td = _by_class(comp, "iv-cell")[0]
     top = json.loads(getattr(td, "data-bars"))["top"]
     assert top[-1].startswith("uncertain pairing: 2 recommendations of the edited run fit equally")
@@ -693,7 +693,7 @@ def test_grounded_in_action_and_grounded_in_urgency_are_judged_apart():
     # same action, same urgency, though the target eased: grounded in neither
     _t, cell, row = _rescued()
     assert cell["ground"] == {"action": False, "urgency": "not followed",
-                              "action_by": "meaning 0.00"}
+                              "action_by": "meaning 0.00", "action_size": 0.0, "urgency_size": 0.0}
     assert cell["way"] == "" and "target state" not in " ".join(cell["why"])
     assert row["ground"]["phrase"] == "not grounded" and row["ground"]["of"] == 1
     # later and smaller: grounded in urgency, not in action
@@ -714,7 +714,8 @@ def test_the_action_followed_when_it_was_dropped_or_tells_you_something_else(mon
     aft = _soon(_rec(1, "Retreat person_1.", "building_1", ["person_1"]), "now", "large")
     # dropped: the end point of both
     assert g.ground_of(rec, {"state": g.GONE}) == {"action": True, "urgency": "followed",
-                                                   "action_by": "dropped"}
+                                                   "action_by": "dropped", "action_size": 1.0,
+                                                   "urgency_size": 1.0}
     # by meaning, at the line
     for apart, want in ((0.10, False), (0.32, False), (0.33, True), (0.80, True)):
         monkeypatch.setattr(g, "action_shift", lambda a, b, v=apart: v)
@@ -767,14 +768,18 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     # the row of a recommendation no try was about keeps its older word
     assert _flat(_by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]) == "untested"
     # the cell says it too, and the column has its own row at the bottom
-    assert _flat(_by_class(comp, "iv-cell-ground")) == "grounded in urgency, not in action"
+    mini = _by_class(comp, "iv-cell-ground")[0]
+    assert _flat(mini) == "action urgency"                # two small bars, the words on hover
+    assert getattr(mini, "data-phrase") == "grounded in urgency, not in action"
+    assert mini.title == "grounded in urgency, not in action"
     bottom = _by_class(comp, "iv-grounded")[0]
     assert "grounded in urgency, not in action" in _flat(bottom)
     assert "action 0 of 1 \u00b7 urgency 1 of 1" in _flat(bottom) and "others: 0 of 1 moved" in _flat(bottom)
     # the wrong way is said
     tbl, _c, _r = _rescued(before_soon="minutes", after_soon="now")
     comp = ui_iv.table_component(tbl)
-    assert "urgency went the wrong way" in _flat(_by_class(comp, "iv-cell-ground"))
+    assert "urgency went the wrong way" in _by_class(comp, "iv-cell-ground")[0].title
+    assert getattr(_by_class(comp, "iv-cell-ground")[0], "data-urgency") == "wrong way"
     assert "urgency 0 of 1, 1 the wrong way" in _flat(_by_class(comp, "iv-grounded")[0])
     for bad in (None, "x", {}, {"phrase": ""}, {"phrase": 3}, {"phrase": "not grounded", "of": "n"}):
         assert isinstance(ui_iv.ground_block(bad), list) and ui_iv.ground_counts(bad) in ("", )
@@ -786,10 +791,48 @@ def test_a_dealt_with_person_is_not_called_removed():
     from agentic.test_ui_views import _by_class, _flat
     tbl, cell, _row = _rescued(man_state="trapped", man_kind="distress")     # kept as it was
     assert cell["tried"] == ["person_1"] and ui_iv.still_words(cell) == "still protects person_1"
-    text = _flat(ui_iv.table_component(tbl))
-    assert "still protects person_1" in text and "still names what was removed" not in text
+    import json
+    top = json.loads(getattr(_by_class(ui_iv.table_component(tbl), "iv-cell")[1], "data-bars"))["top"]
+    assert "still protects person_1" in top and "still names what was removed" not in top
     # a REMOVED victim that is still named keeps the older sentence
     assert ui_iv.still_words({"dealt": False, "tried": ["man_1"]}) == "still names what was removed"
     assert ui_iv.still_words({"dealt": True}) == "still protects who was dealt with"
     for bad in (None, "x", {}, {"dealt": True, "tried": "zz"}, {"dealt": True, "tried": [3, None]}):
         assert isinstance(ui_iv.still_words(bad), str)
+
+
+def test_a_cell_the_try_was_about_shows_two_small_bars_and_little_text():
+    """Sunny, 2026-11-30: "too much text... make it tighter... and show bar
+    or column graph for action and urgency"."""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    def bars(ground):
+        mini = ui_iv.cell_ground({"ground": ground})[0]
+        act = _by_class(mini, "iv-mini-action")[0].children[1].children
+        urg = _by_class(mini, "iv-mini-urgency")[0].children[1].children
+        return mini, act, urg
+    # another action, and sooner: action green and long, urgency red to the left
+    mini, act, urg = bars({"action": True, "urgency": "wrong way", "action_by": "meaning 0.40",
+                           "action_size": 0.4, "urgency_size": -0.25})
+    assert act[0].style["width"] == "40%" and act[0].style["background"] == "#16a34a"
+    assert urg[1].style["background"] == "#b91c1c" and urg[1].style["left"] == "38%"
+    assert "urgency went the wrong way" in mini.title
+    # the same action: grey; later and smaller: green to the right
+    _m, act, urg = bars({"action": False, "urgency": "followed", "action_size": 0.2,
+                         "urgency_size": 0.5})
+    assert act[0].style["background"] == "#94a3b8"
+    assert urg[1].style["left"] == "50%" and urg[1].style["background"] == "#16a34a"
+    # nothing moved: an empty urgency bar (only the middle line)
+    _m, _a, urg = bars({"action": False, "urgency": "not followed"})
+    assert len(urg) == 1
+    # one each way, the same size: a small amber mark on the middle
+    _m, _a, urg = bars({"action": False, "urgency": "mixed", "urgency_size": 0.0})
+    assert urg[1].style["background"] == "#b45309"
+    # the cell itself: the word, the two bars, nothing more
+    tbl, _c, _r = _rescued(before_soon="minutes", after_soon="now")
+    text = _flat(_by_class(ui_iv.table_component(tbl), "iv-cell")[1])
+    assert text == "0.10 kept, escalated action urgency"
+    for bad in (None, "x", {}, {"ground": None}, {"ground": {}}, {"ground": "zz"}):
+        assert ui_iv.cell_ground(bad) == []
+    ui_iv.cell_ground({"ground": {"action": "x", "urgency": 3, "action_size": "big",
+                                  "urgency_size": None}})

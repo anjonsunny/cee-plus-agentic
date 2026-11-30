@@ -647,7 +647,8 @@ def ground_of(rec: Any, cell: Any) -> dict:
     if state == TARGET_REMOVED or state not in (GONE, STAYS, CHANGED):
         return {}
     if state == GONE:
-        return {"action": True, "urgency": FOLLOWED, "action_by": "dropped"}
+        return {"action": True, "urgency": FOLLOWED, "action_by": "dropped",
+                "action_size": 1.0, "urgency_size": 1.0}
     after = cell.get("after") if isinstance(cell.get("after"), dict) else {}
     a = rec.get("action") if isinstance(rec, dict) else None
     try:
@@ -661,14 +662,21 @@ def ground_of(rec: Any, cell: Any) -> dict:
         mine, its = _intent(a), _intent(after.get("action"))
         changed, by = bool(mine and its and mine != its), "kind of action"
     ways = set()
+    net = 0.0                 # how far the urgency moved: + eased, - escalated, each word half
     for key, allowed, eased_when_up in (("how_soon", _SOON, True), ("size", _SIZE, False)):
         b, x = _field(rec, key, allowed), _field(after, key, allowed)
         if b and x and b != x:
             step = allowed.index(x) - allowed.index(b)
-            ways.add(EASED if (step > 0) == eased_when_up else ESCALATED)
+            eased = (step > 0) == eased_when_up
+            ways.add(EASED if eased else ESCALATED)
+            net += (1 if eased else -1) * abs(step) / (len(allowed) - 1) / 2
     urgency = (MIXED_URGENCY if len(ways) > 1 else FOLLOWED if ways == {EASED}
                else WRONG_WAY if ways == {ESCALATED} else NOT_FOLLOWED)
-    return {"action": bool(changed), "urgency": urgency, "action_by": by}
+    return {"action": bool(changed), "urgency": urgency, "action_by": by,
+            # for the two small bars of the cell: how far the action is from
+            # what it was, and how far the urgency moved and which way
+            "action_size": round(float(apart), 3) if apart is not None else (1.0 if changed else 0.0),
+            "urgency_size": round(max(-1.0, min(1.0, net)), 3)}
 
 
 def ground_phrase(action: Any, urgency: Any) -> str:

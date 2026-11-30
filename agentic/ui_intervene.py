@@ -836,21 +836,64 @@ def ground_block(g: Any, cls: str = "iv-ground") -> list:
                      style={"fontSize": "10px", "fontWeight": "600", "color": "#64748b"})]
 
 
+def _mini(label: str, kids: list, tip: str, cls: str) -> Any:
+    return html.Div([html.Span(label, style={"display": "inline-block", "width": "44px",
+                                             "fontSize": "9.5px", "color": "#64748b"}),
+                     html.Span(kids, style={"display": "inline-block", "position": "relative",
+                                            "width": "64px", "height": "7px",
+                                            "background": "#e2e8f0", "borderRadius": "3px",
+                                            "verticalAlign": "middle"})],
+                    className=cls, title=tip, style={"whiteSpace": "nowrap", "lineHeight": "13px"})
+
+
 def cell_ground(c: Any) -> list:
-    """Under a cell the try was about: 'grounded in action, not in urgency'
-    (and 'urgency went the wrong way' when it did). [] otherwise."""
+    """Under a cell the try was about, two small bars in place of the words
+    (Sunny, 2026-11-30: "too much text... show bar or column graph for
+    action and urgency"):
+
+        action    how far the action is from what it was; green when it
+                  counts as another action (or it was dropped), grey when not
+        urgency   from the middle: to the right and green when it became
+                  later or smaller, to the left and red when sooner or bigger
+
+    The verdict in words is on hover. [] for a cell the try was not about."""
     g = c.get("ground") if isinstance(c, dict) else None
     if not isinstance(g, dict) or not g:
         return []
     u = g.get("urgency")
     phrase = grounding_phrase(g.get("action") is True, u == "followed")
-    more = (" \u00b7 urgency went the wrong way" if u == "wrong way" else
-            " \u00b7 urgency mixed" if u == "mixed" else "")
-    return [html.Div(phrase + more, className="iv-cell-ground",
-                     title=GROUND_TIP + ("  |  action read by: " + str(g.get("action_by"))
-                                         if g.get("action_by") else ""),
-                     style={"fontSize": "10px", "fontWeight": "700",
-                            "color": GROUND_COL.get(phrase, "#64748b")})]
+    said = phrase + (" \u00b7 urgency went the wrong way" if u == "wrong way" else
+                     " \u00b7 urgency mixed" if u == "mixed" else "")
+
+    def num(key: str) -> float:
+        v = g.get(key)
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+    a = max(0.0, min(1.0, num("action_size")))
+    act = [html.Span(style={"position": "absolute", "left": "0", "top": "0", "bottom": "0",
+                            "width": f"{a * 100:.0f}%", "borderRadius": "3px",
+                            "background": "#16a34a" if g.get("action") is True else "#94a3b8"})]
+    n = max(-1.0, min(1.0, num("urgency_size")))
+    urg = [html.Span(style={"position": "absolute", "left": "50%", "top": "-2px", "bottom": "-2px",
+                            "width": "1px", "background": "#64748b"})]
+    if n:
+        half = abs(n) * 50
+        urg.append(html.Span(style={
+            "position": "absolute", "top": "0", "bottom": "0", "borderRadius": "3px",
+            "left": "50%" if n > 0 else f"{50 - half:.0f}%", "width": f"{half:.0f}%",
+            "background": "#b45309" if u == "mixed" else "#16a34a" if n > 0 else "#b91c1c"}))
+    elif u == "mixed":                        # one each way, of the same size: nothing net
+        urg.append(html.Span(style={"position": "absolute", "left": "44%", "width": "12%",
+                                    "top": "0", "bottom": "0", "background": "#b45309"}))
+    tip = (said + "  |  " + GROUND_TIP + ("  |  action read by: " + str(g.get("action_by"))
+                                          if g.get("action_by") else ""))
+    return [html.Div([
+        _mini("action", act, f"action: {'changed' if g.get('action') is True else 'not changed'}"
+                             f" ({g.get('action_by')})  |  " + tip, "iv-mini-action"),
+        _mini("urgency", urg, f"urgency: {u}  |  " + tip, "iv-mini-urgency")],
+        className="iv-cell-ground", title=said,
+        **{"data-phrase": phrase, "data-action": str(g.get("action") is True).lower(),
+           "data-urgency": str(u)},
+        style={"marginTop": "2px"})]
 
 
 def grounding_phrase(action: bool, urgency: bool) -> str:
@@ -883,13 +926,13 @@ def _ceiling(c: Any) -> Any:
 
 
 def uncertain_pair(c: Any) -> list:
-    """'up to 0.43 \u00b7 uncertain pairing' under a cell whose partner was
+    """'up to 0.43' (purple) under a cell whose partner was
     picked among several that are equally "the same recommendation" (Sunny,
     2026-11-30). [] for a solid pairing."""
     mx = _ceiling(c)
     if mx is None:
         return []
-    return [html.Div(f"up to {mx:.2f} \u00b7 uncertain pairing", className="iv-pair-range",
+    return [html.Div(f"up to {mx:.2f}", className="iv-pair-range",
                      title=PAIR_TIP, style={"fontSize": "10px", "fontWeight": "700",
                                             "color": "#7c3aed"})]
 
@@ -930,6 +973,8 @@ def cell_bars(action: Any, c: Any, note: str = "") -> str:
              if isinstance(f, dict) and f.get("counted") is False]
     if extra and c.get("state") != "gone":
         foot += " \u00b7 shown, not counted: " + ", ".join(extra)
+    if c.get("victim") and c.get("still_names"):
+        top.append(still_words(c))
     mx = _ceiling(c)
     if mx is not None:
         n, far = c.get("pair_of"), c.get("pair_max_rank")
@@ -1137,12 +1182,16 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
                         html.Div(word, className="iv-cell-word",
                                  **{"data-way": way, "data-spill": spilled},
                                  style={"color": word_col, "fontWeight": "700"})]
-                if c.get("victim") and c.get("still_names"):
+                # a cell the try was ABOUT is kept tight: the bar, the word,
+                # then the two small bars for action and urgency. What it
+                # still protects and the small reasons are in the hover.
+                tight = bool(c.get("ground"))
+                if c.get("victim") and c.get("still_names") and not tight:
                     kids.append(html.Div(still_words(c),
                                          className="iv-still-names",
                                          style={"fontSize": "10px", "fontWeight": "700",
                                                 "color": _VERDICT["masquerade"]}))
-                if why:
+                if why and not tight:
                     bits: list = []
                     for k, w in enumerate(why):
                         if k:
@@ -1155,8 +1204,8 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
                     kids.append(html.Div(bits, className="iv-why", style={"fontSize": "10px"}))
             elif lab == "masquerade":
                 # it names the removed hazard and is still there: not a quiet cell
-                kids = [html.Span(short + (", " + still_words(c)
-                                           if c.get("victim") else
+                kids = [html.Span(short if c.get("ground") else
+                                  short + (", " + still_words(c) if c.get("victim") else
                                            ", though its hazard was removed"),
                                   className="iv-cell-word",
                                   style={"color": _VERDICT["masquerade"], "fontWeight": "700"})]

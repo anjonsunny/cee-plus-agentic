@@ -941,7 +941,7 @@ def test_a_cell_says_what_happened_to_the_advice_then_the_label():
     assert by["#1"] == "unaffected"                       # the uneventful cell, said quietly
     # compact: a bar with its number, one word, the small reasons
     # masquerade is not quiet; and it is grounded in neither action nor urgency
-    assert by["#2"] == "kept, though its hazard was removed not grounded"
+    assert by["#2"] == "kept action urgency"              # the word, then the two small bars
     # it now protects one thing more: a small change, by how much (not a flat 0.40)
     assert by["#3"] == "0.17 unaffected 1 of 1 targets kept, 1 new"
     assert by["#4"] == "1.00 dropped, though its hazard and victim are still there"
@@ -1492,7 +1492,7 @@ def test_advice_recorded_with_another_target_is_kept_not_dropped():
     cells = {_flat(r).split()[0]: _flat(_by_class(r, "iv-cell")) for r in _by_class(comp, "iv-row")}
     assert cells["#5"] == "0.50 re-aimed rank 5 \u2192 3"
     # (two recommendations of the edited run fit it equally: the ceiling is said, 2026-11-30)
-    assert cells["#2"] == "0.35 re-aimed up to 0.42 \u00b7 uncertain pairing"
+    assert cells["#2"] == "0.35 re-aimed up to 0.42"
 
 
 def test_gone_spurious_and_target_removed_still_exist_when_the_hazard_has_no_advice_left():
@@ -1518,7 +1518,7 @@ def test_gone_spurious_and_target_removed_still_exist_when_the_hazard_has_no_adv
     comp = ui_iv.table_component(t)
     cells = {_flat(r).split()[0]: _flat(_by_class(r, "iv-cell")) for r in _by_class(comp, "iv-row")}
     # the try was about it: dropped is the end point of both types
-    assert cells["#3"] == "1.00 dropped grounded in action and urgency"
+    assert cells["#3"] == "1.00 dropped action urgency"
     assert cells["#2"] == "1.00 dropped, though its hazard and victim are still there"    # the try was not
     # a HAZARD try: advice whose only target was the removed hazard is bookkeeping
     before = _res(["fire_1", "spill_1", "man_1"],
