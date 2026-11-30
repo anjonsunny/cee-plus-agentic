@@ -523,7 +523,7 @@ def test_the_result_shows_the_table_above_the_tries_with_hoverable_ids(tmp_path)
     assert "decoration" not in text and "hidden dependence" not in text
     for word in ("RECOMMENDATION", "NAMES", "#1 removed", "READING (ONE ASK)", "grounded",
                  "unaffected", "untested",
-                 "summary", "others: 0 of 1 moved", "level -3", "the tries · 2",
+                 "summary", "not about it: 1 of 1 stayed", "level -3", "the tries · 2",
                  "not measured — boom", "running the edited scene: removed tanker_1"):
         assert word in text, word
     assert {"fire_1", "tanker_1", "man_1"} <= set(_oids(comp))

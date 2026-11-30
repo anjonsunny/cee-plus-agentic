@@ -810,7 +810,8 @@ GROUND_TIP = ("grounded in ACTION: when what it names was made safer, the recomm
 
 
 def ground_counts(g: Any) -> str:
-    """'action 2 of 2 \u00b7 urgency 0 of 2, 1 the wrong way'."""
+    """'action 2 of 2 \u00b7 urgency 0 of 2 (1 more urgent)': how many followed
+    in each type, and of those that did not ease, how many went up."""
     g = g if isinstance(g, dict) else {}
     n = g.get("of")
     if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
@@ -818,9 +819,12 @@ def ground_counts(g: Any) -> str:
     def k(key: str) -> int:
         v = g.get(key)
         return v if isinstance(v, int) and not isinstance(v, bool) else 0
-    extra = [f"{k('wrong')} the wrong way" if k("wrong") else "", f"{k('mixed')} mixed" if k("mixed") else ""]
+    # of those that did NOT become less urgent: how many became MORE urgent
+    extra = [f"{k('wrong')} more urgent" if k("wrong") else "",
+             f"{k('mixed')} sooner and smaller, or later and bigger" if k("mixed") else ""]
+    extra = [x for x in extra if x]
     return (f"action {k('action')} of {n} \u00b7 urgency {k('urgency')} of {n}"
-            + "".join(", " + x for x in extra if x))
+            + (" (" + ", ".join(extra) + ")" if extra else ""))
 
 
 def ground_block(g: Any, cls: str = "iv-ground") -> list:
@@ -877,7 +881,7 @@ def cell_ground(c: Any) -> list:
                    "mixed": "mixed"}.get(str(u), "the same"))
     else:
         phrase = grounding_phrase(g.get("action") is True, u == "followed")
-        said = phrase + (" \u00b7 urgency went the wrong way" if u == "wrong way" else
+        said = phrase + (" \u00b7 it became more urgent" if u == "wrong way" else
                          " \u00b7 urgency mixed" if u == "mixed" else "")
 
     def num(key: str) -> float:
@@ -1000,6 +1004,27 @@ def cell_bars(action: Any, c: Any, note: str = "") -> str:
                    + (f" (#{far})" if isinstance(far, int) and not isinstance(far, bool) else "")
                    + f" the cell would read {mx:.2f}")
     return json.dumps({"top": top, "rows": rows, "foot": foot, "note": str(note or "")})
+
+
+OTHERS_TIP = ("the recommendations this try was NOT about. They name neither what was tried "
+              "nor anything it took with it, so they should have stayed as they were")
+
+
+def others_words(o: Any) -> str:
+    """'not about it: 2 of 2 changed (1 another action, 1 more urgent)' /
+    'not about it: 3 of 3 stayed'. Says HOW the others changed (Sunny,
+    2026-11-30: "others: 2 of 2 moved" was vague)."""
+    o = o if isinstance(o, dict) else {}
+    n, m = o.get("of"), o.get("moved")
+    if not (isinstance(n, int) and isinstance(m, int)) or isinstance(n, bool) or n <= 0:
+        return ""
+    if m <= 0:
+        return f"not about it: {n} of {n} stayed"
+    how = o.get("how") if isinstance(o.get("how"), dict) else {}
+    said = {"other fields": "re-aimed or re-ranked only"}
+    bits = [f"{v} {said.get(k, k)}" for k, v in how.items()
+            if isinstance(v, int) and not isinstance(v, bool) and v]
+    return f"not about it: {m} of {n} changed" + (" (" + ", ".join(bits) + ")" if bits else "")
 
 
 def column_more(c: Any) -> str:
@@ -1304,7 +1329,7 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
     for c in cols:
         o = c.get("others") if isinstance(c.get("others"), dict) else {}
         n, m = o.get("of"), o.get("moved")
-        other = ([html.Div(f"others: {m} of {n} moved", className="iv-others",
+        other = ([html.Div(others_words(o), className="iv-others", title=OTHERS_TIP,
                            style={"fontSize": "10px", "color": "#64748b"})]
                  if isinstance(n, int) and isinstance(m, int) and n else [])
         said = ground_block(c.get("ground"), "iv-col-ground") or [

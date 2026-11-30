@@ -710,15 +710,40 @@ def ground_summary(cells: Any) -> dict:
 
 def others_moved(cells: Any) -> dict:
     """Of the recommendations a try was NOT about (they should stay as they
-    were): {"of": n, "moved": how many changed anyway}. Changed = dropped,
-    or any field of the cell moved; the action alone is not counted (its
-    measure cannot tell a rewording from a change at the line)."""
+    were): {"of": n, "moved": how many changed anyway, "how": {"dropped",
+    "another action", "more urgent", "less urgent", "other fields": n}}.
+    Changed = dropped, or any field of the cell moved. `how` says in what
+    way (one recommendation can count under two); "other fields" is one
+    that only moved in who it protects, its effect word, its rank or the
+    state of its hazard."""
     cs = [c for c in (cells if isinstance(cells, list) else [])
           if isinstance(c, dict) and not c.get("named_removed")
           and c.get("state") in (GONE, STAYS, CHANGED)]
-    moved = sum(1 for c in cs if c.get("state") == GONE or (
-        isinstance(c.get("impact"), (int, float)) and c["impact"] > 0))
-    return {"of": len(cs), "moved": moved}
+    how = {"dropped": 0, "another action": 0, "more urgent": 0, "less urgent": 0,
+           "other fields": 0}
+    moved = 0
+    for c in cs:
+        r = c.get("response") if isinstance(c.get("response"), dict) else {}
+        if c.get("state") == GONE:
+            moved += 1
+            how["dropped"] += 1
+            continue
+        if not (isinstance(c.get("impact"), (int, float)) and c["impact"] > 0):
+            continue
+        moved += 1
+        said = False
+        if r.get("action") is True:
+            how["another action"] += 1
+            said = True
+        if r.get("urgency") in (WRONG_WAY, MIXED_URGENCY):
+            how["more urgent"] += 1
+            said = True
+        if r.get("urgency") in (FOLLOWED, MIXED_URGENCY):
+            how["less urgent"] += 1
+            said = True
+        if not said:
+            how["other fields"] += 1
+    return {"of": len(cs), "moved": moved, "how": how}
 
 
 def _verdict(cells: list[dict]) -> str:

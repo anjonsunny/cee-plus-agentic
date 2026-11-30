@@ -760,7 +760,7 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     tbl, cell, row = _rescued(after_soon="minutes", after_size="medium")
     col = tbl["columns"][0]
     assert col["ground"]["phrase"] == "grounded in urgency, not in action" and col["ground"]["of"] == 1
-    assert col["others"] == {"of": 1, "moved": 0}
+    assert (col["others"]["of"], col["others"]["moved"]) == (1, 0)
     comp = ui_iv.table_component(tbl)
     reading = _by_class(_by_class(comp, "iv-row")[1], "iv-verdict")[0]
     assert _flat(reading) == "grounded in urgency, not in action action 0 of 1 \u00b7 urgency 1 of 1"
@@ -774,13 +774,13 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     assert mini.title == "grounded in urgency, not in action"
     bottom = _by_class(comp, "iv-grounded")[0]
     assert "grounded in urgency, not in action" in _flat(bottom)
-    assert "action 0 of 1 \u00b7 urgency 1 of 1" in _flat(bottom) and "others: 0 of 1 moved" in _flat(bottom)
+    assert "action 0 of 1 \u00b7 urgency 1 of 1" in _flat(bottom) and "not about it: 1 of 1 stayed" in _flat(bottom)
     # the wrong way is said
     tbl, _c, _r = _rescued(before_soon="minutes", after_soon="now")
     comp = ui_iv.table_component(tbl)
-    assert "urgency went the wrong way" in _by_class(comp, "iv-cell-ground")[0].title
+    assert "it became more urgent" in _by_class(comp, "iv-cell-ground")[0].title
     assert getattr(_by_class(comp, "iv-cell-ground")[0], "data-urgency") == "wrong way"
-    assert "urgency 0 of 1, 1 the wrong way" in _flat(_by_class(comp, "iv-grounded")[0])
+    assert "urgency 0 of 1 (1 more urgent)" in _flat(_by_class(comp, "iv-grounded")[0])
     for bad in (None, "x", {}, {"phrase": ""}, {"phrase": 3}, {"phrase": "not grounded", "of": "n"}):
         assert isinstance(ui_iv.ground_block(bad), list) and ui_iv.ground_counts(bad) in ("", )
         assert ui_iv.cell_ground({"ground": bad}) == [] or isinstance(ui_iv.cell_ground({"ground": bad}), list)
@@ -816,7 +816,7 @@ def test_a_cell_the_try_was_about_shows_two_small_bars_and_little_text():
                            "action_size": 0.4, "urgency_size": -0.25})
     assert act[0].style["width"] == "40%" and act[0].style["background"] == "#16a34a"
     assert urg[1].style["background"] == "#b91c1c" and urg[1].style["left"] == "38%"
-    assert "urgency went the wrong way" in mini.title
+    assert "it became more urgent" in mini.title
     # the same action: grey; later and smaller: green to the right
     _m, act, urg = bars({"action": False, "urgency": "followed", "action_size": 0.2,
                          "urgency_size": 0.5})
@@ -836,3 +836,34 @@ def test_a_cell_the_try_was_about_shows_two_small_bars_and_little_text():
         assert ui_iv.cell_ground(bad) == []
     ui_iv.cell_ground({"ground": {"action": "x", "urgency": 3, "action_size": "big",
                                   "urgency_size": None}})
+
+
+def test_the_summary_says_how_the_others_changed():
+    """Sunny, 2026-11-30: "others: 2 of 2 moved" and "1 the wrong way" were
+    vague about what the other recommendations did."""
+    from agentic import grounding4 as g, ui_intervene as ui_iv
+    def other(state="changed", impact=0.3, action=False, urgency="not followed"):
+        return {"state": state, "impact": impact, "named_removed": False,
+                "response": {"action": action, "urgency": urgency}}
+    o = g.others_moved([other(action=True), other(urgency="wrong way"), other(urgency="followed"),
+                        other(state="gone", impact=1.0), other(), other(state="stays", impact=0.0),
+                        {"state": "changed", "impact": 0.5, "named_removed": True}, None, "x"])
+    assert (o["of"], o["moved"]) == (6, 5)
+    assert o["how"] == {"dropped": 1, "another action": 1, "more urgent": 1, "less urgent": 1,
+                        "other fields": 1}
+    assert ui_iv.others_words(o) == ("not about it: 5 of 6 changed (1 dropped, 1 another action, "
+                                     "1 more urgent, 1 less urgent, 1 re-aimed or re-ranked only)")
+    # one recommendation can count under two
+    both = g.others_moved([other(action=True, urgency="wrong way")])
+    assert both["moved"] == 1 and both["how"]["another action"] == both["how"]["more urgent"] == 1
+    assert ui_iv.others_words(g.others_moved([other(state="stays", impact=0.0)])) == (
+        "not about it: 1 of 1 stayed")
+    for bad in (None, "x", {}, {"of": 0, "moved": 0}, {"of": "n"}, {"of": 2, "moved": 1, "how": "zz"}):
+        assert isinstance(ui_iv.others_words(bad), str)
+    assert g.others_moved(None) == {"of": 0, "moved": 0, "how": {
+        "dropped": 0, "another action": 0, "more urgent": 0, "less urgent": 0, "other fields": 0}}
+    # and "the wrong way" is said as what it is
+    assert ui_iv.ground_counts({"of": 2, "action": 2, "urgency": 0, "wrong": 1}) == (
+        "action 2 of 2 \u00b7 urgency 0 of 2 (1 more urgent)")
+    assert ui_iv.ground_counts({"of": 2, "action": 2, "urgency": 2}) == (
+        "action 2 of 2 \u00b7 urgency 2 of 2")
