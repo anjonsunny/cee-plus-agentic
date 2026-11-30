@@ -653,7 +653,8 @@ def test_a_feature_row_shows_its_parts_as_small_blocks():
     assert [b.style["background"] for b in blocks] == [
         "#16a34a", "#b91c1c", "#94a3b8", "#cbd5e1", "#16a34a"]
     heights = [int(b.style["height"][:-2]) for b in blocks]
-    assert heights == [2, 14, 8, 2, 8]                    # how much; never thinner than 2px
+    assert heights == [3, 23, 13, 2, 13]                  # how much; never thinner than 2px
+    assert all(b.style["width"] == "12px" for b in blocks)
     assert blocks[1].title == "all recommendations: 0.87 escalated"
     # what was in the words is on hover
     assert "its recommendations kept" in cell.title and "2 kept" in cell.title

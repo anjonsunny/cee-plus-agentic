@@ -1414,7 +1414,8 @@ def words_of(r: Any) -> str:
 
 BLOCK_COL = {"eased": "#16a34a", "escalated": "#b91c1c", "redirected": "#94a3b8",
              "changed": "#94a3b8", "unchanged": "#cbd5e1"}
-BLOCK_H = 16                                  # pixels: the height of a part that changed in full
+BLOCK_H = 26                                  # pixels: the height of a part that changed in full
+BLOCK_W = 12
 
 
 def part_blocks(r: Any) -> Any:
@@ -1435,14 +1436,14 @@ def part_blocks(r: Any) -> Any:
         blocks.append(html.Span(
             className="iv-block", title=f"{name}: {size:.2f} {p['direction']}",
             **{"data-direction": p["direction"], "data-part": name},
-            style={"display": "inline-block", "width": "6px", "borderRadius": "1px",
+            style={"display": "inline-block", "width": f"{BLOCK_W}px", "borderRadius": "2px",
                    "height": f"{max(2, round(size * BLOCK_H))}px",
                    "background": BLOCK_COL.get(p["direction"], "#94a3b8")}))
     if not blocks:
         return None
     return html.Span(blocks, className="iv-blocks",
-                     style={"display": "inline-flex", "alignItems": "flex-end", "gap": "2px",
-                            "height": f"{BLOCK_H}px", "marginLeft": "7px",
+                     style={"display": "inline-flex", "alignItems": "flex-end", "gap": "3px",
+                            "height": f"{BLOCK_H}px", "marginLeft": "9px",
                             "verticalAlign": "middle"})
 
 
@@ -1547,8 +1548,16 @@ KIND_TIP = {
 ONE_TRY = "removed in one try, counted once: "
 ONE_TRY_TIP = ("one try took these out together, so each row shows that try's share; "
                "the score counts the try once")
-A_COL, B_COL = "DECLARED IN THE RECOMMENDATIONS", "DECLARED IN ITS OWN GRAPH"
+# short heads, so the two columns are narrow and the summary has room
+# (Sunny, 2026-11-30: "they are too long"); what each means is on hover
+A_COL, B_COL = "DECLARED \u00b7 RECS", "DECLARED \u00b7 GRAPH"
+SUMMARY_COL = "SUMMARY"
+SUMMARY_TIP = ("where all the parts of the shift point, and the parts as blocks in this order: "
+               "danger level, all recommendations, graph, state, the thing that was tried. "
+               "Green = eased, red = escalated, grey = changed with no up or down; the height "
+               "is how much. Hover a block for its number")
 _HEAD_TIP = {
+    SUMMARY_COL: SUMMARY_TIP,
     A_COL: "how much the recommendations say this hazard matters: the danger the graph of "
            "the recommendations loses when this hazard is taken out of it",
     B_COL: "how much the model says this hazard matters, from its own graph of the scene: "
@@ -1820,7 +1829,7 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
               for h in gt_rows if h not in known]
     if feats or vrows:
         head = ["FEATURE", A_COL, B_COL, "MECHANISTIC"] + (["SHOULD MATTER"] if gt_on else []) \
-            + [""] + (["BY GROUND TRUTH"] if gt_on else [])
+            + [SUMMARY_COL] + (["BY GROUND TRUTH"] if gt_on else [])
         quiet = {"color": "#94a3b8", "fontSize": "10.5px"}
         body = []
         seen: set[str] = set()

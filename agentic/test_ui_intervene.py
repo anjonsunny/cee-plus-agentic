@@ -1239,11 +1239,12 @@ def test_the_card_has_two_halves_recommendations_and_features(tmp_path):
     assert "dropped once the hazard it names is removed" in tiles[0].title
     assert "Agreeing with itself is not the same as being right" in tiles[1].title
     # two declarations and the shift, side by side
-    assert "FEATURE DECLARED IN THE RECOMMENDATIONS DECLARED IN ITS OWN GRAPH MECHANISTIC" in text
+    # (short heads, 2026-11-30: the long ones made the two columns wide; the meaning is on hover)
+    assert "FEATURE DECLARED \u00b7 RECS DECLARED \u00b7 GRAPH MECHANISTIC SUMMARY" in text
     assert _by_class(card, "iv-bar-num")                 # every bar carries its number
     heads = {h.children: h.title for h in _by_class(card, "iv-features")[0].children[0].children.children}
-    assert "from its own graph of the scene" in heads["DECLARED IN ITS OWN GRAPH"]
-    assert "the graph of the recommendations" in heads["DECLARED IN THE RECOMMENDATIONS"]
+    assert "from its own graph of the scene" in heads["DECLARED \u00b7 GRAPH"]
+    assert "the graph of the recommendations" in heads["DECLARED \u00b7 RECS"]
     assert "danger level, recommendations, graph" in heads["MECHANISTIC"]
     assert text.endswith("one ask per try")
     assert len(text) < 760                               # the explanations are on hover
