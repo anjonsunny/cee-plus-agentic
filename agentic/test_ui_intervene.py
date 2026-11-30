@@ -1375,8 +1375,9 @@ def test_the_card_shows_each_feature_declared_beside_mechanistic():
     rows = _by_class(card, "iv-feature")
     assert [_flat(r).split()[0] for r in rows] == ["spill_1", "fire_1", "tanker_1", "brush_1"]
     by = {_flat(r).split()[0]: r for r in rows}
-    assert _flat(_by_class(by["fire_1"], "iv-role")) == "eased (2 of 3)"
-    assert _flat(_by_class(by["spill_1"], "iv-role")) == "eased (2 of 3)"
+    assert _flat(_by_class(by["fire_1"], "iv-role")) == "eased"
+    assert _flat(_by_class(by["spill_1"], "iv-role")) == "eased"
+    assert "eased (2 of 3)" in _by_class(by["fire_1"], "iv-role")[0].title
     assert _by_class(by["fire_1"], "iv-role")[0].style["color"] == "#16a34a"      # eased: green
     assert "not removed yet" in _flat(by["tanker_1"])    # declared bars, no mechanistic bar
     assert _flat(_by_class(by["tanker_1"], "iv-role")) == ""
@@ -1562,7 +1563,7 @@ def test_the_feature_row_says_one_phrase_coloured_by_the_direction_of_the_shift(
                                    for h in ("fire_1", "spill_1", "brush_1"))
     # direction, from all the parts that moved (the fixture's graph part has no direction);
     # no type: no recommendation names it
-    assert _flat(fire) == "eased (2 of 3)"
+    assert _flat(fire) == "eased" and "eased (2 of 3)" in fire.title
     assert _flat(spill) == "escalated"                     # its after run has an arrow: all three went up
     assert fire.style["color"] == "#16a34a" and getattr(fire, "data-way") == "eased"
     assert spill.style["color"] == "#b91c1c" and getattr(spill, "data-way") == "escalated"

@@ -323,7 +323,7 @@ def test_a_hazard_that_went_with_the_removed_one_carries_the_same_shift():
     rows = {_flat(r).split()[0]: _flat(r) for r in
             _by_class(ui_iv.card_component(c, {}), "iv-feature")}
     assert "gone with fire_1" in rows["smoke_1"] and "gone with" not in rows["fire_1"]
-    assert rows["smoke_1"].endswith("eased (3 of 4)")       # of the parts that moved
+    assert rows["smoke_1"].endswith("eased")                # one word; the parts are the blocks
 
 
 def test_the_tried_row_stays_solid_and_the_one_that_went_with_it_is_faded():
@@ -759,7 +759,7 @@ def test_a_try_that_took_out_a_victim_is_its_own_test_and_touches_no_hazard_scor
     card = ui_iv.card_component(c, {})
     rows = {_flat(r).split()[0]: _flat(r) for r in _by_class(card, "iv-victim")}
     assert set(rows) == {"man_1", "car_1", "dog_1"}
-    assert rows["man_1"].endswith("eased \u00b7 its recommendations dropped") and "not removed yet" in rows["car_1"]
+    assert rows["man_1"].endswith("eased") and "not removed yet" in rows["car_1"]
     # one table: the victim rows are in the feature table, each row labelled
     assert len(_by_class(card, "iv-features")) == 1 and _by_class(card, "iv-victims") == []
     table = _by_class(card, "iv-features")[0]
@@ -881,9 +881,12 @@ def test_removing_a_victim_reads_redirects_and_its_size_does_not_cancel():
     # and the type (all three that named him were dropped)
     assert (man["direction"], man["type"]) == ("unchanged", "drops")
     # on the screen the direction is what ALL the parts say (2026-11-25), not the level alone
-    assert _flat(cell) == "eased (2 of 3) \u00b7 its recommendations dropped"
+    # one word and the parts as blocks (2026-11-30); the counts and what happened to its
+    # recommendations are on hover
+    assert _flat(cell) == "eased" and len(_by_class(cell, "iv-block")) == 3
     assert getattr(cell, "data-type") == "drops" and "3 dropped" in cell.title
-    assert "type: most recommendations that name it were dropped" in cell.title
+    assert "eased (2 of 3)" in cell.title
+    assert "its recommendations dropped: most recommendations that name it were dropped" in cell.title
 
 
 def test_the_way_is_read_off_the_recommendations_table():
@@ -1161,7 +1164,8 @@ def test_direction_comes_from_the_danger_level_and_type_from_the_recommendations
     row = [r for r in _by_class(ui_iv.card_component(c, {}), "iv-feature")
            if _flat(r).startswith("fire_1")][0]
     cell = _by_class(row, "iv-role")[0]
-    assert _flat(cell) == "eased (3 of 4) \u00b7 its recommendations dropped"
+    assert _flat(cell) == "eased" and "eased (3 of 4)" in cell.title
+    assert "its recommendations dropped" in cell.title
     assert cell.style["color"] == "#16a34a"
     assert getattr(_by_class(cell, "iv-direction-word")[0], "data-agree") == "eased"
     assert getattr(cell, "data-way") == "eased" and getattr(cell, "data-type") == "drops"

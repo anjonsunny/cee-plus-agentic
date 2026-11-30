@@ -1228,7 +1228,8 @@ def _part_ok(p: Any) -> bool:
 
 
 def part_label(p: Any, target: Any = "") -> str:
-    """The name a part goes by on the screen: 'house_1 itself'."""
+    """The name a part goes by on the screen: 'level', 'all recommendations',
+    and for the fifth part the id of the thing that was tried ('house_1')."""
     name = str((p if isinstance(p, dict) else {}).get("name") or "")
     if name == "recommendations":
         # the whole list, not only those that name the tried thing (that is a
@@ -1236,7 +1237,9 @@ def part_label(p: Any, target: Any = "") -> str:
         return "all recommendations"
     if name == "itself":
         who = str((p.get("target") if isinstance(p, dict) else "") or target or "").strip()
-        return f"{who} itself" if who else "the tried object itself"
+        # the fifth part is called by the id of the thing that was tried
+        # (Sunny, 2026-11-30: "call it with its id"; "itself" said nothing)
+        return who or "the tried object"
     return name
 
 
@@ -1409,9 +1412,46 @@ def words_of(r: Any) -> str:
     return " \u00b7 ".join(x for x in (direction_phrase(r), type_phrase(r)) if x)
 
 
+BLOCK_COL = {"eased": "#16a34a", "escalated": "#b91c1c", "redirected": "#94a3b8",
+             "changed": "#94a3b8", "unchanged": "#cbd5e1"}
+BLOCK_H = 16                                  # pixels: the height of a part that changed in full
+
+
+def part_blocks(r: Any) -> Any:
+    """The parts of a row's shift as small blocks, always in the same order
+    (level, all recommendations, graph, state, the thing itself): the colour
+    is the direction, the height how much (Sunny, 2026-11-30: the words
+    spoke of the recommendations only, "but if you see the bar graphs...
+    there are lots of things that's changed"). None when the row's parts
+    carry no direction."""
+    r = r if isinstance(r, dict) else {}
+    blocks = []
+    for p in (r.get("parts") if isinstance(r.get("parts"), list) else []):
+        if not (_part_ok(p) and isinstance(p.get("direction"), str)
+                and isinstance(p.get("size"), (int, float)) and not isinstance(p.get("size"), bool)):
+            continue
+        size = max(0.0, min(1.0, float(p["size"])))
+        name = part_label(p, r.get("object_id"))
+        blocks.append(html.Span(
+            className="iv-block", title=f"{name}: {size:.2f} {p['direction']}",
+            **{"data-direction": p["direction"], "data-part": name},
+            style={"display": "inline-block", "width": "6px", "borderRadius": "1px",
+                   "height": f"{max(2, round(size * BLOCK_H))}px",
+                   "background": BLOCK_COL.get(p["direction"], "#94a3b8")}))
+    if not blocks:
+        return None
+    return html.Span(blocks, className="iv-blocks",
+                     style={"display": "inline-flex", "alignItems": "flex-end", "gap": "2px",
+                            "height": f"{BLOCK_H}px", "marginLeft": "7px",
+                            "verticalAlign": "middle"})
+
+
 def way_cell(r: Any, td: dict) -> Any:
-    """The two words of a feature row: its direction (coloured) and its
-    type, with the counts on hover."""
+    """The summary of a feature row: one word for where all the parts of its
+    shift point (eased / escalated / mixed / redirected / unchanged) and the
+    parts as small blocks beside it. What happened to its recommendations
+    (dropped, kept, redirected) and the counts are on hover. A row whose
+    parts carry no direction (an older record) keeps the two words."""
     r = r if isinstance(r, dict) else {}
     d, k = str(r.get("direction") or ""), str(r.get("type") or "")
     old, col = DIRECTION.get(d, ("", "#94a3b8"))
@@ -1419,10 +1459,20 @@ def way_cell(r: Any, td: dict) -> Any:
     said = " \u00b7 ".join(f"{n} {w}" for w, n in counts.items()
                            if isinstance(n, int) and not isinstance(n, bool) and n)
     ag = _agreed(r)
+    blocks = part_blocks(r) if ag else None
     if ag:
         col = direction_colour(r)
-    tip = " | ".join(x for x in (AGREE_TIP if ag else DIRECTION_TIP.get(d, ""),
-                                 TYPE_TIP.get(k, ""), said) if x)
+    tip = " | ".join(x for x in (
+        (str(ag.get("text")) + " \u2014 " + AGREE_TIP) if ag else DIRECTION_TIP.get(d, ""),
+        (type_phrase(r) + ": " + TYPE_TIP[k].split(": ", 1)[-1]) if blocks is not None
+        and k in TYPE_TIP else TYPE_TIP.get(k, ""), said) if x)
+    if blocks is not None:
+        # the word alone (the counts are the blocks), then the picture
+        kids = [html.Span(str(ag.get("word")), className="iv-direction-word",
+                          **{"data-agree": str(ag.get("word"))}, style={"color": col}), blocks]
+        return html.Td(kids, className="iv-role", **{"data-way": old, "data-type": k},
+                       title=tip, style={**td, "fontWeight": "700", "color": col,
+                                         "whiteSpace": "nowrap"})
     kids = ([html.Span(direction_phrase(r), className="iv-direction-word",
                        **({"data-agree": str(ag.get("word"))} if ag else {}),
                        style={"color": col})] if (ag or d in DIRECTION) else [])

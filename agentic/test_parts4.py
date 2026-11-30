@@ -237,7 +237,8 @@ def test_the_mechanistic_cell_carries_the_bars_of_its_parts():
     names = [r["name"] for r in data["rows"]]
     # "all recommendations": the whole list; those that name the thing are a
     # line of their own under "itself", and the two can go opposite ways
-    assert names == ["level", "all recommendations", "graph", "state", "person_1 itself"]
+    # the fifth part is called by the id of the thing that was tried (2026-11-30)
+    assert names == ["level", "all recommendations", "graph", "state", "person_1"]
     assert all(set(r) >= {"name", "size", "direction"} for r in data["rows"])
     own = data["rows"][-1]
     assert [x["name"] for x in own["lines"]][0] == "at risk"
@@ -245,7 +246,7 @@ def test_the_mechanistic_cell_carries_the_bars_of_its_parts():
     assert "average of the 5 parts" in data["foot"] and "eased" in data["foot"]
     # the picture replaces the text pop-up (they would cover each other);
     # the text stays on the element for a reader of the page source
-    assert not cell.title and "person_1 itself: 0.75 eased" in getattr(cell, "data-parts")
+    assert not cell.title and "person_1: 0.75 eased" in getattr(cell, "data-parts")
     # a second try's faded cell says so inside the picture
     faded = json.loads(getattr(ui_iv.mech_cell(row["person_1"], faded=True), "data-bars"))
     assert faded["note"] == ui_iv.ONE_TRY_TIP
@@ -275,8 +276,8 @@ def test_parts_without_a_direction_keep_the_text_pop_up():
                             "lines": [None, "x", {"name": "q"}]}], "agree": "no", "shift": "s"}):
         assert isinstance(ui_iv.bars_of(bad), str)
         ui_iv.mech_cell(bad)
-    assert ui_iv.part_label({"name": "itself"}) == "the tried object itself"
-    assert ui_iv.part_label({"name": "itself", "target": "car_1"}) == "car_1 itself"
+    assert ui_iv.part_label({"name": "itself"}) == "the tried object"
+    assert ui_iv.part_label({"name": "itself", "target": "car_1"}) == "car_1"
     assert ui_iv.part_label(None) == ""
 
 
@@ -325,7 +326,7 @@ def test_the_direction_of_a_row_is_what_all_its_parts_say():
     for bad in (None, "x", [], [None, 3, {"name": "a"}, {"direction": "banana", "size": 1}]):
         got = parts4.agree(bad)
         assert got["text"] == "" and got["word"] == "unchanged" and got["of"] == 0
-    assert parts4.label({"name": "itself"}) == "the tried object itself" and parts4.label(3) == ""
+    assert parts4.label({"name": "itself"}) == "the tried object" and parts4.label(3) == ""
 
 
 def test_the_row_shows_that_sentence_and_an_older_record_keeps_its_own():
@@ -628,3 +629,42 @@ def test_an_uncertain_pairing_shows_its_ceiling():
     assert _by_class(ui_iv.table_component(solid), "iv-pair-range") == []
     for bad in (None, "x", {}, {"impact_max": "big"}, {"impact_max": True}):
         assert ui_iv.uncertain_pair(bad) == []
+
+
+def test_a_feature_row_shows_its_parts_as_small_blocks():
+    """Sunny, 2026-11-30: the row said "mixed (3 eased, 2 escalated) · its
+    recommendations redirected": one word for all the parts, then a phrase
+    about the recommendations only. Now the word, and the parts as blocks:
+    the colour is the direction, the height how much."""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    row = {"object_id": "house_1", "direction": "eases", "type": "keeps", "counts": {"kept": 2},
+           "parts": [_p("level", 0.10, "eased"), _p("recommendations", 0.87, "escalated"),
+                     _p("graph", 0.50, "redirected"), _p("state", 0.0, "eased"),
+                     _p("itself", 0.51, "eased", target="house_1")]}
+    row["agree"] = parts4.agree(row["parts"])
+    cell = ui_iv.way_cell(row, {})
+    assert _flat(cell) == "mixed"                         # the word alone; no second phrase
+    blocks = _by_class(cell, "iv-block")
+    assert [getattr(b, "data-part") for b in blocks] == [
+        "level", "all recommendations", "graph", "state", "house_1"]          # by its id
+    assert [getattr(b, "data-direction") for b in blocks] == [
+        "eased", "escalated", "redirected", "unchanged", "eased"]
+    assert [b.style["background"] for b in blocks] == [
+        "#16a34a", "#b91c1c", "#94a3b8", "#cbd5e1", "#16a34a"]
+    heights = [int(b.style["height"][:-2]) for b in blocks]
+    assert heights == [2, 14, 8, 2, 8]                    # how much; never thinner than 2px
+    assert blocks[1].title == "all recommendations: 0.87 escalated"
+    # what was in the words is on hover
+    assert "its recommendations kept" in cell.title and "2 kept" in cell.title
+    assert "mixed (2 eased, 1 escalated)" in cell.title
+    # a row with no direction on its parts (an older record) keeps the two words
+    old = {"direction": "eases", "direction_by": "level", "type": "drops",
+           "parts": [{"name": "level", "signed": 0.1}]}
+    cell = ui_iv.way_cell(old, {})
+    assert _flat(cell) == "danger level eased · its recommendations dropped"
+    assert _by_class(cell, "iv-block") == []
+    for bad in (None, "x", {}, {"parts": "zz"}, {"parts": [None, 3, {"name": "a", "signed": 0.1,
+                                                                    "size": "big", "direction": 3}]}):
+        assert ui_iv.part_blocks(bad) is None
+        ui_iv.way_cell(bad, {})

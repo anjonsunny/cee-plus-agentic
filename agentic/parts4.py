@@ -137,12 +137,12 @@ PART_LABEL = {"level": "danger level", "recommendations": "all recommendations"}
 
 
 def label(p: Any) -> str:
-    """The name a part goes by in a sentence: 'danger level', 'house_1 itself'."""
+    """The name a part goes by in a sentence: 'danger level', 'house_1'."""
     p = p if isinstance(p, dict) else {}
     name = str(p.get("name") or "")
     if name == ITSELF:
         who = str(p.get("target") or "").strip()
-        return f"{who} itself" if who else "the tried object itself"
+        return who or "the tried object"     # by its id (Sunny, 2026-11-30)
     return PART_LABEL.get(name, name)
 
 
