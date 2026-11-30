@@ -1428,7 +1428,10 @@ def table(before: dict, tries: list[tuple[dict, dict]]) -> dict:
     for k, col in enumerate(columns):
         down = [cs[k] for cs in cells_by_row if k < len(cs)]
         col["ground"] = ground_summary(down)
-        col["others"] = others_moved(down)
+        # the same reading a row has for the tries not about it, with the
+        # same scale word (2026-11-30: the column said "not about it: 2 of 2
+        # changed" where the row said "spurious · moved in 3 of 4")
+        col["others"] = stability(down)
     return {"rows": rows, "columns": columns, "shift": shift_summary(rows),
             "place_flags": _place_flags(before),
             "same_hazards": sorted({grp[h] for h in grp})}

@@ -798,7 +798,11 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     assert mini.title == "grounded in urgency, not in action"
     bottom = _by_class(comp, "iv-grounded")[0]
     assert "action: non-grounded \u00b7 0 of 1 urgency: grounded \u00b7 1 of 1" in _flat(bottom)
-    assert "not about it: 1 of 1 stayed" in _flat(bottom)
+    # the column's line for the OTHER recommendations reads like the row's line for the
+    # other tries: the scale word, then the count
+    assert "non-spurious \u00b7 moved in 0 of 1 other recommendation" in _flat(bottom)
+    assert getattr(_by_class(bottom, "iv-others")[0], "data-word") == "non-spurious"
+    assert col["others"]["word"] == "non-spurious"
     # the wrong way is said
     tbl, _c, _r = _rescued(before_soon="minutes", after_soon="now")
     comp = ui_iv.table_component(tbl)
@@ -1064,3 +1068,24 @@ def test_the_other_tries_are_closed_rows_under_the_feature():
     # the page has the script that opens them
     from agentic import ui
     assert "iv-tries-toggle" in ui.app.index_string and "iv-try-row" in ui.app.index_string
+
+
+def test_the_column_and_the_row_say_the_others_the_same_way():
+    """Sunny, 2026-11-30: "row summary across columns has that correct for
+    other try. But column summary across rows, the other try is not same"."""
+    from agentic import grounding4 as g, ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    def other(moved):
+        return {"state": "changed" if moved else "stays", "impact": 0.3 if moved else 0.0,
+                "named_removed": False, "target_shift": 0.0,
+                "response": {"action": False, "urgency": "wrong way" if moved else "not followed"}}
+    st = g.stability([other(True), other(True), other(False)])
+    row = _flat(ui_iv.stability_block(st))
+    col = _flat(ui_iv.stability_block(st, "other recommendation", "other recommendations", "iv-others"))
+    assert row == "spurious \u00b7 moved in 2 of 3 other tries"
+    assert col == "spurious \u00b7 moved in 2 of 3 other recommendations"
+    one = g.stability([other(False)])
+    assert _flat(ui_iv.stability_block(one, "other recommendation", "other recommendations")) == (
+        "non-spurious \u00b7 moved in 0 of 1 other recommendation")
+    # how they moved is on hover in both
+    assert "2 more urgent" in ui_iv.stability_block(st, cls="iv-others")[0].title

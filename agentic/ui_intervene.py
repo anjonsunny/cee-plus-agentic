@@ -1149,7 +1149,8 @@ STABILITY_TIP = ("the other half of groundedness: a recommendation should stay a
 NO_TRY_YET = "no try about it yet"
 
 
-def stability_block(st: Any) -> list:
+def stability_block(st: Any, one: str = "other try", many: str = "other tries",
+                    cls: str = "iv-stability") -> list:
     """The second line of a row's reading: 'spurious \u00b7 moved in 1 of 1'
     / 'stable \u00b7 moved in 1 of 3', over the tries NOT about that
     recommendation. [] when there is none."""
@@ -1165,11 +1166,10 @@ def stability_block(st: Any) -> list:
     bits = [f"{v} {said.get(k, k)}" for k, v in how.items()
             if isinstance(v, int) and not isinstance(v, bool) and v]
     return [html.Div([html.Span(word, style={"color": SPUR_COL[rank], "fontWeight": "800"}),
-                      html.Span(f" \u00b7 moved in {m} of {n} "
-                                + ("other try" if n == 1 else "other tries"),
+                      html.Span(f" \u00b7 moved in {m} of {n} " + (one if n == 1 else many),
                                 style={"fontSize": "10px", "fontWeight": "600",
                                        "color": "#64748b"})],
-                     className="iv-stability", **{"data-word": word},
+                     className=cls, **{"data-word": word},
                      title=STABILITY_TIP + ("  |  how it moved: " + ", ".join(bits) if bits else ""))]
 
 
@@ -1480,9 +1480,10 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
     for c in cols:
         o = c.get("others") if isinstance(c.get("others"), dict) else {}
         n, m = o.get("of"), o.get("moved")
-        other = ([html.Div(others_words(o), className="iv-others", title=OTHERS_TIP,
-                           style={"fontSize": "10px", "color": "#64748b"})]
-                 if isinstance(n, int) and isinstance(m, int) and n else [])
+        # the same line a row has, counted down the column: the scale word,
+        # then in how many of the OTHER RECOMMENDATIONS it moved; how they
+        # moved is on hover, as in the row
+        other = stability_block(o, "other recommendation", "other recommendations", "iv-others")
         said = ground_block(c.get("ground"), "iv-col-ground") or [
             html.Div("no recommendation names it", className="iv-col-ground",
                      style={"fontWeight": "700", "color": "#94a3b8"})]
