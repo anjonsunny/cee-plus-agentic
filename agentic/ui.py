@@ -6294,6 +6294,25 @@ app.index_string = """<!DOCTYPE html>
     var z = document.getElementById('parts-pop'); if (z) z.style.display = 'none';
   });
 })();
+</script>
+<script>
+/* The other tries of a feature (Sunny, 2026-11-30: "collapsed rows... we can
+   uncollapse it to see the rests"). A click on a row's ".iv-tries-toggle"
+   opens or closes the thin rows right under it. Pure display. */
+document.addEventListener('click', function (e) {
+  var t = e.target.closest ? e.target.closest('.iv-tries-toggle') : null;
+  if (!t) return;
+  var tr = t.closest('tr'); if (!tr) return;
+  var open = !tr.classList.contains('tries-open');
+  tr.classList.toggle('tries-open', open);
+  var arrow = t.querySelector('.iv-tries-arrow');
+  if (arrow) arrow.textContent = open ? '\u25be' : '\u25b8';
+  var n = tr.nextElementSibling;
+  while (n && n.classList.contains('iv-try-row')) {
+    n.style.display = open ? 'table-row' : 'none';
+    n = n.nextElementSibling;
+  }
+});
 </script></body></html>"""
 
 def _picked(name: str, ticked, total: int):

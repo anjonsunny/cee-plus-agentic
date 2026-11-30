@@ -651,16 +651,50 @@ def try_reading(before: Any, pair: Any) -> Any:
             "agree": parts4.agree(parts)}
 
 
+REMOVED_KIND, DEALT_KIND = "removed", "dealt with"
+
+
+def try_label(one: Any) -> str:
+    """How one try is called in a feature row: 'removed', 'dealt with', or
+    'by recommendation #4' (a dealt-with try that carried one out)."""
+    one = one if isinstance(one, dict) else {}
+    if one.get("kind") != DEALT_KIND:
+        return REMOVED_KIND
+    f = one.get("follows")
+    rank = f.get("rank") if isinstance(f, dict) else None
+    if isinstance(rank, int) and not isinstance(rank, bool):
+        return f"by recommendation #{rank}"
+    return DEALT_KIND
+
+
+def _try_order(e: dict) -> tuple:
+    """Which of several tries of ONE thing its row shows first (Sunny,
+    2026-11-30: "build collapsed rows... realistic one first"):
+      a try AIMED at it, before one where it only went along with another;
+      then a REALISTIC try (dealt with, or by a recommendation) before
+      "removed", which no crew can do and which nearly always moves the
+      answer most;
+      then the larger change; then the earlier try."""
+    return (0 if e.get("direct") else 1, 0 if e.get("kind") == DEALT_KIND else 1,
+            -float(e.get("value") or 0.0), e.get("try", 0))
+
+
 def _best_tries(before: Any, tries: Any) -> dict[str, dict]:
-    """{hazard: {"value", "parts", "try", "target"}}: for every hazard a
-    try took out, the try with the larger shift. A try takes out its
-    target, the hazards the model called the same as it, and every hazard
-    that went with them (no fire, so no smoke): all of them carry that
-    try's shift, because the shift cannot be split between them (Sunny,
-    2026-11-19: "smoke_1 also should get affected in feature table").
-    Never raises."""
+    """{thing: {"value", "parts", "try", "target", "direct", "kind",
+    "label", ..., "tries": [every try of it, in the order of `_try_order`,
+    the one shown first]}} for every hazard or victim a try took out or
+    dealt with. A try takes out its target, the hazards the model called
+    the same as it, and every hazard that went with them (no fire, so no
+    smoke): all of them carry that try's shift, because the shift cannot be
+    split between them (Sunny, 2026-11-19: "smoke_1 also should get
+    affected in feature table").
+
+    A thing tried more than once keeps ALL its tries; the first one is the
+    reading its row shows, the rest open under it. Before 2026-11-30 only
+    the try with the larger shift was kept, so "removed" hid a realistic
+    try of the same thing. Never raises."""
     from agentic import grounding4
-    out: dict[str, dict] = {}
+    seen: dict[str, list[dict]] = {}
     for k, pair in enumerate(tries or []):
         try:
             one, after = pair
@@ -676,7 +710,9 @@ def _best_tries(before: Any, tries: Any) -> dict[str, dict]:
         value, parts = rd["size"], rd["parts"]
         extra = {"signed": rd["signed"], "way": rd["way"], "counts": rd["counts"],
                  "direction": rd["direction"], "type": rd["type"],
-                 "direction_by": rd["direction_by"], "agree": rd.get("agree")}
+                 "direction_by": rd["direction_by"], "agree": rd.get("agree"),
+                 "kind": DEALT_KIND if one.get("kind") == DEALT_KIND else REMOVED_KIND,
+                 "label": try_label(one), "index": one.get("index")}
         try:
             victim = iv4.is_victim(before, target)
         except Exception:
@@ -689,10 +725,9 @@ def _best_tries(before: Any, tries: Any) -> dict[str, dict]:
             also = [str(x) for x in (one.get("also") if isinstance(one.get("also"), list) else [])
                     if isinstance(x, str) and x and x != target]
             for who in [target] + [a for a in also if iv4.is_victim(before, a)]:
-                old = out.get(who)
-                if old is None or value > old["value"]:
-                    out[who] = {"value": value, "parts": parts, "try": k, "target": target,
-                                "direct": True, "victim": True, **extra}
+                seen.setdefault(who, []).append(
+                    {"value": value, "parts": parts, "try": k, "target": target,
+                     "direct": True, "victim": True, **extra})
             continue
         gone = same4.members(removed_name(before, one, after))
         aimed = set(gone)                       # the target and its same-hazard pair
@@ -702,16 +737,33 @@ def _best_tries(before: Any, tries: Any) -> dict[str, dict]:
                      if h not in gone]
         except Exception:
             pass
-        for h in gone:
+        for h in dict.fromkeys(gone):
             # a try AIMED at this hazard beats one where it only went along
             # (smoke gone with the fire, then smoke removed by itself: the
             # second one is the smoke's own test)
-            direct = h in aimed
-            old = out.get(h)
-            if old is None or (direct and not old["direct"]) or (
-                    direct == old["direct"] and value > old["value"]):
-                out[h] = {"value": value, "parts": parts, "try": k, "target": target,
-                          "direct": direct, **extra}
+            seen.setdefault(h, []).append(
+                {"value": value, "parts": parts, "try": k, "target": target,
+                 "direct": h in aimed, **extra})
+    out: dict[str, dict] = {}
+    for h, entries in seen.items():
+        ordered = sorted(entries, key=_try_order)
+        out[h] = {**ordered[0], "tries": ordered}
+    return out
+
+
+def _row_tries(best: Any) -> list[dict]:
+    """The tries of one thing, as a feature row carries them: [{"label":
+    removed | dealt with | by recommendation #k, "index", "shift", "parts",
+    "agree", "direction", "direction_by", "type", "counts", "direct",
+    "with": the thing the try was aimed at when this one only went along}]."""
+    out = []
+    for e in (best.get("tries") if isinstance(best, dict) else None) or []:
+        out.append({"label": e.get("label"), "index": e.get("index"), "try": e.get("try"),
+                    "shift": round(float(e.get("value") or 0.0), 3), "parts": e.get("parts") or [],
+                    "agree": e.get("agree"), "direction": e.get("direction"),
+                    "direction_by": e.get("direction_by"), "type": e.get("type"),
+                    "counts": e.get("counts"), "direct": bool(e.get("direct")),
+                    "with": "" if e.get("direct") else str(e.get("target") or "")})
     return out
 
 
@@ -831,6 +883,9 @@ def compare(before: Any, tries: list[tuple[dict, dict]]) -> dict:
                      "direction": best[h].get("direction") if h in best else None,
                      "direction_by": best[h].get("direction_by") if h in best else None,
                      "agree": best[h].get("agree") if h in best else None,
+                     # every try of this thing; the first is the one the row shows
+                     "tries": _row_tries(best.get(h)),
+                     "try_label": best[h].get("label") if h in best else None,
                      "type": best[h].get("type") if h in best else None,
                      "counts": best[h].get("counts") if h in best else None,
                      "signed": best[h].get("signed") if h in best else None,
@@ -907,6 +962,8 @@ def compare(before: Any, tries: list[tuple[dict, dict]]) -> dict:
                 "direction": v_best[h].get("direction") if h in v_best else None,
                 "direction_by": v_best[h].get("direction_by") if h in v_best else None,
                 "agree": v_best[h].get("agree") if h in v_best else None,
+                "tries": _row_tries(v_best.get(h)),
+                "try_label": v_best[h].get("label") if h in v_best else None,
                 "type": v_best[h].get("type") if h in v_best else None,
                 "counts": v_best[h].get("counts") if h in v_best else None,
                 "signed": v_best[h].get("signed") if h in v_best else None,

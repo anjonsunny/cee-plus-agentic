@@ -1751,6 +1751,74 @@ def part_blocks(r: Any) -> Any:
                             "verticalAlign": "middle"})
 
 
+TRIES_TIP = ("this thing was tried more than once. The row shows the realistic try (dealt with, "
+             "or by a recommendation) before 'removed', and of those the one that changed the "
+             "answer most. Click to see the others")
+
+
+def _try_name(t: Any) -> str:
+    """'#2 by recommendation #4' / '#3 removed (with fire_1)'."""
+    t = t if isinstance(t, dict) else {}
+    i = t.get("index")
+    lead = f"#{i} " if isinstance(i, int) and not isinstance(i, bool) else ""
+    w = str(t.get("with") or "")
+    return lead + str(t.get("label") or "try") + (f" (with {w})" if w else "")
+
+
+def row_tries(r: Any) -> list[dict]:
+    r = r if isinstance(r, dict) else {}
+    return [t for t in (r.get("tries") if isinstance(r.get("tries"), list) else [])
+            if isinstance(t, dict)]
+
+
+def tries_toggle(r: Any) -> list:
+    """Under the name of a feature tried more than once: '\u25b8 3 tries \u00b7
+    showing #2 by recommendation #4'. A click opens the other tries under
+    the row (the page's script). [] for a feature tried once or not at all."""
+    tries = row_tries(r)
+    if len(tries) < 2:
+        return []
+    return [html.Div([html.Span("\u25b8", className="iv-tries-arrow",
+                                style={"display": "inline-block", "width": "11px"}),
+                      html.Span(f"{len(tries)} tries \u00b7 showing {_try_name(tries[0])}")],
+                     className="iv-tries-toggle", title=TRIES_TIP, role="button",
+                     style={"fontSize": "10px", "fontWeight": "700", "color": "#1d4ed8",
+                            "cursor": "pointer", "userSelect": "none", "whiteSpace": "nowrap"})]
+
+
+def try_rows(r: Any, td: dict, gt_on: bool = False) -> list:
+    """The other tries of one feature, one thin row each, closed until its
+    toggle is clicked (Sunny, 2026-11-30: "build collapsed rows but show only
+    the max change one... we can uncollapse it to see the rests"). Each has
+    its own bar (how much the answer changed in THAT try, 0 to 1, with the
+    parts on hover) and its own summary blocks."""
+    tries = row_tries(r)
+    if len(tries) < 2:
+        return []
+    oid = str((r if isinstance(r, dict) else {}).get("object_id") or "")
+    thin = {**td, "paddingTop": "2px", "paddingBottom": "2px", "background": "#f8fafc"}
+    out = []
+    for t in tries[1:]:
+        row = {**t, "object_id": oid}
+        sh = t.get("shift")
+        bars = bars_of(row)
+        mech = (html.Div([_bar(sh, "#16a34a")], className="iv-try-mech",
+                         **({"data-bars": bars} if bars else {}))
+                if isinstance(sh, (int, float)) and not isinstance(sh, bool) else "")
+        tds = [html.Td(_try_name(t), className="iv-try-name",
+                       style={**thin, "paddingLeft": "22px", "fontSize": "10.5px",
+                              "color": "#475569", "whiteSpace": "nowrap"}),
+               html.Td("", style=thin), html.Td("", style=thin), html.Td(mech, style=thin)]
+        if gt_on:
+            tds.append(html.Td("", style=thin))
+        tds.append(way_cell(row, thin))
+        if gt_on:
+            tds.append(html.Td("", style=thin))
+        out.append(html.Tr(tds, className="iv-try-row", **{"data-of": oid},
+                           style={"display": "none"}))
+    return out
+
+
 def way_cell(r: Any, td: dict) -> Any:
     """The summary of a feature row: one word for where all the parts of its
     shift point (eased / escalated / mixed / redirected / unchanged) and the
@@ -2102,11 +2170,12 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
             way = ("" if not isinstance(sh, (int, float)) or isinstance(sh, bool) else
                    "eased" if sh > 0 else "escalated" if sh < 0 else "unchanged")
             td = {**_TD, "borderTop": "2px solid #cbd5e1"} if k == 0 else _TD
-            tds = [html.Td(html.Div(
+            tds = [html.Td([html.Div(
                 [ent_chip(oid, "#f97316"), kind("victim")]
                 + ([html.Span(" \u00b7 " + state, className="iv-state",
                               style={"color": "#64748b"})] if state else []),
-                className="iv-name", style={"whiteSpace": "nowrap"}), style=td),
+                className="iv-name", style={"whiteSpace": "nowrap"})] + tries_toggle(r),
+                style=td),
                    html.Td(_bar(r.get("says_advice"), "#64748b"), style=td),
                    html.Td(_bar(r.get("says"), "#334155"), style=td),
                    html.Td(mech_cell(r) if r.get("does") is not None
@@ -2127,6 +2196,7 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
                                           "#94a3b8" if short == "not removed yet"
                                           else "#b91c1c"}))
             out.append(html.Tr(tds, className="iv-victim"))
+            out += try_rows(r, _TD, gt_on)
         return out
     known = {str(r.get("object_id")) for r in feats}
     feats += [{"object_id": h, "says": 0.0, "does": None, "role": "not declared by the model"}
@@ -2175,7 +2245,8 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
                                               "these were removed, and carries that try's shift",
                                         style={"fontSize": "10px", "color": "#64748b"})]
                               if (went := [str(x) for x in (r.get("gone_with") or [])])
-                              and r.get("does") is not None else []), style=_TD),
+                              and r.get("does") is not None else [])
+                           + tries_toggle(r), style=_TD),
                    html.Td(_bar(r.get("says_advice"), "#64748b"), style=_TD),
                    html.Td(_bar(r.get("says"), "#334155"), style=_TD),
                    html.Td(mech_cell(r, again)
@@ -2211,6 +2282,7 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
                                                                  "not tested alone")
                                           else "#b91c1c"}))
             body.append(html.Tr(tds, className="iv-feature"))
+            body += try_rows(r, _TD, gt_on)
         body += victim_trs()
         rows.append(html.Table(
             [html.Thead(html.Tr([html.Th(x, style=_TH, title=_HEAD_TIP.get(x, ""))
