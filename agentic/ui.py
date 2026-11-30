@@ -6121,6 +6121,8 @@ app.index_string = """<!DOCTYPE html>
   #parts-pop .pp-row.sub .pp-track { height:7px; }
   #parts-pop .pp-track:before { content:''; position:absolute; left:50%; top:-4px; bottom:-4px;
       width:1px; background:#94a3b8; }
+  #parts-pop .pp-track.pp-plain { background:#e2e8f0; border-radius:2px; }
+  #parts-pop .pp-track.pp-plain:before { display:none; }
   #parts-pop .pp-bar { position:absolute; top:0; bottom:0; border-radius:2px; }
   #parts-pop .pp-val { flex:1 1 auto; padding-left:8px; white-space:nowrap; font-weight:700; }
   #parts-pop .pp-was { font-size:11px; color:#334155; padding:0 0 3px 12px; white-space:normal;
@@ -6240,7 +6242,9 @@ app.index_string = """<!DOCTYPE html>
     var t = el('pp-track'), b = el('pp-bar');
     var size = Math.max(0, Math.min(1, +p.size || 0)), half = size * 50;
     var col = COL[p.direction];
-    if (p.direction === 'eased') { b.style.left = '50%'; b.style.width = half + '%'; }
+    if (p.plain) { b.style.left = '0'; b.style.width = (size * 100) + '%'; col = '#64748b';
+                   t.classList.add('pp-plain'); }
+    else if (p.direction === 'eased') { b.style.left = '50%'; b.style.width = half + '%'; }
     else if (p.direction === 'escalated') { b.style.left = (50 - half) + '%'; b.style.width = half + '%'; }
     else { b.style.left = (50 - half / 2) + '%'; b.style.width = half + '%'; }
     b.style.background = col || 'repeating-linear-gradient(90deg,#94a3b8 0 3px,transparent 3px 6px)';
