@@ -352,34 +352,59 @@ def rec_targets(info: Any, rank: Any) -> list[str]:
     return [hazard] if hazard in can else []
 
 
-def recs_for(info: Any, target: Any) -> list[int]:
-    """The ranks of the recommendations that ACT ON the picked thing.
+def _quad_ends(r: Any) -> tuple[str, list[str]]:
+    """(the hazard, [the things it protects]) of one recommendation: the
+    two ends of its quad."""
+    q = r.get("structured_reasoning") if isinstance(r, dict) else None
+    q = q if isinstance(q, dict) else {}
+    aff = q.get("affected_objects") if isinstance(q.get("affected_objects"), list) else []
+    return str(q.get("threat") or "").strip(), [str(x) for x in aff if isinstance(x, str) and x]
 
-    A recommendation names two ends, a hazard and who it protects, and
-    carrying it out changes only one of them (`rec_targets`). It is offered
-    only under the end it changes (Sunny, 2026-11-25: "intervention should
-    be on a target variable... the feature table should only reflect
-    that"): "extricate person_1" under person_1, never under building_1,
-    its hazard, which stays as it is. A pick that stands for two hazards
-    the model called the same counts for both."""
+
+def rec_end(info: Any, rank: Any, target: Any) -> str:
+    """Which end of recommendation `rank` the picked thing is: "hazard",
+    "victim", or "" when the recommendation does not name it. A pick that
+    stands for two hazards the model called the same counts for both."""
+    r = rec_of(info, rank)
+    if r is None:
+        return ""
     unit = set(pick_unit(info, target))
-    return [r["rank"] for r in _acting_recs(info) if unit & set(rec_targets(info, r["rank"]))]
+    hazard, victims = _quad_ends(r)
+    return "hazard" if hazard in unit else "victim" if unit & set(victims) else ""
+
+
+def recs_for(info: Any, target: Any) -> list[int]:
+    """The ranks of the recommendations that NAME the picked thing, at
+    either end of their quad: it is their hazard, or one of the things they
+    protect.
+
+    A recommendation is one arrow, hazard -> victim, and the model itself
+    says it exists because of both ("because building_1 is collapsed, it
+    may harm the officers"). The arrow can be resolved from either end, and
+    we choose which (Sunny, 2026-11-30: "we can choose either victim or
+    hazard"; "if we use quad that means the rec also addresses them, at
+    least according to the model"). For a few days the recommendation was
+    offered only under the end its ACTION moves (the officers, for "move
+    the officers back"), which was my reading of the sentence, not the
+    model's declared reason, and hid the hazard end.
+    The thing that is picked is the thing that is changed in the picture,
+    so the feature row that moves is still exactly the one that was tried."""
+    return [r["rank"] for r in _acting_recs(info) if rec_end(info, r["rank"], target)]
 
 
 def rec_options(info: Any, target: Any = None) -> list[dict]:
     """One option per recommendation that can be followed. With `target`,
-    only those that act on it. Each says what it acts on (a recommendation
-    may act on more than one: "move both officers back")."""
-    only = None if target is None else set(recs_for(info, target))
+    only those that name it, each saying which end of the recommendation
+    the pick is ("its hazard" / "it protects it")."""
     out = []
     for r in _acting_recs(info):
-        acts = rec_targets(info, r["rank"])
-        if not acts or (only is not None and r["rank"] not in only):
+        end = rec_end(info, r["rank"], target) if target is not None else "any"
+        if not end:
             continue
         text = " ".join(r["action"].split())
+        tail = {"hazard": " \u00b7 its hazard", "victim": " \u00b7 it protects it"}.get(end, "")
         out.append({"label": f" #{r['rank']} " + (text if len(text) <= 90 else text[:87] + "...")
-                    + " \u00b7 acts on " + ", ".join(acts),
-                    "value": r["rank"]})
+                    + tail, "value": r["rank"]})
     return out
 
 
@@ -427,23 +452,49 @@ def follow_instructions(info: Any, rank: Any) -> tuple[str, str]:
 
 def follow_record(info: Any, rank: Any, target: Any) -> dict:
     """What a try keeps when the picked thing is changed BY A RECOMMENDATION:
-      {"target": the thing that recommendation acts on (the pick),
+      {"target": the thing that is changed (the pick),
        "follows": {"rank", "action"},
-       "also": [the other things it acted on]}
-    {} when that recommendation does not act on the pick.
+       "end": "hazard" | "victim" (which end of that recommendation it is),
+       "also": [the other things changed with it]}
+    {} when that recommendation does not name the pick.
 
+    `also`: at the victim end, when the recommendation's own action moves
+    them ("move both officers back"), every victim it moves is changed, so
+    the others are listed. At the hazard end it is the pick alone.
     The pick may be an option that stands for two hazards the model called
-    the same (building_1 + rubble_1); the one the recommendation acts on is
+    the same (building_1 + rubble_1); the one the recommendation names is
     the one recorded."""
     r = rec_of(info, rank)
-    if r is None or r["rank"] not in recs_for(info, target):
+    end = rec_end(info, rank, target)
+    if r is None or not end:
         return {}
-    acts = rec_targets(info, rank)
     unit = pick_unit(info, target)
-    lead = next(t for t in acts if t in unit)
-    return {"target": lead,
+    hazard, victims = _quad_ends(r)
+    acts = rec_targets(info, rank)
+    if end == "hazard":
+        lead, also = hazard, []
+    else:
+        lead = next(u for u in unit if u in victims)
+        also = [t for t in acts if t != lead] if lead in acts else []
+    return {"target": lead, "end": end,
             "follows": {"rank": r["rank"], "action": " ".join(r["action"].split())},
-            "also": [t for t in acts if t != lead]}
+            "also": also}
+
+
+def follow_texts(info: Any, rank: Any, target: Any) -> tuple[str, str]:
+    """(caption instruction, image instruction) for changing the picked
+    thing by a recommendation. When the pick is the end the
+    recommendation's own action moves, the instruction is that action,
+    carried out. When it is the OTHER end (the building, for "move the
+    officers back"), the action says nothing about it, so the instruction
+    is the plain one for dealing with that thing. ("", "") when the
+    recommendation does not name the pick."""
+    rec = follow_record(info, rank, target)
+    if not rec:
+        return "", ""
+    if rec["target"] in rec_targets(info, rank):
+        return follow_instructions(info, rank)
+    return instructions(info, rec["target"], DEALT_WITH)
 
 
 def victim_instructions(label: str, others: list[str]) -> tuple[str, str]:
@@ -643,6 +694,8 @@ def finish_try(base_dir: Path, after_dir: Path | None, pending: dict,
         one["follows"] = pending["follows"]
         one["also"] = [str(x) for x in (pending.get("also") if isinstance(pending.get("also"), list)
                                         else []) if isinstance(x, str) and x]
+        if pending.get("end") in ("hazard", "victim"):
+            one["end"] = pending["end"]
     if error:
         return {**one, "status": "failed", "why": str(error)}
     base = iv4.result_from_run_dir(base_dir)

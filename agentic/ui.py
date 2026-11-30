@@ -6972,7 +6972,7 @@ def iv_pick(clicks, options, run_id):
               State("run-id", "data"), State("iv-follow", "value"))
 def iv_follow_options(target, kind, run_id, value):
     """The WHICH row under HOW: shown only for "by a recommendation", and
-    listing the recommendations that ACT ON the picked thing. A pick is
+    listing the recommendations that NAME the picked thing, at either end. A pick is
     kept while it is still one of them; a lone one is picked for you."""
     from agentic import ui_intervene
     if kind != ui_intervene.BY_REC:
@@ -7002,13 +7002,12 @@ def iv_instructions(target, kind, follow, run_id=None):
     info = _iv_info(run_id)
     if kind == ui_intervene.BY_REC:
         # its own action, carried out; nothing until one is picked
-        cap, img = (ui_intervene.follow_instructions(info, follow)
-                    if info and target and ui_intervene.follow_record(info, follow, target)
-                    else ("", ""))
+        cap, img = (ui_intervene.follow_texts(info, follow, target)
+                    if info and target else ("", ""))
         if not cap:
             said = ("pick the recommendation to carry out" if info and target
                     and ui_intervene.rec_options(info, target)
-                    else "no recommendation acts on this one: use dealt with or removed")
+                    else "no recommendation names this one: use dealt with or removed")
             return ([html.Div(said, className="iv-follow-none",
                               style={"fontSize": "11px", "color": "#b45309"})],
                     str(info.get("caption") or "") if info else "")

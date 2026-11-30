@@ -1683,50 +1683,55 @@ def test_an_adjusted_cell_says_which_way_it_went_and_the_bar_takes_that_colour()
     assert reasons[-1].style["color"] == "#64748b"                  # rank: no direction, grey
 
 
-# ── changing the picked thing BY A RECOMMENDATION (2026-11-25) ───────────────
+# ── changing the picked thing BY A RECOMMENDATION (2026-11-25, 2026-11-30) ───
 # Sunny: "the rec should be an alternative to dealt with or remove... and it
-# should come after the variable picking dropdown".
+# should come after the variable picking dropdown"; then, 2026-11-30: "we can
+# choose either victim or hazard" and "if we use quad that means the rec also
+# addresses them, at least according to the model".
+# The test scene: #1 "Move man_1 away from fire_1" (hazard fire_1, protects
+# man_1); #2 "Close the valve on tanker_1" (hazard tanker_1, protects man_1).
 
 def _follow_info(tmp_path):
     return ui_iv.base_info(_run_dir(tmp_path))
 
 
-def test_a_recommendation_acts_on_what_it_moves_or_on_its_hazard(tmp_path):
+def test_what_the_action_of_a_recommendation_moves(tmp_path):
     """'Move man_1 away from fire_1' moves the man; 'Close the valve on
-    tanker_1' deals with the tanker."""
+    tanker_1' deals with the tanker. This decides the edit instruction, not
+    where the recommendation is offered."""
     info = _follow_info(tmp_path)
     assert ui_iv.rec_targets(info, 1) == ["man_1"]          # it names who it protects
     assert ui_iv.rec_targets(info, 2) == ["tanker_1"]       # it does not: its hazard
     assert ui_iv.rec_targets(info, 9) == [] and ui_iv.rec_of(info, 9) is None
-    # a recommendation that moves two: both, in its own order
     two = {**info, "result": {**info["result"], "recommendations": [
         {"rank": 1, "action": "Move man_1 and fire_1 back.", "structured_reasoning": {
             "threat": "tanker_1", "effect": "may_harm", "affected_objects": ["man_1", "fire_1"]}}]}}
     assert ui_iv.rec_targets(two, 1) == ["man_1", "fire_1"]
-    assert ui_iv.follow_record(two, 1, "man_1")["also"] == ["fire_1"]
-    # a "no action" line, or one that names nothing that can be tried, is not offered
+    assert ui_iv.follow_record(two, 1, "man_1")["also"] == ["fire_1"]     # both are moved
+    # a "no action" line is never offered
     none = {**info, "result": {**info["result"], "recommendations": [
-        {"rank": 1, "action": "No action for road_1.", "benign": True, "structured_reasoning": {
-            "threat": "road_1", "effect": "N/A", "affected_objects": []}},
-        {"rank": 2, "action": "Watch cloud_7.", "structured_reasoning": {
-            "threat": "cloud_7", "effect": "may_harm", "affected_objects": ["bird_3"]}}]}}
-    assert ui_iv.rec_options(none) == [] and ui_iv.recs_for(none, "road_1") == []
+        {"rank": 1, "action": "No action for fire_1.", "benign": True, "structured_reasoning": {
+            "threat": "fire_1", "effect": "N/A", "affected_objects": []}}]}}
+    assert ui_iv.rec_options(none) == [] and ui_iv.recs_for(none, "fire_1") == []
 
 
-def test_a_recommendation_is_offered_only_under_the_thing_it_changes(tmp_path):
-    """Sunny, 2026-11-25: a recommendation has a hazard and a target, and
-    carrying it out changes ONE of them. #1 (hazard fire_1) moves man_1: it
-    is offered under the man, never under the fire. #2 (protects man_1)
-    closes the tanker's valve: under the tanker, never under the man."""
+def test_a_recommendation_is_offered_at_either_end_of_its_quad(tmp_path):
+    """The model says #1 exists because of fire_1 AND for man_1: the arrow
+    can be resolved from either end, and we choose which."""
     info = _follow_info(tmp_path)
-    assert ui_iv.recs_for(info, "man_1") == [1]
-    assert ui_iv.recs_for(info, "tanker_1") == [2]
-    assert ui_iv.recs_for(info, "fire_1") == []            # only its hazard: not changed by it
+    assert ui_iv.recs_for(info, "fire_1") == [1]            # its hazard
+    assert ui_iv.recs_for(info, "tanker_1") == [2]          # its hazard
+    assert ui_iv.recs_for(info, "man_1") == [1, 2]          # both protect him
     assert ui_iv.recs_for(info, "ghost_9") == [] and ui_iv.recs_for(info, None) == []
+    assert (ui_iv.rec_end(info, 1, "fire_1"), ui_iv.rec_end(info, 1, "man_1"),
+            ui_iv.rec_end(info, 1, "tanker_1"), ui_iv.rec_end(info, 9, "man_1")) == (
+        "hazard", "victim", "", "")
+    # each option says which end of the recommendation the pick is
+    assert ui_iv.rec_options(info, "fire_1") == [
+        {"label": " #1 Move man_1 away from fire_1. \u00b7 its hazard", "value": 1}]
     opts = ui_iv.rec_options(info, "man_1")
-    assert [o["value"] for o in opts] == [1]
-    assert opts[0]["label"] == " #1 Move man_1 away from fire_1. \u00b7 acts on man_1"
-    assert ui_iv.rec_options(info, "fire_1") == []
+    assert [o["value"] for o in opts] == [1, 2]
+    assert all(o["label"].endswith("\u00b7 it protects it") for o in opts)
     assert [o["value"] for o in ui_iv.rec_options(info)] == [1, 2]      # no pick: all
 
 
@@ -1749,25 +1754,42 @@ def test_the_edit_instruction_is_the_action_in_plain_words(tmp_path):
         assert ui_iv.plain_action(bad, None) == ""
 
 
+def test_the_instruction_follows_the_end_that_was_picked(tmp_path):
+    """The end the action moves: the action, carried out. The OTHER end (the
+    fire, for "move the man away"): the action says nothing about it, so the
+    plain instruction for dealing with that thing."""
+    info = _follow_info(tmp_path)
+    assert ui_iv.follow_texts(info, 1, "man_1") == ui_iv.follow_instructions(info, 1)
+    other = ui_iv.follow_texts(info, 1, "fire_1")
+    assert other == ui_iv.instructions(info, "fire_1", ui_iv.DEALT_WITH) and other[0]
+    assert "has been carried out" not in other[1]
+    assert ui_iv.follow_texts(info, 2, "tanker_1") == ui_iv.follow_instructions(info, 2)
+    assert ui_iv.follow_texts(info, 2, "man_1") == ui_iv.instructions(info, "man_1", ui_iv.DEALT_WITH)
+    assert ui_iv.follow_texts(info, 1, "tanker_1") == ("", "")      # #1 does not name the tanker
+    assert ui_iv.follow_texts(info, 9, "man_1") == ("", "") and ui_iv.follow_texts(None, 1, "man_1") == ("", "")
+
+
 def test_the_record_of_a_try_by_a_recommendation(tmp_path):
     info = _follow_info(tmp_path)
-    rec = ui_iv.follow_record(info, 1, "man_1")
-    assert rec == {"target": "man_1",
-                   "follows": {"rank": 1, "action": "Move man_1 away from fire_1."}, "also": []}
-    assert ui_iv.follow_record(info, 2, "tanker_1")["target"] == "tanker_1"
-    # the other end of a recommendation is not changed by it: no such try
-    assert ui_iv.follow_record(info, 1, "fire_1") == {}      # its hazard
-    assert ui_iv.follow_record(info, 2, "man_1") == {}       # who it protects
+    assert ui_iv.follow_record(info, 1, "man_1") == {
+        "target": "man_1", "end": "victim",
+        "follows": {"rank": 1, "action": "Move man_1 away from fire_1."}, "also": []}
+    # the hazard end: the fire is what is changed, and nothing else with it
+    assert ui_iv.follow_record(info, 1, "fire_1") == {
+        "target": "fire_1", "end": "hazard",
+        "follows": {"rank": 1, "action": "Move man_1 away from fire_1."}, "also": []}
+    # the victim end of a recommendation whose action deals with its hazard
+    rec = ui_iv.follow_record(info, 2, "man_1")
+    assert (rec["target"], rec["end"], rec["also"]) == ("man_1", "victim", [])
+    # a recommendation that does not name the pick
+    assert ui_iv.follow_record(info, 1, "tanker_1") == {}
     assert ui_iv.follow_record(info, None, "man_1") == {} and ui_iv.follow_record(info, 9, "man_1") == {}
     # how it reads
-    one = {"kind": "dealt with", **rec}
+    one = {"kind": "dealt with", **ui_iv.follow_record(info, 1, "fire_1")}
     assert ui_iv.followed(one) == 1
-    assert ui_iv.kind_phrase(one, "man_1") == "man_1 dealt with by recommendation #1"
+    assert ui_iv.kind_phrase(one, "fire_1") == "fire_1 dealt with by recommendation #1"
     assert ui_iv.kind_phrase({**one, "also": ["dog_1"]}, "man_1") == (
         "man_1 + dog_1 dealt with by recommendation #1")
-    # (a try saved on 2026-11-25 with the older "for building_1" mark reads the same)
-    assert ui_iv.kind_phrase({**one, "addresses": "fire_1"}, "man_1") == (
-        "man_1 dealt with by recommendation #1")
     assert ui_iv.kind_phrase({"kind": "dealt with"}, "man_1") == "man_1 dealt with"
     assert ui_iv.kind_phrase({**one, "kind": "removed"}, "man_1") == "removed man_1"
     for bad in (None, "x", {}, {"follows": "one"}, {"follows": {"rank": "1"}},
@@ -1777,7 +1799,8 @@ def test_the_record_of_a_try_by_a_recommendation(tmp_path):
     import pathlib
     base = pathlib.Path(info["dir"])
     saved = ui_iv.finish_try(base, None, {**PENDING, **one}, error="x")
-    assert saved["follows"]["rank"] == 1 and saved["also"] == [] and "addresses" not in saved
+    assert saved["follows"]["rank"] == 1 and saved["also"] == [] and saved["end"] == "hazard"
+    assert "end" not in ui_iv.finish_try(base, None, {**PENDING, **one, "end": "banana"}, error="x")
     assert "follows" not in ui_iv.finish_try(base, None, PENDING, error="x")
     assert "follows" not in ui_iv.finish_try(base, None, {**PENDING, "follows": "zz"}, error="x")
 
@@ -1790,39 +1813,44 @@ def test_the_record_of_a_try_by_a_recommendation(tmp_path):
                                                                   "structured_reasoning": {}}]},
                                   "candidates": "zz"}])
 def test_a_malformed_run_offers_no_recommendation_to_follow(bad):
-    assert ui_iv.rec_options(bad) == [] and ui_iv.rec_options(bad, "man_1") == []
+    assert ui_iv.rec_options(bad, "man_1") == []
     assert ui_iv.recs_for(bad, "man_1") == []
     for rank in (1, None, "1", True, [1]):
         assert ui_iv.rec_targets(bad, rank) == []
+        assert ui_iv.rec_end(bad, rank, "man_1") == ""
         assert ui_iv.follow_instructions(bad, rank) == ("", "")
+        assert ui_iv.follow_texts(bad, rank, "man_1") == ("", "")
         assert ui_iv.follow_record(bad, rank, "man_1") == {}
 
 
 def test_the_form_offers_by_a_recommendation_as_a_third_way(page):
+    import dash
     hidden = ([], None, {"display": "none"})
     # WHICH shows only for "by a recommendation"
     assert ui.iv_follow_options("man_1", ui_iv.DEALT_WITH, "base", 1) == hidden
     assert ui.iv_follow_options("man_1", ui_iv.REMOVED, "base", None) == hidden
-    # it lists the recommendations that act on the pick; a lone one is picked for you
+    # it lists the recommendations that name the pick, at either end
     opts, value, style = ui.iv_follow_options("man_1", ui_iv.BY_REC, "base", None)
-    assert [o["value"] for o in opts] == [1] and value == 1 and style == {"display": "flex"}
-    assert _flat(opts[0]["label"]) == "#1 Move man_1 away from fire_1. \u00b7 acts on man_1"
+    assert [o["value"] for o in opts] == [1, 2] and value is None and style == {"display": "flex"}
+    assert _flat(opts[0]["label"]) == "#1 Move man_1 away from fire_1. \u00b7 it protects it"
     assert opts[0]["label"].style["whiteSpace"] == "nowrap"       # one line, never over the next
-    # another thing is picked: the list follows, and a pick that is gone is dropped
-    opts, value, _s = ui.iv_follow_options("tanker_1", ui_iv.BY_REC, "base", 1)
-    assert [o["value"] for o in opts] == [2] and value == 2
-    # the fire is only the HAZARD of #1: nothing acts on it
-    assert ui.iv_follow_options("fire_1", ui_iv.BY_REC, "base", 1) == ([], None, {"display": "flex"})
+    assert ui.iv_follow_options("man_1", ui_iv.BY_REC, "base", 2)[1] == 2     # a pick is kept
+    # the fire is the HAZARD of #1: it is offered there too, and a lone one is picked for you
+    opts, value, _s = ui.iv_follow_options("fire_1", ui_iv.BY_REC, "base", 2)
+    assert [o["value"] for o in opts] == [1] and value == 1
+    assert _flat(opts[0]["label"]).endswith("\u00b7 its hazard")
     assert ui.iv_follow_options(None, ui_iv.BY_REC, "base", 1)[:2] == ([], None)
     assert ui.iv_follow_options("man_1", ui_iv.BY_REC, None, 1)[:2] == ([], None)
-    # the instructions are the recommendation's action, carried out
+    # the victim end of #1: its action, carried out
     kids, caption = ui.iv_instructions("man_1", ui_iv.BY_REC, 1, "base")
     assert "after this action has been carried out" in _flat(kids)
     assert "Move the man away from the fire" in _flat(kids) and caption == RECORD["caption"]
-    # none picked yet: it says so; nothing acts on the pick: it says that
+    # the hazard end of #1: the plain instruction for dealing with the fire
+    kids, _c = ui.iv_instructions("fire_1", ui_iv.BY_REC, 1, "base")
+    assert "has been carried out" not in _flat(kids) and "for the image tool" in _flat(kids)
+    # none picked yet: it says so; a recommendation that does not name the pick: the same
     assert "pick the recommendation" in _flat(ui.iv_instructions("man_1", ui_iv.BY_REC, None, "base")[0])
-    assert "no recommendation acts on this one" in _flat(
-        ui.iv_instructions("fire_1", ui_iv.BY_REC, 1, "base")[0])
+    assert "pick the recommendation" in _flat(ui.iv_instructions("fire_1", ui_iv.BY_REC, 2, "base")[0])
     # the other two ways are as they were, whatever is left in WHICH
     assert "has been carried out" not in _flat(ui.iv_instructions("man_1", ui_iv.DEALT_WITH, 1, "base")[0])
     assert "has been carried out" not in _flat(ui.iv_instructions("man_1", ui_iv.REMOVED, 1, "base")[0])
@@ -1833,7 +1861,7 @@ def test_a_try_by_a_recommendation_is_a_dealt_with_try_on_the_pick(page):
     assert ui.iv_start("base", "man_1", "caption", "a tanker leaks on a road", None, None,
                        ui_iv.BY_REC, "burnt", 1) == ""
     origin = page["calls"][0]["after_of"]
-    assert origin["target"] == "man_1" and "addresses" not in origin
+    assert origin["target"] == "man_1" and origin["end"] == "victim"
     assert origin["follows"] == {"rank": 1, "action": "Move man_1 away from fire_1."}
     assert origin["kind"] == ui_iv.DEALT_WITH and origin["mode"] == ui_iv.KIND_MODE[ui_iv.DEALT_WITH]
     assert "intended_state" not in origin
@@ -1842,9 +1870,19 @@ def test_a_try_by_a_recommendation_is_a_dealt_with_try_on_the_pick(page):
     assert page["calls"][0]["caption"] == "a tanker leaks on a road"
 
 
-def test_by_a_recommendation_needs_one_that_acts_on_the_pick(page):
-    # #1 only names the fire as its hazard; #2 only protects the man
-    for target, follow in (("fire_1", 1), ("man_1", 2), ("man_1", None), ("man_1", 9), ("man_1", "1")):
+def test_the_hazard_end_of_a_recommendation_can_be_the_try(page):
+    """E, 2026-11-30: "rec 3 and 4 act on building and rubble". #1 names the
+    fire as its hazard: the fire is dealt with, for recommendation #1."""
+    assert ui.iv_start("base", "fire_1", "caption", "a tanker leaks on a road", None, None,
+                       ui_iv.BY_REC, None, 1) == ""
+    origin = page["calls"][0]["after_of"]
+    assert (origin["target"], origin["end"], origin["also"]) == ("fire_1", "hazard", [])
+    assert origin["follows"]["rank"] == 1 and origin["kind"] == ui_iv.DEALT_WITH
+
+
+def test_by_a_recommendation_needs_one_that_names_the_pick(page):
+    # #2 does not name the fire; nothing picked; a rank that is not there
+    for target, follow in (("fire_1", 2), ("man_1", None), ("man_1", 9), ("man_1", "1")):
         assert ui.iv_start("base", target, "caption", "a tanker leaks on a road", None, None,
                            ui_iv.BY_REC, None, follow) == "pick the recommendation to carry out"
     assert page["calls"] == []                           # no model was called
@@ -1854,17 +1892,17 @@ def test_by_a_recommendation_needs_one_that_acts_on_the_pick(page):
     assert "follows" not in page["calls"][0]["after_of"]
 
 
-def test_a_pick_that_stands_for_two_hazards_is_recorded_on_the_one_acted_on(page):
-    """E, 2026-11-25: the model called building_1 and rubble_1 the same
-    hazard, so they are ONE option in WHAT. 'Clear the rubble' acts on the
-    rubble only: the try is recorded on the rubble, not on the option's
-    lead name."""
+def test_a_pick_that_stands_for_two_hazards_is_recorded_on_the_one_named(page):
+    """E: the model called building_1 and rubble_1 the same hazard, so they
+    are ONE option in WHAT. 'Clear the rubble' names the rubble: the try is
+    recorded on the rubble, not on the option's lead name."""
     info = ui._iv_info("base")
     info["result"]["same_hazards"] = [["fire_1", "tanker_1"]]
     assert [o["value"] for o in ui_iv.target_options(info)] == ["fire_1", "man_1"]   # fire_1 stands for both
-    assert ui_iv.recs_for(info, "fire_1") == [2]         # the one that acts on either of the two
+    assert ui_iv.recs_for(info, "fire_1") == [1, 2]      # those that name either of the two
     rec = ui_iv.follow_record(info, 2, "fire_1")
-    assert rec["target"] == "tanker_1" and rec["also"] == []
+    assert (rec["target"], rec["end"], rec["also"]) == ("tanker_1", "hazard", [])
+    assert ui_iv.follow_record(info, 1, "fire_1")["target"] == "fire_1"
     assert ui.iv_start("base", "fire_1", "caption", "a tanker stands on a road", None, None,
                        ui_iv.BY_REC, None, 2) == ""
     assert page["calls"][0]["after_of"]["target"] == "tanker_1"
