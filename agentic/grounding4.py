@@ -538,12 +538,15 @@ def impact_detail(rec: Any, cell: Any, n: int) -> dict:
         # "action escalated" in the picture while its small bar said the
         # action had not changed: E #4, 2026-11-30). Which way a
         # recommendation went is the how soon and size bars below.
-        # Shown as a SIMILARITY (Sunny, 2026-11-30: "why don't you just show
-        # action similarity... it's more intuitive"): 1 = the same meaning,
-        # 0 = nothing in common. A distance of 0.18 read "0.18, same action",
-        # and nothing said the number was a distance. `plain`: its bar is
-        # drawn from the left, as an amount, not from the middle line.
-        fields.append({"name": ACTION_SIM, "size": round(1.0 - max(0.0, min(1.0, float(act))), 3),
+        # Shown as ACTION CHANGE: how far the action is from what it was, 0 =
+        # the same meaning, 1 = nothing in common, so a long bar means it
+        # changed a lot, like every other bar (Sunny, 2026-11-30: "action
+        # change. build it"; for an hour it was shown the other way round,
+        # as a similarity, and then ran against all the other bars). The
+        # name says what the number is; a bare "action 0.18 same action"
+        # did not. `plain`: its bar is drawn from the left, as an amount,
+        # not from the middle line.
+        fields.append({"name": ACTION_CHANGE, "size": round(max(0.0, min(1.0, float(act))), 3),
                        "direction": "another action" if act >= ACTION_CHANGED else "same action",
                        "plain": True,
                        "signed": 0.0, "before": "", "after": "", "counted": False})
@@ -639,7 +642,7 @@ def impact(rec: Any, cell: Any, n: int) -> tuple[Any, list[str]]:
 # A dropped recommendation is the end point of both: no action left, no
 # urgency left. Priority (rank) is left out: a recommendation also moves up
 # because another one was dropped. Who it protects is its identity.
-ACTION_SIM = "action similarity"            # the name of that row in a cell's picture
+ACTION_CHANGE = "action change"             # the name of that row in a cell's picture
 ACTION_CHANGED = 0.33      # the meaning distance above which two actions are "another action".
 #                            A prior: on E and H the same action reworded read 0.25 to 0.30
 #                            and a different one 0.36 and more. Too close to trust at the line.
@@ -665,7 +668,7 @@ def ground_of(rec: Any, cell: Any) -> dict:
     except Exception:
         apart = None
     if apart is not None:
-        changed, by = apart >= ACTION_CHANGED, f"similarity {1.0 - apart:.2f}"
+        changed, by = apart >= ACTION_CHANGED, f"action change {apart:.2f}"
     else:
         # the meaning cannot be measured: the kind of action (verb list)
         mine, its = _intent(a), _intent(after.get("action"))
@@ -685,7 +688,7 @@ def ground_of(rec: Any, cell: Any) -> dict:
             # for the two small bars of the cell: how far the action is from
             # what it was, and how far the urgency moved and which way
             "action_size": round(float(apart), 3) if apart is not None else (1.0 if changed else 0.0),
-            # the same as a similarity (1 = the same action), which is what the bars show
+            # the same number the other way round (1 = the same action); not drawn
             "action_similarity": (round(1.0 - max(0.0, min(1.0, float(apart))), 3)
                                   if apart is not None else (0.0 if changed else 1.0)),
             "urgency_size": round(max(-1.0, min(1.0, net)), 3)}

@@ -841,7 +841,7 @@ def ground_block(g: Any, cls: str = "iv-ground") -> list:
 
 
 def _mini(label: str, kids: list, tip: str, cls: str) -> Any:
-    return html.Div([html.Span(label, style={"display": "inline-block", "width": "66px",
+    return html.Div([html.Span(label, style={"display": "inline-block", "width": "76px",
                                              "fontSize": "9.5px", "color": "#64748b"}),
                      html.Span(kids, style={"display": "inline-block", "position": "relative",
                                             "width": "64px", "height": "7px",
@@ -855,10 +855,10 @@ def cell_ground(c: Any) -> list:
     (Sunny, 2026-11-30: "too much text... show bar or column graph for
     action and urgency"):
 
-        action    how SIMILAR the action is to what it was (long = the same,
-                  short = another one); coloured when it counts as another
-                  action or was dropped (green when the try was about it,
-                  amber when not), grey when it is the same
+        action    ACTION CHANGE: how far the action is from what it was
+        change    (long = it changed a lot); coloured when it counts as
+                  another action or was dropped (green when the try was
+                  about it, amber when not), grey when it is the same
         urgency   from the middle: to the right and green when it became
                   later or smaller, to the left and red when sooner or bigger
 
@@ -889,10 +889,9 @@ def cell_ground(c: Any) -> list:
     def num(key: str) -> float:
         v = g.get(key)
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
-    # the action bar is a SIMILARITY, like the row in the hover (2026-11-30):
-    # long = the same action, short = another one
-    a = (max(0.0, min(1.0, num("action_similarity"))) if "action_similarity" in g
-         else 1.0 - max(0.0, min(1.0, num("action_size"))))
+    # the action bar is ACTION CHANGE, like the row in the hover: long = it
+    # changed a lot, as with every other bar (2026-11-30)
+    a = max(0.0, min(1.0, num("action_size")))
     act = [html.Span(style={"position": "absolute", "left": "0", "top": "0", "bottom": "0",
                             "width": f"{a * 100:.0f}%", "borderRadius": "3px",
                             "background": ("#94a3b8" if g.get("action") is not True else
@@ -913,9 +912,9 @@ def cell_ground(c: Any) -> list:
     tip = (said + ("" if other else "  |  " + GROUND_TIP)
            + ("  |  action read by: " + str(g.get("action_by")) if g.get("action_by") else ""))
     return [html.Div([
-        _mini("action sim.", act,
-              f"action similarity {a:.2f}: {'another action' if g.get('action') is True else 'the same action'}"
-              f" (below {1.0 - grounding_line():.2f} counts as another action)  |  " + tip,
+        _mini("action change", act,
+              f"action change {a:.2f}: {'another action' if g.get('action') is True else 'the same action'}"
+              f" ({grounding_line():.2f} or more counts as another action)  |  " + tip,
               "iv-mini-action"),
         _mini("urgency", urg, f"urgency: {u}  |  " + tip, "iv-mini-urgency")],
         className="iv-cell-ground", title=said,

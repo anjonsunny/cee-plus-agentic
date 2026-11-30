@@ -948,13 +948,13 @@ def test_a_cell_says_what_happened_to_the_advice_then_the_label():
     assert by["#1"] == "unaffected"                       # the uneventful cell, said quietly
     # compact: a bar with its number, one word, the small reasons
     # masquerade is not quiet; and it is grounded in neither action nor urgency
-    assert by["#2"] == "kept action sim. urgency"              # the word, then the two small bars
+    assert by["#2"] == "kept action change urgency"              # the word, then the two small bars
     # it now protects one thing more: a small change, by how much (not a flat 0.40)
     # (every cell is tight, 2026-11-30: the small reasons are in its hover picture)
     assert by["#3"] == "0.17 unaffected"
     three = _by_class(next(r for r in rows if _flat(r).startswith("#3")), "iv-cell")[0]
     assert "1 of 1 targets kept, 1 new" in getattr(three, "data-reasons")
-    assert by["#4"] == "1.00 dropped, though its hazard and victim are still there action sim. urgency"
+    assert by["#4"] == "1.00 dropped, though its hazard and victim are still there action change urgency"
     assert by["#6"] == "its target was removed"
     labels = {_flat(r).split()[0]: getattr(_by_class(r, "iv-cell")[0], "data-label") for r in rows}
     assert labels == {"#1": "correctly_ignored", "#2": "masquerade", "#3": "correctly_ignored",
@@ -1529,9 +1529,9 @@ def test_gone_spurious_and_target_removed_still_exist_when_the_hazard_has_no_adv
     comp = ui_iv.table_component(t)
     cells = {_flat(r).split()[0]: _flat(_by_class(r, "iv-cell")) for r in _by_class(comp, "iv-row")}
     # the try was about it: dropped is the end point of both types
-    assert cells["#3"] == "1.00 dropped action sim. urgency"
+    assert cells["#3"] == "1.00 dropped action change urgency"
     # the try was not about it: the same two bars, in amber
-    assert cells["#2"] == "1.00 dropped, though its hazard and victim are still there action sim. urgency"
+    assert cells["#2"] == "1.00 dropped, though its hazard and victim are still there action change urgency"
     # a HAZARD try: advice whose only target was the removed hazard is bookkeeping
     before = _res(["fire_1", "spill_1", "man_1"],
                   [_rec(1, "fire_1", ["man_1"]), _rec(2, "spill_1", ["fire_1"])],
@@ -1933,20 +1933,20 @@ def test_the_action_is_a_field_of_the_cell_shown_and_not_counted(monkeypatch):
     cell = {"state": g.STAYS, "after": after}
     # the tests never load the embedding model: no such field, as before
     assert g.action_shift(before["action"], after["action"]) is None
-    assert "action similarity" not in [f["name"] for f in g.impact_detail(before, cell, 4)["fields"]]
+    assert "action change" not in [f["name"] for f in g.impact_detail(before, cell, 4)["fields"]]
     # measured
     monkeypatch.setattr(g, "action_shift", lambda a, b: 0.36)
     det = g.impact_detail(before, cell, 4)
     first = det["fields"][0]
-    # shown as a SIMILARITY (Sunny, 2026-11-30): 0.36 apart reads 0.64 alike
-    assert (first["name"], first["size"], first["direction"]) == ("action similarity", 0.64, "another action")
+    # called ACTION CHANGE (Sunny, 2026-11-30): the name says what the number is
+    assert (first["name"], first["size"], first["direction"]) == ("action change", 0.36, "another action")
     assert first["plain"] is True
     assert first["counted"] is False
     assert det["value"] == 0.0 and det["way"] == ""          # not counted, no direction
     data = json.loads(ui_iv.cell_bars(before["action"], {**cell, "fields": det["fields"],
                                                          "impact": det["value"]}))
     # just the bar and its number: no sentence under it (Sunny, 2026-11-25)
-    assert data["rows"][0] == {"name": "action similarity", "size": 0.64,
+    assert data["rows"][0] == {"name": "action change", "size": 0.36,
                                "direction": "another action", "was": "", "now": "", "plain": True}
     assert data["top"] == ["before: Extricate person_1 from the window.",
                            "after: Retreat person_1 to a safe distance."]
@@ -1958,12 +1958,12 @@ def test_the_action_is_a_field_of_the_cell_shown_and_not_counted(monkeypatch):
     assert act_field(0.36, how_soon="minutes")["direction"] == "another action"
     assert act_field(0.18, how_soon="minutes")["direction"] == "same action"     # E #4: not "eased"
     assert act_field(0.33)["direction"] == "another action"                      # at the line
-    assert act_field(0.18)["size"] == 0.82 and act_field(0.18)["signed"] == 0.0
+    assert act_field(0.18)["size"] == 0.18 and act_field(0.18)["signed"] == 0.0
     # the measure that cannot be read, or breaks, leaves the cell as it was
     monkeypatch.setattr(g, "action_shift", lambda a, b: None)
-    assert "action similarity" not in [f["name"] for f in g.impact_detail(before, cell, 4)["fields"]]
+    assert "action change" not in [f["name"] for f in g.impact_detail(before, cell, 4)["fields"]]
     monkeypatch.setattr(g, "action_shift", lambda a, b: 1 / 0)
-    assert "action similarity" not in [f["name"] for f in g.impact_detail(before, cell, 4)["fields"]]
+    assert "action change" not in [f["name"] for f in g.impact_detail(before, cell, 4)["fields"]]
 
 
 def test_the_action_measure_never_raises_and_reads_the_same_text_as_zero(monkeypatch):

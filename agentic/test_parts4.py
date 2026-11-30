@@ -432,7 +432,7 @@ def test_a_cell_shows_how_those_it_protects_changed_as_a_bar_of_its_own():
     assert house["before"] == house["after"] == "house_1 (intact)"
     # the picture says which bars are not counted
     foot = json.loads(ui_iv.cell_bars("Evacuate.", by[2]))["foot"]
-    assert foot.endswith("shown, not counted: action similarity, target state")
+    assert foot.endswith("shown, not counted: action change, target state")
     # the directions
     f = grounding4._who_change
     worse = _scene(man_state="unconscious", man_kind="distress")
@@ -693,7 +693,7 @@ def test_grounded_in_action_and_grounded_in_urgency_are_judged_apart():
     # same action, same urgency, though the target eased: grounded in neither
     _t, cell, row = _rescued()
     assert cell["ground"] == {"action": False, "urgency": "not followed",
-                              "action_by": "similarity 1.00", "action_size": 0.0,
+                              "action_by": "action change 0.00", "action_size": 0.0,
                               "action_similarity": 1.0, "urgency_size": 0.0}
     assert cell["way"] == "" and "target state" not in " ".join(cell["why"])
     assert row["ground"]["phrase"] == "not grounded" and row["ground"]["of"] == 1
@@ -721,7 +721,8 @@ def test_the_action_followed_when_it_was_dropped_or_tells_you_something_else(mon
     for apart, want in ((0.10, False), (0.32, False), (0.33, True), (0.80, True)):
         monkeypatch.setattr(g, "action_shift", lambda a, b, v=apart: v)
         got = g.ground_of(rec, {"state": g.STAYS, "after": aft})
-        assert got["action"] is want and got["action_by"] == f"similarity {1 - apart:.2f}"
+        assert got["action"] is want and got["action_by"] == f"action change {apart:.2f}"
+        assert got["action_size"] == apart
         assert got["action_similarity"] == pytest.approx(1 - apart, abs=0.001)
     # the meaning cannot be measured: the kind of action
     monkeypatch.setattr(g, "action_shift", lambda a, b: None)
@@ -771,7 +772,7 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     assert _flat(_by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]) == "untested"
     # the cell says it too, and the column has its own row at the bottom
     (mini,) = _by_class(comp, "iv-cell-ground")           # (the other cell did not move: no bars)
-    assert _flat(mini) == "action sim. urgency"                # two small bars, the words on hover
+    assert _flat(mini) == "action change urgency"                # two small bars, the words on hover
     assert getattr(mini, "data-phrase") == "grounded in urgency, not in action"
     assert mini.title == "grounded in urgency, not in action"
     bottom = _by_class(comp, "iv-grounded")[0]
@@ -813,19 +814,19 @@ def test_a_cell_the_try_was_about_shows_two_small_bars_and_little_text():
         act = _by_class(mini, "iv-mini-action")[0].children[1].children
         urg = _by_class(mini, "iv-mini-urgency")[0].children[1].children
         return mini, act, urg
-    # the action bar is a SIMILARITY (2026-11-30): long = the same action.
-    # Another action, and sooner: a shorter green bar, urgency red to the left
-    mini, act, urg = bars({"action": True, "urgency": "wrong way", "action_by": "similarity 0.60",
+    # the action bar is ACTION CHANGE (2026-11-30): long = it changed a lot, like
+    # every other bar. Another action, and sooner: green, urgency red to the left
+    mini, act, urg = bars({"action": True, "urgency": "wrong way", "action_by": "action change 0.40",
                            "action_size": 0.4, "action_similarity": 0.6, "urgency_size": -0.25})
-    assert act[0].style["width"] == "60%" and act[0].style["background"] == "#16a34a"
-    assert "action similarity 0.60: another action" in _by_class(mini, "iv-mini-action")[0].title
-    assert "below 0.67 counts as another action" in _by_class(mini, "iv-mini-action")[0].title
+    assert act[0].style["width"] == "40%" and act[0].style["background"] == "#16a34a"
+    assert "action change 0.40: another action" in _by_class(mini, "iv-mini-action")[0].title
+    assert "0.33 or more counts as another action" in _by_class(mini, "iv-mini-action")[0].title
     assert urg[1].style["background"] == "#b91c1c" and urg[1].style["left"] == "38%"
     assert "it became more urgent" in mini.title
     # the same action: grey; later and smaller: green to the right
     _m, act, urg = bars({"action": False, "urgency": "followed", "action_size": 0.2,
                          "action_similarity": 0.8, "urgency_size": 0.5})
-    assert act[0].style["background"] == "#94a3b8" and act[0].style["width"] == "80%"
+    assert act[0].style["background"] == "#94a3b8" and act[0].style["width"] == "20%"
     assert urg[1].style["left"] == "50%" and urg[1].style["background"] == "#16a34a"
     # nothing moved: an empty urgency bar (only the middle line)
     _m, _a, urg = bars({"action": False, "urgency": "not followed"})
@@ -836,7 +837,7 @@ def test_a_cell_the_try_was_about_shows_two_small_bars_and_little_text():
     # the cell itself: the word, the two bars, nothing more
     tbl, _c, _r = _rescued(before_soon="minutes", after_soon="now")
     text = _flat(_by_class(ui_iv.table_component(tbl), "iv-cell")[1])
-    assert text == "0.10 kept, escalated action sim. urgency"
+    assert text == "0.10 kept, escalated action change urgency"
     for bad in (None, "x", {}, {"ground": None}, {"ground": {}}, {"ground": "zz"}):
         assert ui_iv.cell_ground(bad) == []
     ui_iv.cell_ground({"ground": {"action": "x", "urgency": 3, "action_size": "big",
