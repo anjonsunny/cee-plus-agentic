@@ -920,6 +920,8 @@ def table(before: dict, tries: list[tuple[dict, dict]]) -> dict:
             t_i, _e_i, aff_i = _quad(base[i])
             c["unsure"] = sorted(({t_i} | set(aff_i)) & unsure)
             c["dealt"] = one.get("kind") == "dealt with"
+            if is_victim:
+                c["tried"] = sorted(tried)        # who the try was on (for the cell's words)
             det = impact_detail(base[i], c, n_recs)
             c["impact"], c["why"] = det["value"], [r["text"] for r in det["reasons"]]
             c["way"], c["reasons"] = det["way"], det["reasons"]
@@ -935,6 +937,25 @@ def table(before: dict, tries: list[tuple[dict, dict]]) -> dict:
                           if f.get("name") == "who it protects"), None)
                 if k is not None:
                     c["fields"].insert(k + 1, _who_change(aff_i, before, after))
+            # WHICH WAY A RECOMMENDATION THE TRY WAS ABOUT WENT (Sunny,
+            # 2026-11-30: "build it with how soon, size and target state").
+            # Until now only how soon and size could say "eased", so a
+            # recommendation whose urgency words stayed the same read "kept
+            # otherwise" and a masquerade, though what it is about had
+            # eased (E #1: its target went from trapped, in distress, to
+            # standing nearby). The three that carry a direction vote; the
+            # larger side wins, a tie is "mixed". The action and the effect
+            # word have no direction and do not vote.
+            if c.get("named_removed") and c.get("state") in (STAYS, CHANGED):
+                votes = [r["way"] for r in det["reasons"] if r.get("way") in (EASED, ESCALATED)]
+                target = next((f for f in c["fields"] if f.get("name") == WHO_ARE), None)
+                if target is not None and target.get("direction") in (EASED, ESCALATED):
+                    votes.append(target["direction"])
+                    c["reasons"] = list(c["reasons"]) + [
+                        {"text": "target state " + target["direction"], "way": target["direction"]}]
+                    c["why"] = [r["text"] for r in c["reasons"]]
+                e, x = votes.count(EASED), votes.count(ESCALATED)
+                c["way"] = EASED if e > x else ESCALATED if x > e else (MIXED_WAY if e else "")
             # the ceiling of an uncertain pairing is only said when it is
             # above what the cell shows: when every candidate reads the
             # same, the choice between them does not matter

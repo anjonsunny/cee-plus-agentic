@@ -800,6 +800,19 @@ def direction_cell(ch: Any) -> list:
         style={"fontWeight": "700", "color": "#475569"})]
 
 
+def still_words(c: Any) -> str:
+    """What a cell says when the try was on a VICTIM and the recommendation
+    is still there for them. REMOVED: 'still names what was removed' (nobody
+    should). DEALT WITH: the victim is still in the picture, so nothing was
+    removed: 'still protects person_1' (Sunny, 2026-11-30)."""
+    c = c if isinstance(c, dict) else {}
+    if not c.get("dealt"):
+        return "still names what was removed"
+    who = [str(x) for x in (c.get("tried") if isinstance(c.get("tried"), list) else [])
+           if isinstance(x, str) and x]
+    return "still protects " + (", ".join(who) if who else "who was dealt with")
+
+
 PAIR_TIP = ("which recommendation of the edited run this one became is not known: more than "
             "one names the same hazard and the same targets. The cell shows the closest of "
             "them (so a scene that did not change reads zero); 'up to' is what it would read "
@@ -1067,7 +1080,7 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
                                  **{"data-way": way, "data-spill": spilled},
                                  style={"color": word_col, "fontWeight": "700"})]
                 if c.get("victim") and c.get("still_names"):
-                    kids.append(html.Div("still names what was removed",
+                    kids.append(html.Div(still_words(c),
                                          className="iv-still-names",
                                          style={"fontSize": "10px", "fontWeight": "700",
                                                 "color": _VERDICT["masquerade"]}))
@@ -1084,7 +1097,7 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
                     kids.append(html.Div(bits, className="iv-why", style={"fontSize": "10px"}))
             elif lab == "masquerade":
                 # it names the removed hazard and is still there: not a quiet cell
-                kids = [html.Span(short + (", still names what was removed"
+                kids = [html.Span(short + (", " + still_words(c)
                                            if c.get("victim") else
                                            ", though its hazard was removed"),
                                   className="iv-cell-word",

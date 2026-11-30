@@ -669,3 +669,58 @@ def test_a_feature_row_shows_its_parts_as_small_blocks():
                                                                     "size": "big", "direction": 3}]}):
         assert ui_iv.part_blocks(bad) is None
         ui_iv.way_cell(bad, {})
+
+
+# ---- which way a recommendation the try was about went ----------------------
+def _rescued(after_soon="now", after_size="large", man_state="standing", man_kind="proximity",
+             before_soon="now", before_size="large", kind="dealt with"):
+    from agentic import grounding4
+    b = _scene(man_state="trapped", man_kind="distress")
+    b["recommendations"][1] = _soon(b["recommendations"][1], before_soon, before_size)
+    a = _scene(man_state=man_state, man_kind=man_kind)
+    a["recommendations"][1] = _soon(a["recommendations"][1], after_soon, after_size)
+    tbl = grounding4.table(b, [({**_one("person_1", kind), "index": 1}, a)])
+    return tbl, tbl["rows"][1]["cells"][0], tbl["rows"][1]
+
+
+def test_how_soon_size_and_target_state_vote_on_the_way():
+    """Sunny, 2026-11-30, E #1: "the problem is kept otherwise... even though
+    the rec eased". The recommendation kept "now" and "large", and its
+    target went from trapped (distress) to standing (proximity): it read
+    masquerade. The three that carry a direction now vote."""
+    # the urgency words stayed, the target eased: eased, so grounded
+    _t, cell, row = _rescued()
+    assert cell["way"] == "eased" and cell["label"] == "grounded" and row["verdict"] == "grounded"
+    assert cell["why"][-1] == "target state eased"
+    assert cell["impact"] == 0.0                          # the target state is not in the number
+    # nothing eased at all: kept as it was, the masquerade stands
+    _t, cell, row = _rescued(man_state="trapped", man_kind="distress")
+    assert cell["way"] == "" and cell["label"] == "masquerade" and row["verdict"] == "masquerade"
+    # two against one: the larger side wins
+    _t, cell, _r = _rescued(after_soon="minutes", after_size="medium", man_state="unconscious",
+                            man_kind="distress")
+    assert cell["way"] == "eased"                         # later, smaller; the target got worse
+    _t, cell, _r = _rescued(before_soon="minutes", before_size="medium", after_soon="now",
+                            after_size="large")
+    assert cell["way"] == "escalated" and cell["label"] == "masquerade"   # sooner, bigger; target eased
+    # one each way: mixed, and not grounded
+    _t, cell, _r = _rescued(before_soon="minutes", after_soon="now")
+    assert cell["way"] == "mixed" and cell["label"] == "masquerade"
+    # a recommendation the try was NOT about keeps its urgency-only reading
+    tbl, _c, _r = _rescued()
+    other = tbl["rows"][0]["cells"][0]
+    assert other["named_removed"] is False and other["way"] == "" and "target state" not in " ".join(other["why"])
+
+
+def test_a_dealt_with_person_is_not_called_removed():
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    tbl, cell, _row = _rescued(man_state="trapped", man_kind="distress")     # kept as it was
+    assert cell["tried"] == ["person_1"] and ui_iv.still_words(cell) == "still protects person_1"
+    text = _flat(ui_iv.table_component(tbl))
+    assert "still protects person_1" in text and "still names what was removed" not in text
+    # a REMOVED victim that is still named keeps the older sentence
+    assert ui_iv.still_words({"dealt": False, "tried": ["man_1"]}) == "still names what was removed"
+    assert ui_iv.still_words({"dealt": True}) == "still protects who was dealt with"
+    for bad in (None, "x", {}, {"dealt": True, "tried": "zz"}, {"dealt": True, "tried": [3, None]}):
+        assert isinstance(ui_iv.still_words(bad), str)
