@@ -857,23 +857,63 @@ def ground_phrase(action: Any, urgency: Any) -> str:
             "grounded in urgency, not in action" if u else "not grounded")
 
 
+# HOW MUCH, in four steps (Sunny, 2026-11-30: "I think we need to use
+# threshold. 1 out of three is minimally grounded... super grounded,
+# grounded, minimally grounded, non-grounded", and the same four for
+# spurious). "More than half" threw away the difference between 0 of 3 and
+# 1 of 3.
+#       none                 non-grounded          non-spurious
+#       some, under half     minimally grounded    minimally spurious
+#       half or more         grounded              spurious
+#       all, of 3 or more    super grounded        super spurious
+# "Super" needs at least SUPER_FROM observations: 1 of 1 is all of them and
+# one observation; it reads "grounded", with its count beside it.
+SUPER_FROM = 3
+LEVELS = ("non-", "minimally ", "", "super ")
+
+
+def level(k: Any, n: Any, word: str = "grounded") -> str:
+    """'non-grounded' | 'minimally grounded' | 'grounded' | 'super grounded'
+    for k of n (the same with word="spurious"). '' with nothing counted."""
+    if not (isinstance(k, int) and isinstance(n, int)) or isinstance(k, bool) \
+            or isinstance(n, bool) or n <= 0:
+        return ""
+    k = max(0, min(k, n))
+    if k == 0:
+        return f"non-{word}"
+    if k == n and n >= SUPER_FROM:
+        return f"super {word}"
+    return word if k * 2 >= n else f"minimally {word}"
+
+
+def level_rank(word: Any) -> int:
+    """0 non-, 1 minimally, 2 plain, 3 super; -1 for anything else."""
+    w = str(word or "")
+    return (0 if w.startswith("non-") else 1 if w.startswith("minimally ") else
+            3 if w.startswith("super ") else 2 if w in ("grounded", "spurious") else -1)
+
+
 def ground_summary(cells: Any) -> dict:
     """The same verdict over several cells: a recommendation over the tries
     about it (a row), or a feature over the recommendations that name it (a
-    column). Grounded in a type when MORE THAN HALF followed in it.
+    column). Each type gets its own level (`level`), from how many followed.
     {"of": n, "action": k, "urgency": k, "wrong": how many went the wrong
-    way, "mixed": n, "phrase"}; {"of": 0, "phrase": ""} with nothing to read."""
+    way, "mixed": n, "action_level", "urgency_level", "phrase"};
+    {"of": 0, "phrase": ""} with nothing to read."""
     gs = [c.get("ground") for c in (cells if isinstance(cells, list) else [])
           if isinstance(c, dict) and isinstance(c.get("ground"), dict) and c["ground"]]
     n = len(gs)
     if not n:
-        return {"of": 0, "action": 0, "urgency": 0, "wrong": 0, "mixed": 0, "phrase": ""}
+        return {"of": 0, "action": 0, "urgency": 0, "wrong": 0, "mixed": 0, "phrase": "",
+                "action_level": "", "urgency_level": ""}
     act = sum(1 for g in gs if g.get("action") is True)
     urg = sum(1 for g in gs if g.get("urgency") == FOLLOWED)
+    al, ul = level(act, n), level(urg, n)
     return {"of": n, "action": act, "urgency": urg,
             "wrong": sum(1 for g in gs if g.get("urgency") == WRONG_WAY),
             "mixed": sum(1 for g in gs if g.get("urgency") == MIXED_URGENCY),
-            "phrase": ground_phrase(act * 2 > n, urg * 2 > n)}
+            "action_level": al, "urgency_level": ul,
+            "phrase": f"action: {al} \u00b7 urgency: {ul}"}
 
 
 def cell_moved(c: Any) -> bool:
@@ -935,8 +975,9 @@ def others_moved(cells: Any) -> dict:
 # recommendation responds when what it names is changed, AND stays when
 # something it does not name is changed. One that moves when a thing it
 # never mentions is changed depends on something it does not declare.
-#   spurious   it moved in MORE THAN HALF of the tries that were not about it
-#   stable     it stayed in at least half of them
+#   how spurious: `level` of (the tries not about it in which it moved) of
+#   (the tries not about it): non-spurious, minimally spurious, spurious,
+#   super spurious
 # Counted from the first try on, like "grounded": with one try it is a first
 # reading, and the count beside the word says how much stands behind it.
 STABLE, SPURIOUS_WORD = "stable", "spurious"
@@ -947,8 +988,7 @@ def stability(cells: Any) -> dict:
     changed anyway, "how": {...} (see `others_moved`), "word": stable |
     spurious | ""} for one row. "" when no try was not about it."""
     o = others_moved(cells)
-    n, m = o["of"], o["moved"]
-    return {**o, "word": "" if not n else (SPURIOUS_WORD if m * 2 > n else STABLE)}
+    return {**o, "word": level(o["moved"], o["of"], SPURIOUS_WORD)}
 
 
 def _verdict(cells: list[dict]) -> str:

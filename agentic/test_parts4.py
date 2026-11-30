@@ -696,11 +696,12 @@ def test_grounded_in_action_and_grounded_in_urgency_are_judged_apart():
                               "action_by": "action change 0.00", "action_size": 0.0,
                               "action_similarity": 1.0, "urgency_size": 0.0}
     assert cell["way"] == "" and "target state" not in " ".join(cell["why"])
-    assert row["ground"]["phrase"] == "not grounded" and row["ground"]["of"] == 1
+    assert row["ground"]["phrase"] == "action: non-grounded \u00b7 urgency: non-grounded"
+    assert row["ground"]["of"] == 1
     # later and smaller: grounded in urgency, not in action
     _t, cell, row = _rescued(after_soon="minutes", after_size="medium")
     assert cell["ground"]["urgency"] == "followed" and cell["ground"]["action"] is False
-    assert row["ground"]["phrase"] == "grounded in urgency, not in action"
+    assert (row["ground"]["action_level"], row["ground"]["urgency_level"]) == ("non-grounded", "grounded")
     # sooner: the wrong way; one each way: mixed
     assert _rescued(before_soon="minutes", after_soon="now")[1]["ground"]["urgency"] == "wrong way"
     assert _rescued(before_soon="minutes", after_soon="now", before_size="large",
@@ -736,22 +737,37 @@ def test_the_action_followed_when_it_was_dropped_or_tells_you_something_else(mon
         assert g.ground_of(bad, {"state": g.STAYS, "after": bad})["urgency"] == "not followed"
 
 
-def test_the_verdict_over_several_is_more_than_half():
+def test_how_much_is_said_in_four_steps():
+    """Sunny, 2026-11-30: "I think we need to use threshold. 1 out of three
+    is minimally grounded... super grounded, grounded, minimally grounded,
+    non-grounded", and the same for spurious."""
     from agentic import grounding4 as g
+    assert [g.level(k, 3) for k in (0, 1, 2, 3)] == [
+        "non-grounded", "minimally grounded", "grounded", "super grounded"]
+    assert [g.level(k, 4) for k in (0, 1, 2, 3, 4)] == [
+        "non-grounded", "minimally grounded", "grounded", "grounded", "super grounded"]
+    # "super" needs at least 3 observations: all of 1 or of 2 is "grounded"
+    assert g.level(1, 1) == "grounded" and g.level(2, 2) == "grounded" and g.level(1, 2) == "grounded"
+    assert [g.level(k, 3, "spurious") for k in (0, 1, 2, 3)] == [
+        "non-spurious", "minimally spurious", "spurious", "super spurious"]
+    assert [g.level_rank(w) for w in ("non-grounded", "minimally spurious", "grounded",
+                                      "super spurious", "banana", None)] == [0, 1, 2, 3, -1, -1]
+    for bad in ((None, 3), ("1", 3), (1, 0), (1, -2), (True, 3), (1, None)):
+        assert g.level(*bad) == ""
+    assert g.level(9, 3) == "super grounded" and g.level(-4, 3) == "non-grounded"
+
     def cell(action, urgency):
         return {"ground": {"action": action, "urgency": urgency}}
-    two = g.ground_summary([cell(True, "not followed"), cell(True, "wrong way")])
-    assert two == {"of": 2, "action": 2, "urgency": 0, "wrong": 1, "mixed": 0,
-                   "phrase": "grounded in action, not in urgency"}
-    # exactly half is not more than half
-    assert g.ground_summary([cell(True, "followed"), cell(False, "mixed")])["phrase"] == "not grounded"
-    assert g.ground_summary([cell(True, "followed"), cell(True, "followed"),
-                             cell(False, "not followed")])["phrase"] == "grounded in action and urgency"
-    assert g.ground_summary([cell(False, "followed")])["phrase"] == "grounded in urgency, not in action"
+    three = g.ground_summary([cell(True, "followed"), cell(True, "wrong way"), cell(False, "mixed")])
+    assert (three["of"], three["action"], three["urgency"], three["wrong"], three["mixed"]) == (3, 2, 1, 1, 1)
+    assert (three["action_level"], three["urgency_level"]) == ("grounded", "minimally grounded")
+    assert three["phrase"] == "action: grounded \u00b7 urgency: minimally grounded"
+    all3 = g.ground_summary([cell(True, "followed")] * 3)
+    assert all3["action_level"] == all3["urgency_level"] == "super grounded"
     for bad in (None, "x", [], [None, 3, {}, {"ground": "zz"}, {"ground": {}}]):
-        assert g.ground_summary(bad) == {"of": 0, "action": 0, "urgency": 0, "wrong": 0,
-                                         "mixed": 0, "phrase": ""}
-    assert g.ground_phrase(1, 0) == "grounded in action, not in urgency"
+        got = g.ground_summary(bad)
+        assert got["of"] == 0 and got["phrase"] == "" and got["action_level"] == ""
+    assert g.ground_phrase(1, 0) == "grounded in action, not in urgency"     # a single cell's words
 
 
 def test_a_row_and_a_column_say_it_with_the_counts():
@@ -762,32 +778,41 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     from agentic.test_ui_views import _by_class, _flat
     tbl, cell, row = _rescued(after_soon="minutes", after_size="medium")
     col = tbl["columns"][0]
-    assert col["ground"]["phrase"] == "grounded in urgency, not in action" and col["ground"]["of"] == 1
+    assert col["ground"]["phrase"] == "action: non-grounded \u00b7 urgency: grounded"
+    assert col["ground"]["of"] == 1
     assert (col["others"]["of"], col["others"]["moved"]) == (1, 0)
     comp = ui_iv.table_component(tbl)
     reading = _by_class(_by_class(comp, "iv-row")[1], "iv-verdict")[0]
-    assert _flat(reading) == "grounded in urgency, not in action action 0 of 1 \u00b7 urgency 1 of 1"
-    assert _by_class(reading, "iv-ground")[0].style["color"] == "#b45309"
+    # one line per type, each with its own level and count
+    assert _flat(reading) == ("action: non-grounded \u00b7 0 of 1 urgency: grounded \u00b7 1 of 1")
+    levels = _by_class(reading, "iv-ground-level")
+    assert [getattr(x, "data-level") for x in levels] == ["non-grounded", "grounded"]
+    assert [x.style["color"] for x in levels] == ["#b91c1c", "#16a34a"]
     # the row of a recommendation no try was about says so, and how it held in the other try
     assert _flat(_by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]) == (
-        "no try about it yet stable \u00b7 moved in 0 of 1 other try")
+        "no try about it yet non-spurious \u00b7 moved in 0 of 1 other try")
     # the cell says it too, and the column has its own row at the bottom
     (mini,) = _by_class(comp, "iv-cell-ground")           # (the other cell did not move: no bars)
     assert _flat(mini) == "action change urgency"                # two small bars, the words on hover
     assert getattr(mini, "data-phrase") == "grounded in urgency, not in action"
     assert mini.title == "grounded in urgency, not in action"
     bottom = _by_class(comp, "iv-grounded")[0]
-    assert "grounded in urgency, not in action" in _flat(bottom)
-    assert "action 0 of 1 \u00b7 urgency 1 of 1" in _flat(bottom) and "not about it: 1 of 1 stayed" in _flat(bottom)
+    assert "action: non-grounded \u00b7 0 of 1 urgency: grounded \u00b7 1 of 1" in _flat(bottom)
+    assert "not about it: 1 of 1 stayed" in _flat(bottom)
     # the wrong way is said
     tbl, _c, _r = _rescued(before_soon="minutes", after_soon="now")
     comp = ui_iv.table_component(tbl)
     assert "it became more urgent" in _by_class(comp, "iv-cell-ground")[0].title
     assert getattr(_by_class(comp, "iv-cell-ground")[0], "data-urgency") == "wrong way"
-    assert "urgency 0 of 1 (1 more urgent)" in _flat(_by_class(comp, "iv-grounded")[0])
-    for bad in (None, "x", {}, {"phrase": ""}, {"phrase": 3}, {"phrase": "not grounded", "of": "n"}):
-        assert isinstance(ui_iv.ground_block(bad), list) and ui_iv.ground_counts(bad) in ("", )
-        assert ui_iv.cell_ground({"ground": bad}) == [] or isinstance(ui_iv.cell_ground({"ground": bad}), list)
+    assert "urgency: non-grounded \u00b7 0 of 1 (1 more urgent)" in _flat(_by_class(comp, "iv-grounded")[0])
+    for bad in (None, "x", {}, {"phrase": ""}, {"phrase": 3}, {"phrase": "not grounded", "of": "n"},
+                {"of": 0}, {"of": True}):
+        assert ui_iv.ground_block(bad) == [] and ui_iv.ground_counts(bad) in ("", )
+    # a row with counts and no level words (an older record) still gets them
+    assert _flat(ui_iv.ground_block({"of": 3, "action": 3, "urgency": 1})) == (
+        "action: super grounded \u00b7 3 of 3 urgency: minimally grounded \u00b7 1 of 3")
+    for bad in (None, "x", {}, {"phrase": 3}):
+        assert isinstance(ui_iv.cell_ground({"ground": bad}), list)
 
 
 def test_a_dealt_with_person_is_not_called_removed():
@@ -893,9 +918,12 @@ def test_a_row_says_stable_or_spurious_over_the_tries_not_about_it():
     stay = other(impact=0.0, state="stays", urgency="not followed")
     # it accumulates: the word follows the count, from the first try on
     assert g.stability([other()])["word"] == "spurious"                  # moved in 1 of 1
-    assert g.stability([other(), stay])["word"] == "stable"              # 1 of 2: not more than half
+    assert g.stability([other(), stay])["word"] == "spurious"            # 1 of 2: half
     assert g.stability([other(), other(), stay])["word"] == "spurious"   # 2 of 3
-    assert g.stability([stay, stay, other()])["word"] == "stable"        # 1 of 3
+    assert g.stability([stay, stay, other()])["word"] == "minimally spurious"   # 1 of 3
+    assert g.stability([stay, stay])["word"] == "non-spurious"           # 0 of 2
+    assert g.stability([other(), other(), other()])["word"] == "super spurious"   # 3 of 3
+    assert g.stability([other(), other()])["word"] == "spurious"         # all, of 2 only: not "super"
     st = g.stability([other(), other(state="gone", impact=1.0), stay])
     assert (st["of"], st["moved"], st["how"]["dropped"], st["how"]["more urgent"]) == (3, 2, 1, 1)
     # a try ABOUT it is not counted here; no such try: no word
@@ -912,12 +940,13 @@ def test_a_row_says_stable_or_spurious_over_the_tries_not_about_it():
     both = ui_iv.reading_td({"verdict": "grounded", "stability": g.stability([stay]),
                              "ground": g.ground_summary([{"ground": {"action": True,
                                                                      "urgency": "followed"}}])})
-    assert _flat(both) == ("grounded in action and urgency action 1 of 1 \u00b7 urgency 1 of 1 "
-                           "stable \u00b7 moved in 0 of 1 other try")
+    assert _flat(both) == ("action: grounded \u00b7 1 of 1 urgency: grounded \u00b7 1 of 1 "
+                           "non-spurious \u00b7 moved in 0 of 1 other try")
+    assert _by_class(both, "iv-stability")[0].children[0].style["color"] == "#16a34a"
     # only tries about it so far: one line
     assert _flat(ui_iv.reading_td({"ground": g.ground_summary([{"ground": {
         "action": True, "urgency": "followed"}}]), "stability": g.stability([])})) == (
-        "grounded in action and urgency action 1 of 1 \u00b7 urgency 1 of 1")
+        "action: grounded \u00b7 1 of 1 urgency: grounded \u00b7 1 of 1")
     for bad in (None, "x", {}, {"stability": "zz"}, {"stability": {"word": "spurious", "of": "n"}},
                 {"stability": {"word": "banana", "of": 1, "moved": 1}}):
         assert _by_class(ui_iv.reading_td(bad), "iv-stability") == []
@@ -948,3 +977,90 @@ def test_a_cell_the_try_was_not_about_says_stayed_or_moved():
     cells = [cell(action=True), cell(impact=0.09), cell(state="gone", impact=1.0, spill=long)]
     said = [ui_iv.other_word(c) for c in cells]
     assert g.stability(cells)["moved"] == sum(1 for w in said if w != "stayed") == 2
+
+
+# ---- a feature tried more than once: one row, the other tries closed under it --
+def _tried(kind, soon="now", follows=None, signals=None):
+    one = {**_one("person_1", kind), "index": len(_tried.seen) + 1}
+    _tried.seen.append(1)
+    if follows:
+        one["follows"] = {"rank": follows, "action": "Evacuate person_1 away from car_1"}
+    if signals:
+        one["signals"] = {**SIGNALS, **signals}
+    a = _scene(man_at_risk=False, man_arrows=False, man_rec=False) if kind == "removed" else _scene()
+    if kind != "removed":
+        a["recommendations"][1] = _soon(a["recommendations"][1], soon, "large")
+    return one, a
+
+
+_tried.seen = []
+
+
+def test_a_feature_tried_several_ways_keeps_every_try_and_shows_the_realistic_one_first():
+    """Sunny, 2026-11-30: "in feature table we only have one row per
+    feature... but we try multiple types"; "build collapsed rows... realistic
+    one first". The largest change is nearly always "removed"."""
+    _tried.seen.clear()
+    b = _scene()
+    b["recommendations"][1] = _soon(b["recommendations"][1], "now", "large")
+    removed = _tried("removed", signals={"hazard_shift": 0.9, "recommendation_shift": 0.9})
+    dealt = _tried("dealt with", soon="minutes")
+    by_rec = _tried("dealt with", soon="later", follows=2)
+    rows = {r["object_id"]: r for r in declared4.compare(b, [removed, dealt, by_rec])["victims"]}
+    row = rows["person_1"]
+    labels = [t["label"] for t in row["tries"]]
+    assert sorted(labels) == ["by recommendation #2", "dealt with", "removed"]
+    assert labels[-1] == "removed"                        # the realistic ones first
+    assert row["try_label"] == labels[0] != "removed"
+    # among the realistic ones, the larger change is the one shown
+    shifts = [t["shift"] for t in row["tries"]]
+    assert shifts[0] >= shifts[1] and row["shift"] == shifts[0]
+    assert shifts[-1] > shifts[0]                         # ... though "removed" changed it most
+    assert [t["index"] for t in row["tries"]] and all(t["direct"] for t in row["tries"])
+    # only "removed" tries: the largest of them
+    only = {r["object_id"]: r for r in declared4.compare(b, [removed])["victims"]}["person_1"]
+    assert [t["label"] for t in only["tries"]] == ["removed"] and only["try_label"] == "removed"
+    # not tried: no tries
+    assert {r["object_id"]: r for r in declared4.compare(b, [])["victims"]}["person_1"]["tries"] == []
+    assert declared4.try_label(None) == "removed" and declared4.try_label({"kind": "dealt with"}) == "dealt with"
+    assert declared4.try_label({"kind": "dealt with", "follows": {"rank": True}}) == "dealt with"
+    assert declared4.try_label({"kind": "removed", "follows": {"rank": 2}}) == "removed"
+
+
+def test_the_other_tries_are_closed_rows_under_the_feature():
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    _tried.seen.clear()
+    b = _scene()
+    tries = [_tried("removed", signals={"hazard_shift": 0.9}), _tried("dealt with", soon="minutes")]
+    c = declared4.compare(b, tries)
+    card = ui_iv.card_component(c, {})
+    # the feature's own line says which try it is, the way the rows under it say theirs;
+    # the toggle only says how many more there are (2026-11-30: "it says which one is
+    # shown... but below it lists the type of mods done" read as two kinds of line)
+    (line,) = _by_class(card, "iv-try-line")
+    assert _flat(_by_class(line, "iv-try-shown")) == "#2 dealt with"
+    (toggle,) = _by_class(card, "iv-tries-toggle")
+    assert _flat(toggle) == "▸ 1 more try"
+    (sub,) = _by_class(card, "iv-try-row")
+    assert sub.style == {"display": "none"}               # closed until the toggle is clicked
+    assert getattr(sub, "data-of") == "person_1"
+    assert _flat(_by_class(sub, "iv-try-name")) == "#1 removed"
+    assert _by_class(sub, "iv-block")                     # its own summary blocks
+    assert getattr(_by_class(sub, "iv-try-mech")[0], "data-bars")           # and its parts on hover
+    # the sub-row has as many cells as the main row, with and without ground truth
+    main = [r for r in _by_class(card, "iv-victim") if _flat(r).startswith("person_1")][0]
+    assert len(sub.children) == len(main.children)
+    # one try, or none: no toggle and no extra rows
+    # tried once: its line says which try, with no toggle and no extra rows
+    one = ui_iv.card_component(declared4.compare(b, tries[:1]), {})
+    assert _flat(_by_class(one, "iv-try-shown")) == "#1 removed"
+    assert _by_class(one, "iv-tries-toggle") == [] and _by_class(one, "iv-try-row") == []
+    assert _by_class(ui_iv.card_component(declared4.compare(b, []), {}), "iv-try-line") == []
+    for bad in (None, "x", {}, {"tries": "zz"}, {"tries": [None, 3]}, {"tries": [{}, {"shift": "big"}]}):
+        assert isinstance(ui_iv.tries_toggle(bad), list) and isinstance(ui_iv.try_rows(bad, {}), list)
+    assert ui_iv._try_name({"label": "removed", "index": 3, "with": "fire_1"}) == "#3 removed (with fire_1)"
+    assert ui_iv._try_name(None) == "try"
+    # the page has the script that opens them
+    from agentic import ui
+    assert "iv-tries-toggle" in ui.app.index_string and "iv-try-row" in ui.app.index_string

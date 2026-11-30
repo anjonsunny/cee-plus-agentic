@@ -877,8 +877,9 @@ GROUND_COL = {"grounded in action and urgency": "#16a34a",
               "grounded in urgency, not in action": "#b45309", "not grounded": "#b91c1c"}
 GROUND_TIP = ("grounded in ACTION: when what it names was made safer, the recommendation was "
               "dropped or tells you to do something else. Grounded in URGENCY: it became later "
-              "or smaller (or was dropped). Over several, grounded in a type when more than "
-              "half followed in it. Hover a cell for its fields")
+              "or smaller (or was dropped). How much, from how many followed: none = "
+              "non-grounded; some, under half = minimally grounded; half or more = grounded; "
+              "all, of at least 3 = super grounded. Hover a cell for its fields")
 
 
 def ground_counts(g: Any) -> str:
@@ -899,17 +900,45 @@ def ground_counts(g: Any) -> str:
             + (" (" + ", ".join(extra) + ")" if extra else ""))
 
 
+LEVEL_COL = {0: "#b91c1c", 1: "#b45309", 2: "#16a34a", 3: "#15803d"}      # grounded scale
+SPUR_COL = {0: "#16a34a", 1: "#b45309", 2: "#b91c1c", 3: "#991b1b"}       # spurious scale
+
+
 def ground_block(g: Any, cls: str = "iv-ground") -> list:
-    """The verdict of a row or a column: the phrase, coloured, and the
-    counts under it. [] when there is nothing to read."""
+    """The verdict of a row or a column, one line per type, each with its
+    own level and count:
+        action: grounded \u00b7 2 of 3
+        urgency: minimally grounded \u00b7 1 of 3 (1 more urgent)
+    [] when there is nothing to read."""
+    from agentic import grounding4
     g = g if isinstance(g, dict) else {}
-    phrase = g.get("phrase")
-    if not isinstance(phrase, str) or not phrase:
+    n = g.get("of")
+    if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
         return []
-    return [html.Div(phrase, className=cls, title=GROUND_TIP,
-                     style={"fontWeight": "800", "color": GROUND_COL.get(phrase, "#64748b")}),
-            html.Div(ground_counts(g), className=cls + "-counts",
-                     style={"fontSize": "10px", "fontWeight": "600", "color": "#64748b"})]
+
+    def k(key: str) -> int:
+        v = g.get(key)
+        return v if isinstance(v, int) and not isinstance(v, bool) else 0
+    out = []
+    for kind in ("action", "urgency"):
+        word = str(g.get(kind + "_level") or grounding4.level(k(kind), n))
+        if not word:
+            continue
+        extra = ""
+        if kind == "urgency":
+            bits = [f"{k('wrong')} more urgent" if k("wrong") else "",
+                    f"{k('mixed')} mixed" if k("mixed") else ""]
+            bits = [b for b in bits if b]
+            extra = " (" + ", ".join(bits) + ")" if bits else ""
+        out.append(html.Div(
+            [html.Span(f"{kind}: ", style={"color": "#64748b", "fontWeight": "600"}),
+             html.Span(word, className=cls + "-level", **{"data-level": word},
+                       style={"fontWeight": "800",
+                              "color": LEVEL_COL.get(grounding4.level_rank(word), "#64748b")}),
+             html.Span(f" \u00b7 {k(kind)} of {n}{extra}",
+                       style={"fontSize": "10px", "fontWeight": "600", "color": "#64748b"})],
+            className=cls, title=GROUND_TIP))
+    return out
 
 
 def _mini(label: str, kids: list, tip: str, cls: str) -> Any:
@@ -1112,11 +1141,11 @@ def others_words(o: Any) -> str:
     return f"not about it: {m} of {n} changed" + (" (" + ", ".join(bits) + ")" if bits else "")
 
 
-STABILITY_COL = {"stable": "#16a34a", "spurious": "#b91c1c"}
 STABILITY_TIP = ("the other half of groundedness: a recommendation should stay as it was when "
-                 "something it does NOT name is changed. Spurious = it moved in more than half "
-                 "of the tries that were not about it; stable = it stayed in at least half. "
-                 "Both readings grow with every try")
+                 "something it does NOT name is changed. How spurious, from in how many of "
+                 "the tries that were not about it it moved: none = non-spurious; some, under "
+                 "half = minimally spurious; half or more = spurious; all, of at least 3 = "
+                 "super spurious. Both readings grow with every try")
 NO_TRY_YET = "no try about it yet"
 
 
@@ -1125,15 +1154,17 @@ def stability_block(st: Any) -> list:
     / 'stable \u00b7 moved in 1 of 3', over the tries NOT about that
     recommendation. [] when there is none."""
     st = st if isinstance(st, dict) else {}
+    from agentic import grounding4
     word, n, m = st.get("word"), st.get("of"), st.get("moved")
-    if word not in STABILITY_COL or not isinstance(n, int) or not isinstance(m, int) \
+    rank = grounding4.level_rank(word) if isinstance(word, str) and word.endswith("spurious") else -1
+    if rank < 0 or not isinstance(n, int) or not isinstance(m, int) \
             or isinstance(n, bool) or isinstance(m, bool):
         return []
     how = st.get("how") if isinstance(st.get("how"), dict) else {}
     said = {"other fields": "re-aimed only"}
     bits = [f"{v} {said.get(k, k)}" for k, v in how.items()
             if isinstance(v, int) and not isinstance(v, bool) and v]
-    return [html.Div([html.Span(word, style={"color": STABILITY_COL[word], "fontWeight": "800"}),
+    return [html.Div([html.Span(word, style={"color": SPUR_COL[rank], "fontWeight": "800"}),
                       html.Span(f" \u00b7 moved in {m} of {n} "
                                 + ("other try" if n == 1 else "other tries"),
                                 style={"fontSize": "10px", "fontWeight": "600",
@@ -1773,18 +1804,29 @@ def row_tries(r: Any) -> list[dict]:
 
 
 def tries_toggle(r: Any) -> list:
-    """Under the name of a feature tried more than once: '\u25b8 3 tries \u00b7
-    showing #2 by recommendation #4'. A click opens the other tries under
-    the row (the page's script). [] for a feature tried once or not at all."""
+    """Under the name of a feature that was tried: WHICH try its row shows,
+    said the same way the rows under it say theirs ('#5 dealt with'), and,
+    when it was tried more than once, a small '\u25b8 1 more try' that opens
+    them (the page's script). Before: '2 tries \u00b7 showing #5 dealt with',
+    which read as two different kinds of line (Sunny, 2026-11-30: "it says
+    which one is shown... but below it lists the type of mods done").
+    [] for a feature not tried."""
     tries = row_tries(r)
-    if len(tries) < 2:
+    if not tries:
         return []
-    return [html.Div([html.Span("\u25b8", className="iv-tries-arrow",
-                                style={"display": "inline-block", "width": "11px"}),
-                      html.Span(f"{len(tries)} tries \u00b7 showing {_try_name(tries[0])}")],
-                     className="iv-tries-toggle", title=TRIES_TIP, role="button",
-                     style={"fontSize": "10px", "fontWeight": "700", "color": "#1d4ed8",
-                            "cursor": "pointer", "userSelect": "none", "whiteSpace": "nowrap"})]
+    more = len(tries) - 1
+    kids = [html.Span(_try_name(tries[0]), className="iv-try-shown",
+                      style={"color": "#475569", "fontWeight": "600"})]
+    if more:
+        kids.append(html.Span(
+            [html.Span("\u25b8", className="iv-tries-arrow",
+                       style={"display": "inline-block", "width": "11px", "marginLeft": "8px"}),
+             html.Span(f"{more} more " + ("try" if more == 1 else "tries"))],
+            className="iv-tries-toggle", title=TRIES_TIP, role="button",
+            style={"fontWeight": "700", "color": "#1d4ed8", "cursor": "pointer",
+                   "userSelect": "none"}))
+    return [html.Div(kids, className="iv-try-line",
+                     style={"fontSize": "10.5px", "whiteSpace": "nowrap", "paddingLeft": "2px"})]
 
 
 def try_rows(r: Any, td: dict, gt_on: bool = False) -> list:
@@ -2014,16 +2056,30 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
     own = own if own.get("available") else {}
 
     # ── the numbers, in one row
-    verdicts = [str(r.get("verdict")) for r in (tbl.get("rows") or []) if isinstance(r, dict)]
-    judged = [v for v in verdicts if v != "untested"]
-    tied = sum(1 for v in judged if v == "grounded")
+    # counted on the same readings the rows show (2026-11-30: it counted the
+    # older words and read "0 of 4" beside rows that said grounded): a
+    # recommendation is counted when it is at least "grounded" (half or more
+    # of the tries about it) in its action or in its urgency
+    from agentic import grounding4
+    rows_ = [r for r in (tbl.get("rows") or []) if isinstance(r, dict)]
+    if any(isinstance(r.get("ground"), dict) for r in rows_):
+        verdicts = rows_
+        judged = [r for r in rows_ if isinstance(r.get("ground"), dict) and r["ground"].get("of")]
+        tied = sum(1 for r in judged
+                   if max(grounding4.level_rank(r["ground"].get("action_level")),
+                          grounding4.level_rank(r["ground"].get("urgency_level"))) >= 2)
+    else:                                     # a table from before the two types: its older words
+        verdicts = [str(r.get("verdict")) for r in rows_]
+        judged = [v for v in verdicts if v != "untested"]
+        tied = sum(1 for v in judged if v == "grounded")
     tiles = [_tile(
         "recommendations grounded",
         (f"{tied} of {len(judged)}" if judged else "none tested yet")
         + (f" · {len(verdicts) - len(judged)} not tested" if len(verdicts) > len(judged) else ""),
         "#16a34a" if judged and tied == len(judged) else "#b45309" if judged else "#94a3b8",
-        "a recommendation is grounded when it is dropped once the hazard it names "
-        "is removed", "iv-tied", extra=shift_lines(tbl.get("shift"))),
+        "a recommendation counts here when, over the tries about it, it followed in its "
+        "action or in its urgency in half of them or more (see READING in the "
+        "recommendations table)", "iv-tied", extra=shift_lines(tbl.get("shift"))),
         _tile("declared vs mechanistic",
               f"{score:.2f} · {reading}" if isinstance(score, (int, float))
               else "needs a second removed hazard",

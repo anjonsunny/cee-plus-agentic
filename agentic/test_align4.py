@@ -519,11 +519,11 @@ def test_the_reading_no_longer_hides_what_another_try_did():
     reading = _by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]
     # the reading is grounded in action / in urgency, with the counts (2026-11-30)
     # ... and, on its second line, what the try that was NOT about it did: it moved
-    assert _flat(reading) == ("grounded in action and urgency action 1 of 1 \u00b7 urgency 1 of 1 "
+    assert _flat(reading) == ("action: grounded \u00b7 1 of 1 urgency: grounded \u00b7 1 of 1 "
                               "spurious \u00b7 moved in 1 of 1 other try")
     assert "how it moved: 1 dropped" in _by_class(reading, "iv-stability")[0].title
     assert _flat(_by_class(_by_class(comp, "iv-row")[2], "iv-verdict")[0]).startswith(
-        "grounded in action and urgency")
+        "action: grounded")
     # the cell itself says it, in red, and never "correctly ignored". A CELL is never
     # called spurious; the ROW's reading is, with its count over the tries (2026-11-30)
     text = _flat(comp)

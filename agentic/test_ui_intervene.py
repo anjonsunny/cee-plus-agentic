@@ -1259,7 +1259,7 @@ def test_the_card_has_two_halves_recommendations_and_features(tmp_path):
         "declared vs mechanistic needs a second removed hazard"]
     assert [g.children[0].children for g in _by_class(card, "iv-gap")] == [
         "recommendations vs its own graph: ", "recommendations vs mechanistic: ", "its own graph vs mechanistic: "]
-    assert "dropped once the hazard it names is removed" in tiles[0].title
+    assert "followed in its action or in its urgency in half of them or more" in tiles[0].title
     assert "Agreeing with itself is not the same as being right" in tiles[1].title
     # two declarations and the shift, side by side
     # (short heads, 2026-11-30: the long ones made the two columns wide; the meaning is on hover)
