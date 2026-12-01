@@ -1446,7 +1446,7 @@ def levels_line(g: Any, st: Any) -> list:
     n, m = st.get("of"), st.get("moved")
     if isinstance(n, int) and isinstance(m, int) and not isinstance(n, bool) and n > 0:
         add(other, "", st.get("word"), SPUR_COL, "iv-spurious-level",
-            f"moved in {m} of {n} that were not about it  |  " + STABILITY_TIP)
+            f"moved in {m} of {n} unrelated tries  |  " + STABILITY_TIP)
 
     def row(name: str, line: list, cls: str) -> list:
         if not line:

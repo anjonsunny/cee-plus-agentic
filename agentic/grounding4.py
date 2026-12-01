@@ -949,14 +949,20 @@ def cell_moved(c: Any) -> bool:
 
 
 def others_moved(cells: Any) -> dict:
-    """Of the recommendations a try was NOT about (they should stay as they
-    were): {"of": n, "moved": how many changed anyway, "how": {"dropped",
+    """Of the recommendations a try was NOT about and is not linked to
+    (they should stay as they were): {"of": n, "moved": how many changed anyway, "how": {"dropped",
     "another action", "more urgent", "less urgent", "other fields": n}}.
     Changed = `cell_moved`. `how` says in what way (one recommendation can
     count under two); "other fields" is one that only protects other
     things now."""
+    # UNRELATED only: a try on a thing the model's own graph links to this
+    # recommendation (building -> rubble, for "clear the rubble") is a cause
+    # one step back, not a spurious one. Its chip reads "indirect" and it is
+    # in neither bar; until 2026-12-01 it was still counted here, so E's
+    # rec #2 read "spurious, moved in 3 of 4" with one spurious chip.
     cs = [c for c in (cells if isinstance(cells, list) else [])
           if isinstance(c, dict) and not c.get("named_removed")
+          and c.get("link") != "linked"
           and c.get("state") in (GONE, STAYS, CHANGED)]
     how = {"dropped": 0, "another action": 0, "more urgent": 0, "less urgent": 0,
            "other fields": 0}

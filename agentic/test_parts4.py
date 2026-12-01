@@ -807,7 +807,7 @@ def test_a_row_and_a_column_say_it_with_the_counts():
         "urgency about it no try yet unrelated no change #1 person_1 independent")
     (spur,) = _by_class(other, "iv-spurious-level")
     assert getattr(spur, "data-level") == "non-spurious" and spur.style["color"] == "#16a34a"
-    assert "moved in 0 of 1" in spur.title
+    assert "moved in 0 of 1 unrelated tries" in spur.title
     # the cell says it too, and the column has its own row at the bottom
     # every try cell with a reading has its two small bars, also one that stayed
     # (Sunny, 2026-12-01: "show the bars in those try cells too even it stayed")
@@ -1740,3 +1740,35 @@ def test_a_cell_that_stayed_shows_a_small_rewording_as_a_short_grey_bar():
     # a cell with no reading at all (what it protects was taken out) still draws nothing
     for bad in (None, {}, {"response": {}}, {"response": None}, {"state": "target removed"}):
         assert ui_iv.cell_ground(bad) == []
+
+
+def test_spurious_is_counted_over_the_unrelated_tries_only():
+    """Sunny, 2026-12-01: "fix the second one". The scale word counted every
+    try not about the recommendation, the LINKED ones too, while their chips
+    read 'indirect'. E, rec #2: 'spurious, moved in 3 of 4' with one
+    spurious chip and two indirect ones."""
+    from agentic import grounding4 as g
+
+    def cell(link, moved):
+        return {"state": g.CHANGED, "link": link, "named_removed": link == "named",
+                ("ground" if link == "named" else "response"): {
+                    "action": moved, "urgency": "not followed"}}
+    cells = [cell("unlinked", True), cell("unlinked", False),
+             cell("linked", True), cell("linked", True), cell("named", True)]
+    st = g.stability(cells)
+    assert (st["moved"], st["of"], st["word"]) == (1, 2, "spurious")
+    # the chips say the same thing, one by one
+    labels = [g.causal_label(c) for c in cells]
+    assert labels == ["spurious", "independent", "indirect", "indirect", "grounded"]
+    assert labels.count("spurious") == st["moved"]
+    assert labels.count("spurious") + labels.count("independent") == st["of"]
+    # only linked tries: there is no unrelated try to read, and no word
+    assert g.stability([cell("linked", True)]) == {
+        "of": 0, "moved": 0, "word": "",
+        "how": {"dropped": 0, "another action": 0, "more urgent": 0, "less urgent": 0,
+                "other fields": 0}}
+    # a cell with no link written on it (an older table) counts as unrelated, as before
+    old = {"state": g.CHANGED, "response": {"action": True, "urgency": "not followed"}}
+    assert g.stability([old])["of"] == 1
+    for bad in ({"state": g.CHANGED, "link": 7}, {"state": g.CHANGED, "link": None}):
+        assert g.stability([bad])["of"] == 1
