@@ -956,13 +956,13 @@ def test_a_cell_says_what_happened_to_the_advice_then_the_label():
     cells = {i + 1: c for i, c in enumerate(_by_class(comp, "iv-cell"))}
     rows = _by_class(comp, "iv-row")
     by = {_flat(r).split()[0]: _flat(_by_class(r, "iv-cell")) for r in rows}
-    assert by["#1"] == "stayed"                           # the uneventful cell, said quietly
+    assert by["#1"] == "stayed action urgency"            # the uneventful cell: two empty bars
     # compact: a bar with its number, one word, the small reasons
     # masquerade is not quiet; and it is grounded in neither action nor urgency
     assert by["#2"] == "kept action urgency"              # the word, then the two small bars
     # it now protects one thing more: a small change, by how much (not a flat 0.40)
     # (every cell is tight, 2026-11-30: the small reasons are in its hover picture)
-    assert by["#3"] == "0.17 moved"                       # it matches what the row counts
+    assert by["#3"] == "0.17 moved action urgency"                       # it matches what the row counts
     three = _by_class(next(r for r in rows if _flat(r).startswith("#3")), "iv-cell")[0]
     assert "1 of 1 targets kept, 1 new" in getattr(three, "data-reasons")
     assert by["#4"] == "1.00 dropped, though its hazard and victim are still there action urgency"
@@ -1512,9 +1512,9 @@ def test_advice_recorded_with_another_target_is_kept_not_dropped():
     assert [n["action"] for n in t["columns"][0]["new"]] == ["Move man_1 away from spill_1."]
     comp = ui_iv.table_component(t)
     cells = {_flat(r).split()[0]: _flat(_by_class(r, "iv-cell")) for r in _by_class(comp, "iv-row")}
-    assert cells["#5"] == "0.50 moved"                    # "rank 5 -> 3" is in its hover
+    assert cells["#5"] == "0.50 moved action urgency"     # "rank 5 -> 3" is in its hover
     # (two recommendations of the edited run fit it equally: the ceiling is said, 2026-11-30)
-    assert cells["#2"] == "0.35 moved up to 0.42"
+    assert cells["#2"] == "0.35 moved action urgency up to 0.42"
 
 
 def test_gone_spurious_and_target_removed_still_exist_when_the_hazard_has_no_advice_left():

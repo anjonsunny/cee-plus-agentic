@@ -809,7 +809,12 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     assert getattr(spur, "data-level") == "non-spurious" and spur.style["color"] == "#16a34a"
     assert "moved in 0 of 1" in spur.title
     # the cell says it too, and the column has its own row at the bottom
-    (mini,) = _by_class(comp, "iv-cell-ground")           # (the other cell did not move: no bars)
+    # every try cell with a reading has its two small bars, also one that stayed
+    # (Sunny, 2026-12-01: "show the bars in those try cells too even it stayed")
+    quiet, mini = _by_class(comp, "iv-cell-ground")
+    assert getattr(quiet, "data-about") == "no" and _flat(quiet) == "action urgency"
+    for cls in ("iv-mini-action", "iv-mini-urgency"):         # only the middle line: nothing moved
+        assert len(_by_class(quiet, cls)[0].children[1].children) == 1
     assert _flat(mini) == "action urgency"                       # two small bars, the words on hover
     assert getattr(mini, "data-phrase") == "grounded in urgency, not in action"
     assert mini.title == "grounded in urgency, not in action"
@@ -824,8 +829,8 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     # the wrong way is said
     tbl, _c, _r = _rescued(before_soon="minutes", after_soon="now")
     comp = ui_iv.table_component(tbl)
-    assert "it became more urgent" in _by_class(comp, "iv-cell-ground")[0].title
-    assert getattr(_by_class(comp, "iv-cell-ground")[0], "data-urgency") == "wrong way"
+    assert "it became more urgent" in _by_class(comp, "iv-cell-ground")[1].title
+    assert getattr(_by_class(comp, "iv-cell-ground")[1], "data-urgency") == "wrong way"
     # in the summary, more urgent is its own red part, to the right of the centre
     (red,) = _by_class(_by_class(comp, "iv-grounded")[0], "iv-sum-escalated")
     assert _flat(red) == "escalated 0.25" and red.style["color"] == "#b91c1c"
@@ -1718,3 +1723,20 @@ def test_a_summary_is_the_average_of_cells_that_are_drawn_the_same_way():
     assert g.moved_word(weak) == "unmoved"
     for bad in (None, "x", 3, [], {}):
         assert g.action_bar_way(bad) == ""
+
+
+def test_a_cell_that_stayed_shows_a_small_rewording_as_a_short_grey_bar():
+    """E, the rubble_1 try: "extricate person_1" came back as "deploy a
+    rescue team... extract person_1" (0.17). The cell said only "stayed"."""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class
+    (mini,) = ui_iv.cell_ground({"state": "stays", "response": {
+        "action": False, "urgency": "not followed", "action_size": 0.17,
+        "urgency_eased": 0.0, "urgency_escalated": 0.0}})
+    act = _by_class(mini, "iv-mini-action")[0].children[1].children
+    assert len(act) == 2 and act[1].style["background"] == "#94a3b8" and act[1].style["width"] == "17%"
+    assert len(_by_class(mini, "iv-mini-urgency")[0].children[1].children) == 1
+    assert "the same action" in _by_class(mini, "iv-mini-action")[0].title
+    # a cell with no reading at all (what it protects was taken out) still draws nothing
+    for bad in (None, {}, {"response": {}}, {"response": None}, {"state": "target removed"}):
+        assert ui_iv.cell_ground(bad) == []

@@ -988,8 +988,10 @@ def cell_ground(c: Any) -> list:
         other = True
         if not isinstance(g, dict) or not g:
             return []
-        if g.get("action") is not True and g.get("urgency") in (None, "not followed"):
-            return []                         # neither moved: two empty bars would only be noise
+        # (a cell where neither moved drew nothing until 2026-12-01. Sunny:
+        #  "show the bars in those try cells too even it stayed": a small
+        #  rewording of the action then shows as a short grey bar, and an
+        #  empty bar says "nothing here" where a missing one said nothing.)
     u = g.get("urgency")
     if other:
         phrase = "not about this try"
