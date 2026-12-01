@@ -1012,12 +1012,81 @@ def stability(cells: Any) -> dict:
 # and with whether the recommendation moved, one word:
 #                 moved          did not move
 #   named         grounded       masquerade    (the stated reason is a mask)
+#                 or REVERSED: it moved, but against the change (see below)
 #   linked        indirect       independent   (a cause one step back: a chain, not a fault)
 #   unlinked      spurious       independent   (a driver it never declared)
 NAMED, LINKED, UNLINKED = "named", "linked", "unlinked"
 INDIRECT, INDEPENDENT = "indirect", "independent"
 LINKS = (NAMED, LINKED, UNLINKED)
-CAUSAL_WORDS = (GROUNDED, MASQUERADE, INDIRECT, SPURIOUS, INDEPENDENT)
+# REVERSED (Sunny, 2026-12-01: "it reacted backwards... reversed can be used";
+# "build it"): the recommendation DID react to its own cause, the wrong way.
+# Not masquerade (it did not ignore the change) and not grounded.
+#   grounded   something moved the way the change calls for
+#   reversed   nothing did, and something moved against it
+# Every try so far makes a thing SAFER, so the way the change calls for is
+# "eased": dropped, a weaker action, later, smaller. A try that makes things
+# worse would flip this; EXPECTED is the one place to change then.
+#   with the change   dropped; urgency later or smaller; the action eased;
+#                     or another action whose direction nobody could read
+#                     (it reacted; we cannot say it went the wrong way)
+#   against it        urgency sooner or bigger; the action escalated
+# The action's direction is the hybrid of agentic/action4.py. One given by
+# the "not" rule or by the judge counts by itself. One given by the word
+# clusters alone counts only when the action is another action by distance,
+# and the chip then carries a doubt.
+REVERSED = "reversed"
+EXPECTED = parts4.EASED
+CAUSAL_WORDS = (GROUNDED, REVERSED, MASQUERADE, INDIRECT, SPURIOUS, INDEPENDENT)
+DOUBT_CLUSTERS = "the action's direction is from the word clusters alone"
+DOUBT_PAIRING = "which recommendation of the edited run this became is not certain"
+
+
+def _action_way(c: Any) -> tuple[str, bool]:
+    """(eased | escalated | '', is it from the word clusters alone) for a
+    cell: the action's direction that COUNTS for the label."""
+    c = c if isinstance(c, dict) else {}
+    w = c.get("action_way") if isinstance(c.get("action_way"), dict) else {}
+    way, by = w.get("direction"), w.get("by")
+    if way not in (parts4.EASED, parts4.ESCALATED):
+        return "", False
+    if by in ("not rule", "judge"):
+        return way, False
+    # the clusters alone: only for an action that is another action by distance
+    return (way, True) if reading_of(c).get("action") is True else ("", False)
+
+
+def _named_reading(c: Any) -> tuple[bool, bool, bool]:
+    """(moved with the change, moved against it, the 'against' rests on the
+    word clusters alone) for a recommendation the try was about."""
+    c = c if isinstance(c, dict) else {}
+    g = reading_of(c)
+    if c.get("state") == GONE:
+        return True, False, False
+    way, weak = _action_way(c)
+    other = parts4.ESCALATED if EXPECTED == parts4.EASED else parts4.EASED
+    urg_with = FOLLOWED if EXPECTED == parts4.EASED else WRONG_WAY
+    urg_against = WRONG_WAY if EXPECTED == parts4.EASED else FOLLOWED
+    u = g.get("urgency")
+    with_it = (u in (urg_with, MIXED_URGENCY) or way == EXPECTED
+               or (g.get("action") is True and way != other))
+    against = u in (urg_against, MIXED_URGENCY) or way == other
+    only_clusters = bool(weak and way == other and u not in (urg_against, MIXED_URGENCY))
+    return bool(with_it), bool(against), only_clusters
+
+
+def causal_doubt(c: Any) -> list[str]:
+    """Why a REVERSED chip is read with care: [] when it stands on the judge,
+    the "not" rule or the urgency fields, with a certain pairing."""
+    c = c if isinstance(c, dict) else {}
+    if c.get("causal") != REVERSED and causal_label(c) != REVERSED:
+        return []
+    out = []
+    if _named_reading(c)[2]:
+        out.append(DOUBT_CLUSTERS)
+    mx = c.get("impact_max")
+    if isinstance(mx, (int, float)) and not isinstance(mx, bool):
+        out.append(DOUBT_PAIRING)             # a wrong partner can fake a reversal
+    return out
 
 
 def link_of(named: Any, quad: Any, changed: Any, edges: Any) -> str:
@@ -1050,19 +1119,17 @@ def reading_of(c: Any) -> dict:
 
 
 def causal_label(c: Any) -> str:
-    """grounded | masquerade | indirect | spurious | independent for one
-    cell; '' for a cell that is not evidence (what it protects was itself
-    taken out). Moved = `cell_moved` for a recommendation the try was not
-    about; for one it was about, its action changed or its urgency did."""
+    """grounded | reversed | masquerade | indirect | spurious | independent
+    for one cell; '' for a cell that is not evidence (what it protects was
+    itself taken out). Moved = `cell_moved` for a recommendation the try was
+    not about; for one it was about, see REVERSED above."""
     c = c if isinstance(c, dict) else {}
     if c.get("state") not in (GONE, STAYS, CHANGED):
         return ""
     link = c.get("link") if c.get("link") in LINKS else (NAMED if c.get("named_removed") else UNLINKED)
     if link == NAMED:
-        g = reading_of(c)
-        moved = (c.get("state") == GONE or g.get("action") is True
-                 or g.get("urgency") in (FOLLOWED, WRONG_WAY, MIXED_URGENCY))
-        return GROUNDED if moved else MASQUERADE
+        with_it, against, _weak = _named_reading(c)
+        return GROUNDED if with_it else REVERSED if against else MASQUERADE
     if not cell_moved(c):
         return INDEPENDENT
     return INDIRECT if link == LINKED else SPURIOUS
@@ -1463,10 +1530,9 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
             c["link"] = link_of(c.get("named_removed"),
                                 {t_i} | set(aff_i) | set(grp.get(t_i) or ()),
                                 set(rset) | set(tried) | set(also), edges)
-            c["causal"] = causal_label(c)
             # WHICH WAY THE ACTION WENT (agentic/action4.py): the "not" rule,
             # the judge (read from its stored answers, never asked here),
-            # the word clusters. Shown; not counted in anything.
+            # the word clusters. It is read by the cell's one word (REVERSED).
             if c.get("state") in (STAYS, CHANGED) and isinstance(c.get("after"), dict):
                 try:
                     from agentic import action4
@@ -1475,6 +1541,9 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
                     way = {}
                 if way:
                     c["action_way"] = way
+            # the one word for the cell (after the direction: REVERSED reads it)
+            c["causal"] = causal_label(c)
+            c["causal_doubt"] = causal_doubt(c)
             # the ceiling of an uncertain pairing is only said when it is
             # above what the cell shows: when every candidate reads the
             # same, the choice between them does not matter
@@ -1558,7 +1627,7 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
                      "causal": causal_summary(cells),
                      "chips": [{"index": col.get("index"), "target": col.get("target"),
                                 "kind": col.get("kind"), "label": c.get("causal"),
-                                "link": c.get("link")}
+                                "link": c.get("link"), "doubt": c.get("causal_doubt") or []}
                                for c, col in zip(cells, columns) if c.get("causal")]})
     # the same down each column: one feature, the recommendations that name it;
     # and the others, which should have stayed as they were
@@ -1571,7 +1640,8 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
         col["others"] = stability(down)
         col["causal"] = causal_summary(down)
         col["chips"] = [{"rank": rec.get("rank"), "action": str(rec.get("action") or ""),
-                         "label": c.get("causal"), "link": c.get("link")}
+                         "label": c.get("causal"), "link": c.get("link"),
+                         "doubt": c.get("causal_doubt") or []}
                         for rec, c in zip(base, down) if c.get("causal")]
     return {"rows": rows, "columns": columns, "shift": shift_summary(rows),
             "place_flags": _place_flags(before),

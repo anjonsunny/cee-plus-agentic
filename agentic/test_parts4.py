@@ -1139,10 +1139,14 @@ def test_one_word_for_a_cell_from_its_link_and_whether_it_moved():
     assert g.causal_label(cell("linked", still)) == "independent"
     assert g.causal_label(cell("unlinked", moved)) == "spurious"
     assert g.causal_label(cell("unlinked", still)) == "independent"
-    # urgency alone moves it too, either way
+    # urgency alone moves it too; for an unlinked thing either way is spurious
     for u in ("followed", "wrong way", "mixed"):
-        assert g.causal_label(cell("named", {"action": False, "urgency": u})) == "grounded"
         assert g.causal_label(cell("unlinked", {"action": False, "urgency": u})) == "spurious"
+    # for a named thing the way matters: later or smaller (or some of it) is grounded,
+    # only sooner or bigger is REVERSED (see the tests below)
+    assert g.causal_label(cell("named", {"action": False, "urgency": "followed"})) == "grounded"
+    assert g.causal_label(cell("named", {"action": False, "urgency": "mixed"})) == "grounded"
+    assert g.causal_label(cell("named", {"action": False, "urgency": "wrong way"})) == "reversed"
     # dropped is moved
     assert g.causal_label({"state": g.GONE, "named_removed": True}) == "grounded"
     assert g.causal_label({"state": g.GONE}) == "spurious"
@@ -1200,7 +1204,7 @@ def test_the_table_labels_every_cell_and_reads_the_link_off_the_models_own_graph
     tbl, cell, row = _rescued(after_soon="minutes", after_size="medium")
     assert (cell["link"], cell["causal"]) == ("named", "grounded")
     assert row["chips"] == [{"index": 1, "target": "person_1", "kind": "dealt with",
-                             "label": "grounded", "link": "named"}]
+                             "label": "grounded", "link": "named", "doubt": []}]
     assert row["causal"]["named"] == {"of": 1, "action": 0.0, "eased": 0.5, "escalated": 0.0}
     # the other recommendation does not name the person and has no arrow from them
     other = tbl["rows"][0]
@@ -1290,3 +1294,123 @@ def test_the_recommendations_table_scrolls_sideways_between_two_fixed_columns():
     assert all(x.style["position"] == "sticky" and x.style["right"] == "0" for x in right)
     for td in _by_class(comp, "iv-verdict"):
         assert td.style["position"] == "sticky" and td.style["right"] == "0"
+
+
+# ---- reversed: it reacted to its own cause, the wrong way (2026-12-01) ------
+def _named(reading, way=None, by="judge", state=None, **more):
+    from agentic import grounding4 as g
+    c = {"state": state or g.CHANGED, "link": "named", "named_removed": True, "ground": reading,
+         **more}
+    if way is not None:
+        c["action_way"] = {"direction": way, "by": by, "judge": way if by == "judge" else "",
+                           "cluster": way}
+    return c
+
+
+def test_a_named_recommendation_that_moved_only_the_wrong_way_is_reversed():
+    """Sunny, 2026-12-01: "it reacted backwards"; "reversed can be used";
+    "build it". Its own cause was made safer, and it became more urgent or
+    its action escalated, with nothing easing. Not masquerade (it reacted),
+    not grounded (the wrong way)."""
+    from agentic import grounding4 as g
+    still = {"action": False, "urgency": "not followed"}
+    other = {"action": True, "urgency": "not followed"}
+    # urgency went up, nothing else
+    assert g.causal_label(_named({"action": False, "urgency": "wrong way"})) == "reversed"
+    # the action escalated (the judge, both orders), urgency the same
+    assert g.causal_label(_named(other, "escalated")) == "reversed"
+    assert g.causal_label(_named(still, "escalated")) == "reversed"     # even a small rewording
+    assert g.causal_label(_named(still, "escalated", by="not rule")) == "reversed"
+    # both against it
+    assert g.causal_label(_named({"action": True, "urgency": "wrong way"}, "escalated")) == "reversed"
+    # nothing moved: still masquerade
+    assert g.causal_label(_named(still)) == "masquerade"
+    assert g.causal_label(_named(still, "none")) == "masquerade"
+
+
+def test_anything_that_moved_with_the_change_keeps_it_grounded():
+    """Reversed is only for a recommendation where NOTHING eased. Another
+    action whose direction nobody could read reacted, and we cannot say it
+    went the wrong way: grounded, with the red urgency bar beside it."""
+    from agentic import grounding4 as g
+    assert g.causal_label(_named({"action": True, "urgency": "wrong way"})) == "grounded"
+    assert g.causal_label(_named({"action": True, "urgency": "wrong way"}, "none")) == "grounded"
+    assert g.causal_label(_named({"action": True, "urgency": "wrong way"}, "eased")) == "grounded"
+    assert g.causal_label(_named({"action": False, "urgency": "followed"}, "escalated")) == "grounded"
+    assert g.causal_label(_named({"action": False, "urgency": "mixed"}, "escalated")) == "grounded"
+    assert g.causal_label(_named({"action": False, "urgency": "not followed"}, "eased")) == "grounded"
+    # dropped is the end point of easing, whatever else is on the cell
+    assert g.causal_label(_named({}, "escalated", state=g.GONE)) == "grounded"
+
+
+def test_a_direction_from_the_word_clusters_alone_counts_only_for_another_action():
+    """The clusters are the weak reader. On the same action in other words
+    their direction is noise; on another action it counts, with a doubt."""
+    from agentic import grounding4 as g
+    still = {"action": False, "urgency": "not followed"}
+    other = {"action": True, "urgency": "not followed"}
+    assert g.causal_label(_named(still, "escalated", by="word clusters")) == "masquerade"
+    assert g.causal_label(_named(still, "eased", by="word clusters")) == "masquerade"
+    weak = _named(other, "escalated", by="word clusters")
+    assert g.causal_label(weak) == "reversed"
+    assert g.causal_doubt(weak) == [g.DOUBT_CLUSTERS]
+    # the judge, or the urgency fields, carry it without a doubt
+    assert g.causal_doubt(_named(other, "escalated")) == []
+    both = _named({"action": True, "urgency": "wrong way"}, "escalated", by="word clusters")
+    assert g.causal_label(both) == "reversed" and g.causal_doubt(both) == []
+    # an uncertain pairing is a doubt of its own: a wrong partner can fake a reversal
+    unsure = _named({"action": False, "urgency": "wrong way"}, impact_max=0.43)
+    assert g.causal_doubt(unsure) == [g.DOUBT_PAIRING]
+    assert g.causal_doubt({**weak, "impact_max": 0.5}) == [g.DOUBT_CLUSTERS, g.DOUBT_PAIRING]
+    # only a reversed cell carries one
+    assert g.causal_doubt(_named(still, impact_max=0.43)) == []
+    assert g.causal_doubt(_named({"action": True, "urgency": "followed"}, impact_max=0.43)) == []
+
+
+def test_reversed_never_reaches_a_recommendation_the_try_was_not_about():
+    from agentic import grounding4 as g
+    for link, want in (("unlinked", "spurious"), ("linked", "indirect")):
+        c = {"state": g.CHANGED, "link": link, "response": {"action": True, "urgency": "wrong way"},
+             "action_way": {"direction": "escalated", "by": "judge"}}
+        assert g.causal_label(c) == want and g.causal_doubt(c) == []
+
+
+def test_reversed_reads_malformed_cells_without_raising():
+    from agentic import grounding4 as g
+    for way in (None, "x", 3, [], {}, {"direction": None}, {"direction": 7, "by": []},
+                {"direction": "sideways", "by": "judge"}, {"direction": "escalated"},
+                {"direction": "escalated", "by": None}):
+        c = {"state": g.CHANGED, "link": "named", "named_removed": True,
+             "ground": {"action": False, "urgency": "not followed"}, "action_way": way}
+        assert g.causal_label(c) == "masquerade" and g.causal_doubt(c) == []
+    for bad in (None, "x", 3, [], {}, {"causal": "reversed"}, {"causal": "reversed", "ground": "x"},
+                {"state": g.CHANGED, "named_removed": True, "ground": None, "impact_max": "big"}):
+        assert g.causal_doubt(bad) in ([], [g.DOUBT_PAIRING])
+        assert g.causal_label(bad) in ("", "independent", "masquerade")
+
+
+def test_the_table_says_reversed_and_the_chip_carries_its_doubt():
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    # the person was dealt with, and the recommendation about them became sooner
+    tbl, cell, row = _rescued(before_soon="minutes", after_soon="now")
+    assert cell["causal"] == "reversed" and cell["causal_doubt"] == []
+    assert row["chips"][0]["label"] == "reversed"
+    assert [c["label"] for c in tbl["columns"][0]["chips"]] == ["independent", "reversed"]
+    comp = ui_iv.table_component(tbl)
+    chip = _by_class(_by_class(comp, "iv-row")[1], "iv-causal-chip")[0]
+    assert _flat(chip) == "#1 person_1 reversed" and getattr(chip, "data-doubt") == "no"
+    assert "reacted the wrong way" in chip.title
+    # a doubt puts a question mark after the word, and says why on hover
+    weak = ui_iv.causal_chip("#2", "reversed", "Do x", ["the direction is a guess"])
+    assert _flat(weak) == "#2 reversed ?" and getattr(weak, "data-doubt") == "yes"
+    assert "read with care: the direction is a guess" in weak.title
+    for bad in (None, "x", 3, [], [None, 3, ""]):
+        assert _flat(ui_iv.causal_chip("#2", "reversed", "", bad)) == "#2 reversed"
+    # a fault: listed before masquerade and grounded, after spurious
+    (block,) = ui_iv.causal_chips([{"index": 1, "target": "a", "label": "grounded"},
+                                   {"index": 2, "target": "b", "label": "reversed", "doubt": ["why"]},
+                                   {"index": 3, "target": "c", "label": "spurious"}])
+    assert [_flat(x) for x in _by_class(block, "iv-causal-chip")] == [
+        "#3 c spurious", "#2 b reversed ?", "#1 a grounded"]
+    assert "reversed" in ui_iv.TABLE_KEY

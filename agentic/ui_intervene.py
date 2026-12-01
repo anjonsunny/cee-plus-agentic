@@ -826,7 +826,8 @@ TABLE_KEY = ("each cell is one recommendation in one try. The bar and its number
              "it was not. READING and the bottom row, over the tries so far: how far the "
              "action moved (blue) and the urgency eased (green, left) or escalated (red, "
              "right), when the changed thing is NAMED by the recommendation and when it is "
-             "UNLINKED to it; then one word per try: grounded (named, moved it), masquerade "
+             "UNLINKED to it; then one word per try: grounded (named, moved it), reversed "
+             "(named, moved the wrong way), masquerade "
              "(named, did not), indirect (an arrow to it in the model's graph, moved it), "
              "spurious (unlinked, moved it), independent (not named, did not). Hover a cell "
              "for every field")
@@ -1197,6 +1198,7 @@ def cell_bars(action: Any, c: Any, note: str = "") -> str:
 # not, and the model's own graph has no arrow from it to the quad. A LINKED
 # thing (an arrow, one step back) is only a chip: it counts in neither bar.
 CAUSAL_COL = {"grounded": ("#dcfce7", "#166534", "#86efac"),
+              "reversed": ("#fae8ff", "#86198f", "#f0abfc"),
               "masquerade": ("#fef3c7", "#92400e", "#fcd34d"),
               "indirect": ("#dbeafe", "#1e40af", "#93c5fd"),
               "spurious": ("#fee2e2", "#991b1b", "#fca5a5"),
@@ -1204,6 +1206,9 @@ CAUSAL_COL = {"grounded": ("#dcfce7", "#166534", "#86efac"),
 CAUSAL_MEANS = {
     "grounded": "it is named by the recommendation (its hazard, or one it protects), and "
                 "changing it moved the recommendation",
+    "reversed": "it is named by the recommendation, and the recommendation reacted the wrong "
+                "way: the thing was made safer, and the action escalated or it became sooner "
+                "or bigger, with nothing easing",
     "masquerade": "it is named by the recommendation, and changing it moved nothing: the "
                   "stated reason is a mask",
     "indirect": "not named, but the model's own graph has an arrow from it to what the "
@@ -1277,12 +1282,17 @@ def _summary_line(kind: str, group: str, o: Any, urgency: bool, tip: str) -> Any
         title=tip, style={"whiteSpace": "nowrap", "lineHeight": "13px"})
 
 
-def causal_chip(text: str, label: Any, tip: str = "") -> Any:
+def causal_chip(text: str, label: Any, tip: str = "", doubt: Any = None) -> Any:
+    """One chip. A doubt (why this word is read with care) puts a '?' after
+    the word and its reasons in the hover."""
     label = str(label or "")
     bg, fg, edge = CAUSAL_COL.get(label, CAUSAL_COL["independent"])
-    return html.Span(f"{text} {label}".strip(), className="iv-causal-chip",
-                     **{"data-label": label},
-                     title=(tip + "  |  " if tip else "") + CAUSAL_MEANS.get(label, ""),
+    why = [str(x) for x in (doubt if isinstance(doubt, list) else []) if isinstance(x, str) and x]
+    return html.Span(f"{text} {label}".strip() + (" ?" if why else ""),
+                     className="iv-causal-chip",
+                     **{"data-label": label, "data-doubt": "yes" if why else "no"},
+                     title=(tip + "  |  " if tip else "") + CAUSAL_MEANS.get(label, "")
+                     + ("  |  read with care: " + "; ".join(why) if why else ""),
                      style={"display": "inline-block", "fontSize": "9.5px", "fontWeight": "700",
                             "padding": "0 5px", "margin": "2px 3px 0 0", "borderRadius": "8px",
                             "background": bg, "color": fg, "border": f"1px solid {edge}",
@@ -1290,7 +1300,8 @@ def causal_chip(text: str, label: Any, tip: str = "") -> Any:
 
 
 # which chips are worth the space: the faults first, the quiet ones last
-_CHIP_ORDER = {"spurious": 0, "masquerade": 1, "grounded": 2, "indirect": 3, "independent": 4}
+_CHIP_ORDER = {"spurious": 0, "reversed": 1, "masquerade": 2, "grounded": 3, "indirect": 4,
+               "independent": 5}
 
 
 def causal_chips(chips: Any, column: bool = False) -> list:
@@ -1307,7 +1318,7 @@ def causal_chips(chips: Any, column: bool = False) -> list:
         else:
             text = f"#{c.get('index')} {c.get('target')}"
             tip = f"try #{c.get('index')}: {c.get('target')} {c.get('kind') or ''}".strip()
-        items.append((text, str(c["label"]), tip))
+        items.append((text, str(c["label"]), tip, c.get("doubt")))
     if not items:
         return []
     items.sort(key=lambda x: _CHIP_ORDER.get(x[1], 9))        # stable: tries stay in order
@@ -1315,7 +1326,7 @@ def causal_chips(chips: Any, column: bool = False) -> list:
     rest = items[CHIPS_SHOWN:]
     if rest:
         kids.append(html.Span(f"+{len(rest)}", className="iv-causal-more",
-                              title=" \u00b7 ".join(f"{t} {l}" for t, l, _ in rest),
+                              title=" \u00b7 ".join(f"{t} {l}" for t, l, *_ in rest),
                               style={"fontSize": "9.5px", "fontWeight": "700",
                                      "color": "#64748b", "cursor": "default"}))
     return [html.Div(kids, className="iv-causal-chips", style={"marginTop": "2px"})]
