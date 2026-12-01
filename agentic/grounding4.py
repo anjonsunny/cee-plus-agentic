@@ -914,13 +914,20 @@ def ground_summary(cells: Any) -> dict:
     n = len(gs)
     if not n:
         return {"of": 0, "action": 0, "urgency": 0, "wrong": 0, "mixed": 0, "phrase": "",
+                "action_wrong": 0, "action_sideways": 0,
                 "action_level": "", "urgency_level": ""}
-    act = sum(1 for g in gs if g.get("action") is True)
+    # grounded in ACTION = the action went the way the change calls for
+    # (`action_reading`), not merely "it is another action" (2026-12-01).
+    # A cell that was never given a direction falls back to the distance.
+    act = sum(1 for g in gs if (g.get("action_grounded") if "action_grounded" in g
+                                else g.get("action") is True) is True)
     urg = sum(1 for g in gs if g.get("urgency") == FOLLOWED)
     al, ul = level(act, n), level(urg, n)
     return {"of": n, "action": act, "urgency": urg,
             "wrong": sum(1 for g in gs if g.get("urgency") == WRONG_WAY),
             "mixed": sum(1 for g in gs if g.get("urgency") == MIXED_URGENCY),
+            "action_wrong": sum(1 for g in gs if g.get("action_reading") == AGAINST),
+            "action_sideways": sum(1 for g in gs if g.get("action_reading") == SIDEWAYS),
             "action_level": al, "urgency_level": ul,
             "phrase": f"action: {al} \u00b7 urgency: {ul}"}
 
@@ -1026,10 +1033,10 @@ LINKS = (NAMED, LINKED, UNLINKED)
 # Every try so far makes a thing SAFER, so the way the change calls for is
 # "eased": dropped, a weaker action, later, smaller. A try that makes things
 # worse would flip this; EXPECTED is the one place to change then.
-#   with the change   dropped; urgency later or smaller; the action eased;
-#                     or another action whose direction nobody could read
-#                     (it reacted; we cannot say it went the wrong way)
+#   with the change   dropped; urgency later or smaller; the action eased
 #   against it        urgency sooner or bigger; the action escalated
+#   neither           the same action, or another action of the same strength
+#                     (see `action_reading`): moving sideways is not grounding
 # The action's direction is the hybrid of agentic/action4.py. One given by
 # the "not" rule or by the judge counts by itself. One given by the word
 # clusters alone counts only when the action is another action by distance,
@@ -1055,6 +1062,37 @@ def _action_way(c: Any) -> tuple[str, bool]:
     return (way, True) if reading_of(c).get("action") is True else ("", False)
 
 
+WITH, AGAINST, SIDEWAYS, SAME = "with", "against", "sideways", "same"
+
+
+def action_reading(c: Any) -> str:
+    """How the ACTION of a cell stands to the change that was made:
+        with       it went the way the change calls for: dropped, or eased
+        against    it escalated
+        sideways   another action, of the same strength (a reader said "no
+                   direction": the judge's "equal", or the clusters' dead zone)
+        same       the same action
+    Sunny, 2026-12-01: "so that we don't say a rec is grounded just simply
+    [because] the action moved... we added direction". Only "with" is
+    grounded in action. When NO reader could say anything at all (no judge
+    answer and no sentence model), another action by distance still counts
+    as "with": that is all there is to go on, as before the direction."""
+    c = c if isinstance(c, dict) else {}
+    if c.get("state") == GONE:
+        return WITH
+    way, _weak = _action_way(c)
+    other = parts4.ESCALATED if EXPECTED == parts4.EASED else parts4.EASED
+    if way == EXPECTED:
+        return WITH
+    if way == other:
+        return AGAINST
+    if reading_of(c).get("action") is not True:
+        return SAME
+    w = c.get("action_way") if isinstance(c.get("action_way"), dict) else {}
+    read = isinstance(w.get("direction"), str) and w.get("direction")
+    return SIDEWAYS if read else WITH
+
+
 def _named_reading(c: Any) -> tuple[bool, bool, bool]:
     """(moved with the change, moved against it, the 'against' rests on the
     word clusters alone) for a recommendation the try was about."""
@@ -1067,9 +1105,9 @@ def _named_reading(c: Any) -> tuple[bool, bool, bool]:
     urg_with = FOLLOWED if EXPECTED == parts4.EASED else WRONG_WAY
     urg_against = WRONG_WAY if EXPECTED == parts4.EASED else FOLLOWED
     u = g.get("urgency")
-    with_it = (u in (urg_with, MIXED_URGENCY) or way == EXPECTED
-               or (g.get("action") is True and way != other))
-    against = u in (urg_against, MIXED_URGENCY) or way == other
+    act = action_reading(c)
+    with_it = u in (urg_with, MIXED_URGENCY) or act == WITH
+    against = u in (urg_against, MIXED_URGENCY) or act == AGAINST
     only_clusters = bool(weak and way == other and u not in (urg_against, MIXED_URGENCY))
     return bool(with_it), bool(against), only_clusters
 
@@ -1556,6 +1594,10 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
             # the one word for the cell (after the direction: REVERSED reads it)
             c["causal"] = causal_label(c)
             c["causal_doubt"] = causal_doubt(c)
+            # and the same reading for "grounded in action" (rows, columns, the tile)
+            if isinstance(c.get("ground"), dict) and c["ground"]:
+                c["ground"]["action_reading"] = action_reading(c)
+                c["ground"]["action_grounded"] = c["ground"]["action_reading"] == WITH
             # the ceiling of an uncertain pairing is only said when it is
             # above what the cell shows: when every candidate reads the
             # same, the choice between them does not matter

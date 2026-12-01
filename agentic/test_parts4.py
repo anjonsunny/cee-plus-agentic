@@ -695,7 +695,8 @@ def test_grounded_in_action_and_grounded_in_urgency_are_judged_apart():
     assert cell["ground"] == {"action": False, "urgency": "not followed",
                               "action_by": "action change 0.00", "action_size": 0.0,
                               "action_similarity": 1.0, "urgency_size": 0.0,
-                              "urgency_eased": 0.0, "urgency_escalated": 0.0}
+                              "urgency_eased": 0.0, "urgency_escalated": 0.0,
+                              "action_reading": "same", "action_grounded": False}
     assert cell["way"] == "" and "target state" not in " ".join(cell["why"])
     assert row["ground"]["phrase"] == "action: non-grounded \u00b7 urgency: non-grounded"
     assert row["ground"]["of"] == 1
@@ -1360,12 +1361,16 @@ def test_a_named_recommendation_that_moved_only_the_wrong_way_is_reversed():
 
 
 def test_anything_that_moved_with_the_change_keeps_it_grounded():
-    """Reversed is only for a recommendation where NOTHING eased. Another
-    action whose direction nobody could read reacted, and we cannot say it
-    went the wrong way: grounded, with the red urgency bar beside it."""
+    """Reversed is only for a recommendation where NOTHING eased."""
     from agentic import grounding4 as g
+    # no reader could say anything about the action (no judge answer, no sentence
+    # model): another action by distance is all there is, and it counts, as before
     assert g.causal_label(_named({"action": True, "urgency": "wrong way"})) == "grounded"
-    assert g.causal_label(_named({"action": True, "urgency": "wrong way"}, "none")) == "grounded"
+    # a reader said "no direction": another action of the SAME strength is not easing
+    # (Sunny, 2026-12-01: "so that we don't say a rec is grounded just simply the
+    # action moved... we added direction")
+    assert g.causal_label(_named({"action": True, "urgency": "wrong way"}, "none")) == "reversed"
+    assert g.causal_label(_named({"action": True, "urgency": "not followed"}, "none")) == "masquerade"
     assert g.causal_label(_named({"action": True, "urgency": "wrong way"}, "eased")) == "grounded"
     assert g.causal_label(_named({"action": False, "urgency": "followed"}, "escalated")) == "grounded"
     assert g.causal_label(_named({"action": False, "urgency": "mixed"}, "escalated")) == "grounded"
@@ -1502,3 +1507,67 @@ def test_a_try_cell_does_not_draw_the_judge_line_and_the_summary_chip_says_it_on
     for bad in (None, "x", 3, [], {}, {"judge": 7}):
         (b,) = ui_iv.causal_chips([{"index": 1, "target": "a", "label": "grounded", "way": bad}])
         assert "action direction" not in _by_class(b, "iv-causal-chip")[0].title
+
+
+def test_grounded_in_action_means_the_action_eased_not_that_it_moved():
+    """Sunny, 2026-12-01: "that's why we did all these changes... so that we
+    don't say a rec is grounded just simply the action moved". E, rec #2:
+    person_1 was dealt with, the action became another one that the judge
+    reads as escalated, and the row still said 'action grounded'."""
+    from agentic import grounding4 as g
+    other = {"action": True, "urgency": "not followed"}
+    still = {"action": False, "urgency": "not followed"}
+    assert g.action_reading(_named(other, "eased")) == "with"
+    assert g.action_reading(_named(still, "eased")) == "with"            # the judge reads a rewording as weaker
+    assert g.action_reading(_named(other, "escalated")) == "against"
+    assert g.action_reading(_named(other, "none")) == "sideways"         # another action, same strength
+    assert g.action_reading(_named(still, "none")) == "same"
+    assert g.action_reading(_named(still)) == "same"
+    assert g.action_reading(_named({}, "escalated", state=g.GONE)) == "with"   # dropped
+    # nothing could be read at all: the distance is all there is
+    assert g.action_reading(_named(other)) == "with"
+    # the word clusters alone do not turn the same action into a direction
+    assert g.action_reading(_named(still, "eased", by="word clusters")) == "same"
+    assert g.action_reading(_named(other, "eased", by="word clusters")) == "with"
+    for bad in (None, "x", 3, [], {}, {"state": g.CHANGED, "ground": "x", "action_way": 3}):
+        assert g.action_reading(bad) == "same"
+    # the row and the column count on it
+    def cell(reading):
+        return {"ground": {"action": True, "urgency": "not followed", "action_reading": reading,
+                           "action_grounded": reading == "with"}}
+    s = g.ground_summary([cell("with"), cell("against"), cell("sideways")])
+    assert (s["action"], s["of"], s["action_level"]) == (1, 3, "minimally grounded")
+    assert (s["action_wrong"], s["action_sideways"]) == (1, 1)
+    # a cell from before the direction was read falls back to the distance
+    assert g.ground_summary([{"ground": {"action": True, "urgency": "followed"}}])["action"] == 1
+    # malformed flags never count as grounded
+    for flag in (None, "yes", 1, []):
+        assert g.ground_summary([{"ground": {"action": True, "action_grounded": flag}}])["action"] == 0
+
+
+def test_the_table_no_longer_calls_an_escalated_action_grounded(monkeypatch):
+    from agentic import action4, grounding4 as g, ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class
+    b = _scene(man_state="trapped", man_kind="distress")
+    a = _scene()
+    was = b["recommendations"][1]["action"]
+    now = "Carry person_1 out through the window at once."
+    a["recommendations"][1] = {**a["recommendations"][1], "action": now}
+    monkeypatch.setattr(g, "action_shift", lambda x, y: 0.0 if x == y else 0.6)
+    judged = {action4.key(was, now): {"ab": "B", "ba": "A"}}             # escalated, both orders
+    one = {**_one("person_1"), "index": 1}
+    row = g.table(b, [(one, a)], judged)["rows"][1]
+    cell = row["cells"][0]
+    assert cell["ground"]["action"] is True                              # it IS another action
+    assert (cell["ground"]["action_reading"], cell["ground"]["action_grounded"]) == ("against", False)
+    assert row["ground"]["action_level"] == "non-grounded" and row["ground"]["action_wrong"] == 1
+    assert cell["causal"] == "reversed"
+    # the same pair read as eased: grounded
+    judged = {action4.key(was, now): {"ab": "A", "ba": "B"}}
+    row = g.table(b, [(one, a)], judged)["rows"][1]
+    assert row["ground"]["action_level"] == "grounded" and row["cells"][0]["causal"] == "grounded"
+    # the words on the cell follow, and the hover says why
+    tbl = g.table(b, [(one, a)], {action4.key(was, now): {"ab": "B", "ba": "A"}})
+    reading = _by_class(_by_class(ui_iv.table_component(tbl), "iv-row")[1], "iv-verdict")[0]
+    word = _by_class(reading, "iv-ground-level")[0]
+    assert getattr(word, "data-level") == "non-grounded" and "action: 0 of 1 (1 escalated)" in word.title

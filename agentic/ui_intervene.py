@@ -890,7 +890,8 @@ GROUND_COL = {"grounded in action and urgency": "#16a34a",
               "grounded in action, not in urgency": "#b45309",
               "grounded in urgency, not in action": "#b45309", "not grounded": "#b91c1c"}
 GROUND_TIP = ("grounded in ACTION: when what it names was made safer, the recommendation was "
-              "dropped or tells you to do something else. Grounded in URGENCY: it became later "
+              "dropped or its action EASED (a weaker response; an escalated action, or another "
+              "action of the same strength, does not count). Grounded in URGENCY: it became later "
               "or smaller (or was dropped). How much, from how many followed: none = "
               "non-grounded; some, under half = minimally grounded; half or more = grounded; "
               "all, of at least 3 = super grounded. Hover a cell for its fields")
@@ -997,7 +998,8 @@ def cell_ground(c: Any) -> list:
                 + {"followed": "later or smaller", "wrong way": "sooner or bigger",
                    "mixed": "mixed"}.get(str(u), "the same"))
     else:
-        phrase = grounding_phrase(g.get("action") is True, u == "followed")
+        phrase = grounding_phrase((g.get("action_grounded") if "action_grounded" in g
+                                   else g.get("action") is True) is True, u == "followed")
         said = phrase + (" \u00b7 it became more urgent" if u == "wrong way" else
                          " \u00b7 urgency mixed" if u == "mixed" else "")
 
@@ -1402,8 +1404,16 @@ def levels_line(g: Any, st: Any) -> list:
     if isinstance(n, int) and not isinstance(n, bool) and n > 0:
         for kind in ("action", "urgency"):
             k = g.get(kind)
+            extra = ""
+            if kind == "action":
+                bits = [f"{g.get(key)} {word}" for key, word in
+                        (("action_wrong", "escalated"), ("action_sideways", "another action of "
+                                                         "the same strength"))
+                        if isinstance(g.get(key), int) and not isinstance(g.get(key), bool)
+                        and g.get(key)]
+                extra = " (" + ", ".join(bits) + ")" if bits else ""
             add(kind, g.get(kind + "_level"), LEVEL_COL, "iv-ground-level",
-                f"{kind}: {k} of {n}  |  " + GROUND_TIP)
+                f"{kind}: {k} of {n}{extra}  |  " + GROUND_TIP)
     n, m = st.get("of"), st.get("moved")
     if isinstance(n, int) and isinstance(m, int) and not isinstance(n, bool) and n > 0:
         add("", st.get("word"), SPUR_COL, "iv-spurious-level",
