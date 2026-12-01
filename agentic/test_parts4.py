@@ -787,21 +787,34 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     comp = ui_iv.table_component(tbl)
     reading = _by_class(_by_class(comp, "iv-row")[1], "iv-verdict")[0]
     # as bars since 2026-12-01: how much, named against unlinked; the levels on the element
-    assert _flat(reading) == ("action named 0.00 unlinked no try yet "
+    assert _flat(reading) == ("action non-grounded \u00b7 urgency grounded "
+                              "action named 0.00 unlinked no try yet "
                               "urgency named 0.50 unlinked no try yet #1 person_1 grounded")
+    # the words are back on the cell, each in the colour of its step (2026-12-01:
+    # "I don't see any labeling text... about the rec itself")
+    levels = _by_class(reading, "iv-ground-level")
+    assert [getattr(x, "data-level") for x in levels] == ["non-grounded", "grounded"]
+    assert [x.style["color"] for x in levels] == ["#b91c1c", "#16a34a"]
+    assert "urgency: 1 of 1" in levels[1].title
     assert getattr(_by_class(reading, "iv-causal")[0], "data-levels") == (
         "action: non-grounded \u00b7 0 of 1 | urgency: grounded \u00b7 1 of 1")
     # the row of a recommendation no try was about says so, and how it held in the other try
-    assert _flat(_by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]) == (
-        "action named no try yet unlinked 0.00 urgency named no try yet unlinked 0 "
+    other = _by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]
+    assert _flat(other) == (
+        "non-spurious action named no try yet unlinked 0.00 urgency named no try yet unlinked 0 "
         "#1 person_1 independent")
+    (spur,) = _by_class(other, "iv-spurious-level")
+    assert getattr(spur, "data-level") == "non-spurious" and spur.style["color"] == "#16a34a"
+    assert "moved in 0 of 1" in spur.title
     # the cell says it too, and the column has its own row at the bottom
     (mini,) = _by_class(comp, "iv-cell-ground")           # (the other cell did not move: no bars)
     assert _flat(mini) == "action change urgency"                # two small bars, the words on hover
     assert getattr(mini, "data-phrase") == "grounded in urgency, not in action"
     assert mini.title == "grounded in urgency, not in action"
     bottom = _by_class(comp, "iv-grounded")[0]
-    assert "action named 0.00 unlinked 0.00 urgency named 0.50 unlinked 0 #2 grounded #1 independent" in _flat(bottom)
+    assert ("action non-grounded \u00b7 urgency grounded \u00b7 non-spurious "
+            "action named 0.00 unlinked 0.00 urgency named 0.50 unlinked 0 "
+            "#2 grounded #1 independent") in _flat(bottom)
     # the column's line for the OTHER recommendations reads like the row's line for the
     # other tries: the scale word, then the count
     assert "non-spurious \u00b7 moved in 0 of 1 other recommendations" in getattr(
@@ -1414,3 +1427,16 @@ def test_the_table_says_reversed_and_the_chip_carries_its_doubt():
     assert [_flat(x) for x in _by_class(block, "iv-causal-chip")] == [
         "#3 c spurious", "#2 b reversed ?", "#1 a grounded"]
     assert "reversed" in ui_iv.TABLE_KEY
+
+
+def test_the_reading_in_words_reads_malformed_summaries_without_raising():
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _flat
+    for g, st in ((None, None), ("x", 3), ({}, {}), ({"of": 0}, {"of": 0}), ({"of": "2"}, {"of": True}),
+                  ({"of": 2, "action_level": None, "urgency_level": 7}, {"of": 1, "moved": "x"}),
+                  ({"of": 2, "action_level": "odd word"}, {"of": 1, "moved": 0, "word": "stable"})):
+        assert ui_iv.levels_line(g, st) == []
+    (line,) = ui_iv.levels_line({"of": 3, "action": 3, "urgency": 1, "action_level": "super grounded",
+                                 "urgency_level": "minimally grounded"},
+                                {"of": 2, "moved": 1, "word": "spurious"})
+    assert _flat(line) == "action super grounded \u00b7 urgency minimally grounded \u00b7 spurious"

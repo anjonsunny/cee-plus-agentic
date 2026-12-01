@@ -1352,9 +1352,53 @@ def levels_text(g: Any, st: Any, many: str = "other tries") -> str:
     return " | ".join(bits)
 
 
-def causal_block(summary: Any, chips: Any, column: bool = False, levels: str = "") -> list:
-    """The four bars and the chips of one summary cell. [] when there is no
-    cell to read on either side."""
+def levels_line(g: Any, st: Any) -> list:
+    """The reading of the recommendation (or of the feature, in a column)
+    IN WORDS, above its bars (Sunny, 2026-12-01: "I don't see any labeling
+    text: grounded, minimally grounded... spurious... about the rec itself"):
+
+        action grounded \u00b7 urgency minimally grounded \u00b7 spurious
+
+    each word in the colour of its step; the counts behind it are on hover.
+    [] when nothing was counted."""
+    from agentic import grounding4
+    g = g if isinstance(g, dict) else {}
+    st = st if isinstance(st, dict) else {}
+    bits: list = []
+
+    def add(lead: str, word: Any, colours: dict, cls: str, tip: str) -> None:
+        if not (isinstance(word, str) and word) or grounding4.level_rank(word) < 0:
+            return
+        if bits:
+            bits.append(html.Span(" \u00b7 ", style={"color": "#cbd5e1"}))
+        # one piece per reading, never broken inside ("non-" / "grounded")
+        bits.append(html.Span(
+            ([html.Span(lead + " ", style={"color": "#64748b", "fontWeight": "600"})]
+             if lead else [])
+            + [html.Span(word, className=cls, **{"data-level": word}, title=tip,
+                         style={"fontWeight": "800",
+                                "color": colours.get(grounding4.level_rank(word), "#64748b")})],
+            style={"whiteSpace": "nowrap"}))
+    n = g.get("of")
+    if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+        for kind in ("action", "urgency"):
+            k = g.get(kind)
+            add(kind, g.get(kind + "_level"), LEVEL_COL, "iv-ground-level",
+                f"{kind}: {k} of {n}  |  " + GROUND_TIP)
+    n, m = st.get("of"), st.get("moved")
+    if isinstance(n, int) and isinstance(m, int) and not isinstance(n, bool) and n > 0:
+        add("", st.get("word"), SPUR_COL, "iv-spurious-level",
+            f"moved in {m} of {n} that were not about it  |  " + STABILITY_TIP)
+    if not bits:
+        return []
+    return [html.Div(bits, className="iv-levels",
+                     style={"fontSize": "10.5px", "lineHeight": "14px", "marginBottom": "2px"})]
+
+
+def causal_block(summary: Any, chips: Any, column: bool = False, levels: str = "",
+                 ground: Any = None, stability: Any = None) -> list:
+    """The reading in words, the four bars and the chips of one summary
+    cell. [] when there is no cell to read on either side."""
     from agentic import grounding4
     sm = summary if isinstance(summary, dict) else {}
     named, unlinked = sm.get(grounding4.NAMED), sm.get(grounding4.UNLINKED)
@@ -1371,7 +1415,8 @@ def causal_block(summary: Any, chips: Any, column: bool = False, levels: str = "
         kind = "urgency" if urgency else "action"
         lines.append(_summary_line(kind, grounding4.NAMED, named, urgency, tip))
         lines.append(_summary_line("", grounding4.UNLINKED, unlinked, urgency, tip))
-    return [html.Div(lines + causal_chips(chips, column), className="iv-causal",
+    return [html.Div(levels_line(ground, stability) + lines + causal_chips(chips, column),
+                     className="iv-causal",
                      **{"data-levels": levels})]
 
 
@@ -1443,7 +1488,8 @@ def reading_td(r: Any) -> Any:
     # the reading as bars (2026-12-01); the counted words are kept on hover
     # and on the element (the top tile still counts on them)
     block = causal_block(r.get("causal"), r.get("chips"),
-                         levels=levels_text(r.get("ground"), r.get("stability")))
+                         levels=levels_text(r.get("ground"), r.get("stability")),
+                         ground=r.get("ground"), stability=r.get("stability"))
     if not block:
         block = ground_block(r.get("ground")) or [
             html.Div(NO_TRY_YET, className="iv-no-try",
@@ -1748,7 +1794,8 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
         # that name what was tried against those with no link to it, and one
         # chip per recommendation. The counted words are on hover.
         levels = levels_text(c.get("ground"), o, "other recommendations")
-        said = causal_block(c.get("causal"), c.get("chips"), column=True, levels=levels)
+        said = causal_block(c.get("causal"), c.get("chips"), column=True, levels=levels,
+                            ground=c.get("ground"), stability=o)
         if not said:
             said = (ground_block(c.get("ground"), "iv-col-ground") or [
                 html.Div("no recommendation names it", className="iv-col-ground",
