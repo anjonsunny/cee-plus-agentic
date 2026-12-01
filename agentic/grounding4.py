@@ -1063,6 +1063,42 @@ def _action_way(c: Any) -> tuple[str, bool]:
 
 
 WITH, AGAINST, SIDEWAYS, SAME = "with", "against", "sideways", "same"
+MIXED_WORD, CHANGED_WORD, UNMOVED = "mixed", "changed", "unmoved"
+
+
+def action_bar_way(c: Any) -> str:
+    """eased | escalated | '' : the direction an action's AMOUNT is drawn
+    with, the same in a try cell, a row summary and a column summary.
+    Dropped is eased. '' = no direction to draw (grey when it changed)."""
+    c = c if isinstance(c, dict) else {}
+    return parts4.EASED if c.get("state") == GONE else _action_way(c)[0]
+
+
+def moved_word(c: Any) -> str:
+    """What one recommendation did in one try, in one plain word, for the
+    chips of a column summary: eased | escalated | mixed (its action and
+    its urgency went opposite ways) | changed (it moved, and no direction
+    could be read) | unmoved. '' for a cell that is not evidence."""
+    c = c if isinstance(c, dict) else {}
+    if c.get("state") not in (GONE, STAYS, CHANGED):
+        return ""
+    g = reading_of(c)
+    ways = {action_bar_way(c)} - {""}
+    u = g.get("urgency")
+    if c.get("state") == GONE or u == FOLLOWED:
+        ways.add(parts4.EASED)
+    elif u == WRONG_WAY:
+        ways.add(parts4.ESCALATED)
+    elif u == MIXED_URGENCY:
+        ways |= {parts4.EASED, parts4.ESCALATED}
+    if len(ways) == 2:
+        return MIXED_WORD
+    if ways:
+        return ways.pop()
+    shift = c.get("target_shift")
+    moved = g.get("action") is True or (isinstance(shift, (int, float))
+                                        and not isinstance(shift, bool) and shift > 0)
+    return CHANGED_WORD if moved else UNMOVED
 
 
 def action_reading(c: Any) -> str:
@@ -1201,8 +1237,7 @@ def causal_summary(cells: Any) -> dict:
         o["of"] += 1
         amount = max(0.0, min(1.0, _num(g.get("action_size"))))
         o["action"] += amount
-        w = c.get("action_way") if isinstance(c.get("action_way"), dict) else {}
-        way = parts4.EASED if c.get("state") == GONE else w.get("direction")
+        way = action_bar_way(c)
         o["action_eased" if way == parts4.EASED else
           "action_escalated" if way == parts4.ESCALATED else "action_plain"] += amount
         o["eased"] += max(0.0, min(1.0, _num(g.get("urgency_eased"))))
@@ -1697,7 +1732,7 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
         col["chips"] = [{"rank": rec.get("rank"), "action": str(rec.get("action") or ""),
                          "label": c.get("causal"), "link": c.get("link"),
                          "doubt": c.get("causal_doubt") or [],
-                         "way": c.get("action_way") or {}}
+                         "way": c.get("action_way") or {}, "moved": moved_word(c)}
                         for rec, c in zip(base, down) if c.get("causal")]
     return {"rows": rows, "columns": columns, "shift": shift_summary(rows),
             "place_flags": _place_flags(before),

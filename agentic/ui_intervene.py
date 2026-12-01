@@ -957,7 +957,7 @@ def ground_block(g: Any, cls: str = "iv-ground") -> list:
 
 
 def _mini(label: str, kids: list, tip: str, cls: str) -> Any:
-    return html.Div([html.Span(label, style={"display": "inline-block", "width": "76px",
+    return html.Div([html.Span(label, style={"display": "inline-block", "width": "46px",
                                              "fontSize": "9.5px", "color": "#64748b"}),
                      html.Span(kids, style={"display": "inline-block", "position": "relative",
                                             "width": "64px", "height": "7px",
@@ -1006,32 +1006,49 @@ def cell_ground(c: Any) -> list:
     def num(key: str) -> float:
         v = g.get(key)
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
-    # the action bar is ACTION CHANGE, like the row in the hover: long = it
-    # changed a lot, as with every other bar (2026-11-30)
+    # BOTH BARS ARE DRAWN AS IN THE SUMMARY CELLS (Sunny, 2026-12-01: "we need
+    # a representation so that both column and row summary can be consistent"):
+    # from the centre, eased to the LEFT in green, escalated to the RIGHT in
+    # red, and for the action a grey part around the centre when it changed
+    # and no direction could be read. A summary is the average of these.
+    # (Before: the action was a plain length, eased urgency went to the right,
+    #  and amber meant "the try was not about it".)
+    from agentic import grounding4
+
+    def piece(**st: Any) -> Any:
+        return html.Span(style={"position": "absolute", "top": "0", "bottom": "0",
+                                "borderRadius": "3px", **st})
+    mid = html.Span(className="iv-mini-mid",
+                    style={"position": "absolute", "left": "50%", "top": "-2px",
+                           "bottom": "-2px", "width": "1px", "background": "#64748b"})
     a = max(0.0, min(1.0, num("action_size")))
-    act = [html.Span(style={"position": "absolute", "left": "0", "top": "0", "bottom": "0",
-                            "width": f"{a * 100:.0f}%", "borderRadius": "3px",
-                            "background": ("#94a3b8" if g.get("action") is not True else
-                                           "#b45309" if other else "#16a34a")})]
-    n = max(-1.0, min(1.0, num("urgency_size")))
-    urg = [html.Span(style={"position": "absolute", "left": "50%", "top": "-2px", "bottom": "-2px",
-                            "width": "1px", "background": "#64748b"})]
-    if n:
-        half = abs(n) * 50
-        urg.append(html.Span(style={
-            "position": "absolute", "top": "0", "bottom": "0", "borderRadius": "3px",
-            "left": "50%" if n > 0 else f"{50 - half:.0f}%", "width": f"{half:.0f}%",
-            "background": ("#b45309" if u == "mixed" or other else
-                           "#16a34a" if n > 0 else "#b91c1c")}))
-    elif u == "mixed":                        # one each way, of the same size: nothing net
-        urg.append(html.Span(style={"position": "absolute", "left": "44%", "width": "12%",
-                                    "top": "0", "bottom": "0", "background": "#b45309"}))
+    way = grounding4.action_bar_way(c)
+    act = [mid]
+    if a and way == "eased":
+        act.append(piece(right="50%", width=f"{a * 50:.0f}%", background="#16a34a"))
+    elif a and way == "escalated":
+        act.append(piece(left="50%", width=f"{a * 50:.0f}%", background="#b91c1c"))
+    elif a:
+        act.append(piece(left=f"{50 - a * 50:.0f}%", width=f"{a * 100:.0f}%",
+                         background="#94a3b8", top="2px", bottom="2px"))
+    if "urgency_eased" in g or "urgency_escalated" in g:
+        e, x = max(0.0, min(1.0, num("urgency_eased"))), max(0.0, min(1.0, num("urgency_escalated")))
+    else:                                     # an older reading: the net amount only
+        n = max(-1.0, min(1.0, num("urgency_size")))
+        e, x = max(0.0, n), max(0.0, -n)
+    urg = [mid]
+    if e:
+        urg.append(piece(right="50%", width=f"{e * 50:.0f}%", background="#16a34a"))
+    if x:
+        urg.append(piece(left="50%", width=f"{x * 50:.0f}%", background="#b91c1c"))
+    act_said = {"eased": "eased", "escalated": "escalated"}.get(way) or (
+        "changed, no direction read" if g.get("action") is True else "the same action")
     tip = (said + ("" if other else "  |  " + GROUND_TIP)
            + ("  |  action read by: " + str(g.get("action_by")) if g.get("action_by") else ""))
     return [html.Div([
-        _mini("action change", act,
+        _mini("action", act,
               f"action change {a:.2f}: {'another action' if g.get('action') is True else 'the same action'}"
-              f" ({grounding_line():.2f} or more counts as another action)  |  " + tip,
+              f" ({grounding_line():.2f} or more counts as another action) \u00b7 {act_said}  |  " + tip,
               "iv-mini-action"),
         _mini("urgency", urg, f"urgency: {u}  |  " + tip, "iv-mini-urgency")],
         # (the judge's and the clusters' reading of the action is NOT drawn
@@ -1039,8 +1056,12 @@ def cell_ground(c: Any) -> list:
         #  is in the hover of the cell and in the summary cells.)
         className="iv-cell-ground", title=said,
         **{"data-phrase": phrase, "data-action": str(g.get("action") is True).lower(),
-           "data-urgency": str(u), "data-about": "no" if other else "yes"},
-        style={"marginTop": "2px"})]
+           "data-urgency": str(u), "data-about": "no" if other else "yes",
+           "data-action-way": way},
+        # a recommendation the try was ABOUT carries a thin mark on its left
+        # edge (colour now says the direction, so it cannot say this too)
+        style={"marginTop": "2px", **({} if other else {"borderLeft": "2px solid #475569",
+                                                        "paddingLeft": "4px"})})]
 
 
 WAY_TIP_ACTION = ("which way the ACTION went. judge: a small local model is asked which of the "
@@ -1247,7 +1268,8 @@ def _two(v: float) -> str:
 GROUP_WORDS = {"named": "about it", "unlinked": "unrelated"}
 
 
-def _summary_line(kind: str, group: str, o: Any, urgency: bool, tip: str) -> Any:
+def _summary_line(kind: str, group: str, o: Any, urgency: bool, tip: str,
+                  words: Any = None, width: str = "50px", empty: str = "no try yet") -> Any:
     """One bar of a summary cell: its type (first line of the type only),
     its group (about it / unrelated), the track, and WHAT HAPPENED in words
     with its amount (Sunny, 2026-12-01: "we need labels beside those bars...
@@ -1274,8 +1296,8 @@ def _summary_line(kind: str, group: str, o: Any, urgency: bool, tip: str) -> Any
     mid = html.Span(style={"position": "absolute", "left": "50%", "top": "-2px",
                            "bottom": "-2px", "width": "1px", "background": "#64748b"})
     if not n:
-        bars, words = [], [html.Span("no try yet", style={**num, "fontWeight": "400",
-                                                        "color": "#94a3b8"})]
+        bars, said_all = [], [html.Span(empty, style={**num, "fontWeight": "400",
+                                                      "color": "#94a3b8"})]
     else:
         e = _f(o.get("eased") if urgency else o.get("action_eased"))
         x = _f(o.get("escalated") if urgency else o.get("action_escalated"))
@@ -1286,15 +1308,16 @@ def _summary_line(kind: str, group: str, o: Any, urgency: bool, tip: str) -> Any
                        background="#94a3b8", top="2px", bottom="2px")] if plain else []) + [
             piece(right="50%", width=f"{e * 50:.1f}%", background="#16a34a"),
             piece(left="50%", width=f"{x * 50:.1f}%", background="#b91c1c"), mid]
-        words = ([said("eased", e, "#16a34a", "iv-sum-eased")] if e else []) + (
+        said_all = ([said("eased", e, "#16a34a", "iv-sum-eased")] if e else []) + (
             [said("escalated", x, "#b91c1c", "iv-sum-escalated")] if x else []) + (
             [said("changed", plain, "#64748b", "iv-sum-plain")] if plain else [])
-        words = words or [html.Span("no change", className="iv-sum-none",
-                                    style={**num, "fontWeight": "400", "color": "#94a3b8"})]
+        said_all = said_all or [html.Span("no change", className="iv-sum-none",
+                                          style={**num, "fontWeight": "400", "color": "#94a3b8"})]
     return html.Div(
         [html.Span(kind, style={**lab, "width": "44px", "fontWeight": "700"}),
-         html.Span(GROUP_WORDS.get(group, group), style={**lab, "width": "50px"}),
-         html.Span(bars, style=track)] + words,
+         html.Span((words if isinstance(words, dict) else GROUP_WORDS).get(group, group),
+                   style={**lab, "width": width}),
+         html.Span(bars, style=track)] + said_all,
         className="iv-sum-line",
         **{"data-type": "urgency" if urgency else "action", "data-group": group,
            "data-of": str(n)},
@@ -1435,6 +1458,88 @@ def levels_line(g: Any, st: Any) -> list:
         return []
     return [html.Div(rows, className="iv-levels",
                      style={"fontSize": "10.5px", "lineHeight": "14px", "marginBottom": "2px"})]
+
+
+# THE SUMMARY OF A COLUMN IS ABOUT ONE FEATURE, ACROSS THE RECOMMENDATIONS
+# (Sunny, 2026-12-01: "shouldn't bottom summary be computed differently? It
+# computes across recs, for one single feature"; "I want to show the change
+# only"). It was the row's cell read downwards, in the recommendation's words
+# ("action grounded", "unrelated: spurious"). Now, in the feature's terms:
+#     action    recs that name it   [  ##|#   ]  eased 0.18  escalated 0.18
+#               recs that do not    [    |##  ]  escalated 0.32
+#     urgency   recs that name it   [    |#   ]  escalated 0.12
+#               recs that do not    [    |##  ]  escalated 0.25
+#     name it:  #1 eased  #2 escalated
+#     do not:   #3 escalated  #4 escalated
+# Each bar is the average of that column's try cells, which are drawn the
+# same way. The chips are the recommendations behind each bar, each with one
+# plain word for what it did.
+COLUMN_GROUPS = {"named": "recs that name it", "unlinked": "recs that do not"}
+COLUMN_CHIP_ROWS = (("named", "name it"), ("unlinked", "do not"), ("linked", "linked to it"))
+MOVED_COL = {"eased": ("#dcfce7", "#166534", "#86efac"),
+             "escalated": ("#fee2e2", "#991b1b", "#fca5a5"),
+             "mixed": ("#fef3c7", "#92400e", "#fcd34d"),
+             "changed": ("#f1f5f9", "#334155", "#94a3b8"),
+             "unmoved": ("#f8fafc", "#94a3b8", "#e2e8f0")}
+MOVED_MEANS = {"eased": "its action eased or it was dropped, or it became later or smaller",
+               "escalated": "its action escalated, or it became sooner or bigger",
+               "mixed": "its action and its urgency went opposite ways",
+               "changed": "it changed, and no direction could be read",
+               "unmoved": "it stayed as it was"}
+COLUMN_TIP = ("one feature, across the recommendations: each bar is the average of the cells "
+              "above it, drawn the same way (eased left in green, escalated right in red, grey "
+              "= changed with no direction read). recs that name it = the feature is in their "
+              "quad (their hazard, or one they protect); recs that do not = it is not, and the "
+              "model's own graph has no arrow from it to them")
+
+
+def column_chip(c: Any) -> Any:
+    """'#2 escalated' for one recommendation of a column; None when it has
+    no word."""
+    c = c if isinstance(c, dict) else {}
+    word = c.get("moved")
+    if word not in MOVED_COL:
+        return None
+    bg, fg, edge = MOVED_COL[word]
+    way = action_way_words({"action_way": c.get("way")})
+    tip = "  |  ".join(x for x in (str(c.get("action") or ""), MOVED_MEANS[word],
+                                    str(c.get("label") or ""), way) if x)
+    return html.Span(f"#{c.get('rank')} {word}", className="iv-col-chip",
+                     **{"data-moved": word, "data-label": str(c.get("label") or "")}, title=tip,
+                     style={"display": "inline-block", "fontSize": "9.5px", "fontWeight": "700",
+                            "padding": "0 5px", "margin": "2px 3px 0 0", "borderRadius": "8px",
+                            "background": bg, "color": fg, "border": f"1px solid {edge}",
+                            "whiteSpace": "nowrap"})
+
+
+def column_block(summary: Any, chips: Any) -> list:
+    """The summary cell of one try column. [] when no recommendation of the
+    column can be read."""
+    from agentic import grounding4
+    sm = summary if isinstance(summary, dict) else {}
+
+    def of(o: Any) -> int:
+        v = o.get("of") if isinstance(o, dict) else 0
+        return v if isinstance(v, int) and not isinstance(v, bool) else 0
+    if not any(of(sm.get(k)) for k in grounding4.LINKS):
+        return []
+    lines = []
+    for urgency in (False, True):
+        kind = "urgency" if urgency else "action"
+        for k, group in enumerate((grounding4.NAMED, grounding4.UNLINKED)):
+            lines.append(_summary_line(kind if not k else "", group, sm.get(group), urgency,
+                                       COLUMN_TIP, words=COLUMN_GROUPS, width="86px",
+                                       empty="none"))
+    rows = []
+    items = [c for c in (chips if isinstance(chips, list) else []) if isinstance(c, dict)]
+    for link, name in COLUMN_CHIP_ROWS:
+        kids = [k for k in (column_chip(c) for c in items if c.get("link") == link) if k is not None]
+        if kids:
+            rows.append(html.Div(
+                [html.Span(name + ": ", style={"display": "inline-block", "width": "58px",
+                                               "fontSize": "9.5px", "color": "#64748b"})] + kids,
+                className="iv-col-chips", **{"data-group": link}))
+    return [html.Div(lines + rows, className="iv-col-causal")]
 
 
 def causal_block(summary: Any, chips: Any, column: bool = False, levels: str = "",
@@ -1832,12 +1937,10 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
            html.Td("", style=_TD)]
     for c in cols:
         o = c.get("others") if isinstance(c.get("others"), dict) else {}
-        # the same bars a row has, read down the column: the recommendations
-        # that name what was tried against those with no link to it, and one
-        # chip per recommendation. The counted words are on hover.
-        levels = levels_text(c.get("ground"), o, "other recommendations")
-        said = causal_block(c.get("causal"), c.get("chips"), column=True, levels=levels,
-                            ground=c.get("ground"), stability=o)
+        # one feature across the recommendations, in the feature's terms
+        # (see `column_block`); the older counted words only when it has
+        # nothing to draw
+        said = column_block(c.get("causal"), c.get("chips"))
         if not said:
             said = (ground_block(c.get("ground"), "iv-col-ground") or [
                 html.Div("no recommendation names it", className="iv-col-ground",

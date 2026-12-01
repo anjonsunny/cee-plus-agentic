@@ -810,19 +810,17 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     assert "moved in 0 of 1" in spur.title
     # the cell says it too, and the column has its own row at the bottom
     (mini,) = _by_class(comp, "iv-cell-ground")           # (the other cell did not move: no bars)
-    assert _flat(mini) == "action change urgency"                # two small bars, the words on hover
+    assert _flat(mini) == "action urgency"                       # two small bars, the words on hover
     assert getattr(mini, "data-phrase") == "grounded in urgency, not in action"
     assert mini.title == "grounded in urgency, not in action"
     bottom = _by_class(comp, "iv-grounded")[0]
-    assert ("about it: action non-grounded \u00b7 urgency grounded unrelated: non-spurious "
-            "action about it no change unrelated no change "
-            "urgency about it eased 0.50 unrelated no change "
-            "#2 grounded #1 independent") in _flat(bottom)
-    # the column's line for the OTHER recommendations reads like the row's line for the
-    # other tries: the scale word, then the count
-    assert "non-spurious \u00b7 moved in 0 of 1 other recommendations" in getattr(
-        _by_class(bottom, "iv-causal")[0], "data-levels")
-    assert col["others"]["word"] == "non-spurious"
+    # the column is about ONE FEATURE across the recommendations, in its own terms
+    # (2026-12-01): the change only, and each recommendation with a plain word
+    assert ("action recs that name it no change recs that do not no change "
+            "urgency recs that name it eased 0.50 recs that do not no change "
+            "name it: #2 eased do not: #1 unmoved") in _flat(bottom)
+    assert not _by_class(bottom, "iv-levels")                    # no 'action grounded', no 'spurious'
+    assert col["others"]["word"] == "non-spurious"               # (still computed, for the tile)
     # the wrong way is said
     tbl, _c, _r = _rescued(before_soon="minutes", after_soon="now")
     comp = ui_iv.table_component(tbl)
@@ -869,28 +867,60 @@ def test_a_cell_the_try_was_about_shows_two_small_bars_and_little_text():
         return mini, act, urg
     # the action bar is ACTION CHANGE (2026-11-30): long = it changed a lot, like
     # every other bar. Another action, and sooner: green, urgency red to the left
+    # BOTH bars are drawn as in the summary cells (2026-12-01): from the centre, eased
+    # to the LEFT in green, escalated to the RIGHT in red. [0] is the middle line.
+    # Another action with no direction read: grey around the centre. Sooner: red, right.
     mini, act, urg = bars({"action": True, "urgency": "wrong way", "action_by": "action change 0.40",
-                           "action_size": 0.4, "action_similarity": 0.6, "urgency_size": -0.25})
-    assert act[0].style["width"] == "40%" and act[0].style["background"] == "#16a34a"
+                           "action_size": 0.4, "action_similarity": 0.6, "urgency_size": -0.25,
+                           "urgency_eased": 0.0, "urgency_escalated": 0.25})
+    assert act[1].style["background"] == "#94a3b8"
+    assert (act[1].style["left"], act[1].style["width"]) == ("30%", "40%")
     assert "action change 0.40: another action" in _by_class(mini, "iv-mini-action")[0].title
     assert "0.33 or more counts as another action" in _by_class(mini, "iv-mini-action")[0].title
-    assert urg[1].style["background"] == "#b91c1c" and urg[1].style["left"] == "38%"
+    assert "changed, no direction read" in _by_class(mini, "iv-mini-action")[0].title
+    assert urg[1].style["background"] == "#b91c1c"
+    assert (urg[1].style["left"], urg[1].style["width"]) == ("50%", "12%")
     assert "it became more urgent" in mini.title
-    # the same action: grey; later and smaller: green to the right
+    # later and smaller: green, to the LEFT of the centre
     _m, act, urg = bars({"action": False, "urgency": "followed", "action_size": 0.2,
-                         "action_similarity": 0.8, "urgency_size": 0.5})
-    assert act[0].style["background"] == "#94a3b8" and act[0].style["width"] == "20%"
-    assert urg[1].style["left"] == "50%" and urg[1].style["background"] == "#16a34a"
-    # nothing moved: an empty urgency bar (only the middle line)
-    _m, _a, urg = bars({"action": False, "urgency": "not followed"})
-    assert len(urg) == 1
-    # one each way, the same size: a small amber mark on the middle
-    _m, _a, urg = bars({"action": False, "urgency": "mixed", "urgency_size": 0.0})
-    assert urg[1].style["background"] == "#b45309"
+                         "action_similarity": 0.8, "urgency_size": 0.5,
+                         "urgency_eased": 0.5, "urgency_escalated": 0.0})
+    assert act[1].style["background"] == "#94a3b8" and act[1].style["width"] == "20%"
+    assert (urg[1].style["right"], urg[1].style["width"]) == ("50%", "25%")
+    assert urg[1].style["background"] == "#16a34a"
+    # nothing moved: two empty bars (only the middle line)
+    _m, act, urg = bars({"action": False, "urgency": "not followed"})
+    assert len(urg) == 1 and len(act) == 1
+    # one each way: BOTH parts are drawn, never netted (it was one amber mark)
+    _m, _a, urg = bars({"action": False, "urgency": "mixed", "urgency_size": 0.0,
+                        "urgency_eased": 0.25, "urgency_escalated": 0.25})
+    assert [x.style["background"] for x in urg[1:]] == ["#16a34a", "#b91c1c"]
+    # an older reading, with the net amount only, is still drawn on the right side
+    _m, _a, urg = bars({"action": False, "urgency": "followed", "urgency_size": 0.5})
+    assert (urg[1].style["right"], urg[1].style["background"]) == ("50%", "#16a34a")
+    # the action's direction, from the judge: eased left in green, escalated right in red
+    def way_bar(way, state="changed"):
+        cell = {"state": state, "ground": {"action": True, "urgency": "not followed",
+                                           "action_size": 0.6},
+                "action_way": {"direction": way, "by": "judge"}}
+        (m,) = ui_iv.cell_ground(cell)
+        return m, _by_class(m, "iv-mini-action")[0].children[1].children[1]
+    m, bar = way_bar("eased")
+    assert (bar.style["right"], bar.style["width"], bar.style["background"]) == ("50%", "30%", "#16a34a")
+    assert getattr(m, "data-action-way") == "eased"
+    m, bar = way_bar("escalated")
+    assert (bar.style["left"], bar.style["width"], bar.style["background"]) == ("50%", "30%", "#b91c1c")
+    # a try that was ABOUT the recommendation is marked on its left edge; one that was not, is not
+    assert m.style["borderLeft"] == "2px solid #475569"
+    (other,) = ui_iv.cell_ground({"response": {"action": True, "urgency": "wrong way",
+                                               "action_size": 0.5, "urgency_escalated": 0.25}})
+    assert "borderLeft" not in other.style and getattr(other, "data-about") == "no"
+    # and no amber anywhere: colour says the direction, in every cell
+    assert "#b45309" not in str(other) and "#b45309" not in str(m)
     # the cell itself: the word, the two bars, nothing more
     tbl, _c, _r = _rescued(before_soon="minutes", after_soon="now")
     text = _flat(_by_class(ui_iv.table_component(tbl), "iv-cell")[1])
-    assert text == "0.10 kept, escalated action change urgency"
+    assert text == "0.10 kept, escalated action urgency"
     for bad in (None, "x", {}, {"ground": None}, {"ground": {}}, {"ground": "zz"}):
         assert ui_iv.cell_ground(bad) == []
     ui_iv.cell_ground({"ground": {"action": "x", "urgency": 3, "action_size": "big",
@@ -1576,3 +1606,115 @@ def test_the_table_no_longer_calls_an_escalated_action_grounded(monkeypatch):
     from agentic.test_ui_views import _flat
     assert _flat(reading).startswith("about it: action non-grounded \u00b7 urgency ")
     assert "1 escalated" not in _flat(_by_class(reading, "iv-levels")[0])
+
+
+# ---- the column summary: one feature, across the recommendations ------------
+def test_one_plain_word_for_what_a_recommendation_did_in_a_try():
+    from agentic import grounding4 as g
+
+    def cell(action=False, urgency="not followed", way=None, state=None, shift=0.0):
+        c = {"state": state or g.CHANGED, "response": {"action": action, "urgency": urgency},
+             "target_shift": shift}
+        if way:
+            c["action_way"] = {"direction": way, "by": "judge"}
+        return c
+    assert g.moved_word(cell()) == "unmoved"
+    assert g.moved_word(cell(urgency="followed")) == "eased"
+    assert g.moved_word(cell(urgency="wrong way")) == "escalated"
+    assert g.moved_word(cell(urgency="mixed")) == "mixed"
+    assert g.moved_word(cell(action=True, way="eased")) == "eased"
+    assert g.moved_word(cell(action=True, way="escalated")) == "escalated"
+    assert g.moved_word(cell(action=True, way="eased", urgency="wrong way")) == "mixed"
+    assert g.moved_word(cell(action=True, way="escalated", urgency="followed")) == "mixed"
+    assert g.moved_word(cell(action=True)) == "changed"              # another action, no direction
+    assert g.moved_word(cell(shift=0.5)) == "changed"                # it protects other things now
+    assert g.moved_word(cell(state=g.GONE)) == "eased"               # dropped
+    assert g.moved_word({"state": g.TARGET_REMOVED}) == ""
+    for bad in (None, "x", 3, [], {}, {"state": "odd"}):
+        assert g.moved_word(bad) == ""
+    assert g.moved_word({"state": g.CHANGED, "response": "x", "target_shift": "far"}) == "unmoved"
+
+
+def test_a_column_is_summed_up_in_the_features_own_terms():
+    """Sunny, 2026-12-01: "shouldn't bottom summary be computed differently?
+    It computes across recs, for one single feature"; "I want to show the
+    change only". No 'action grounded', no 'unrelated: spurious': those
+    describe a recommendation."""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    sm = {"named": {"of": 2, "action": 0.36, "eased": 0.0, "escalated": 0.12,
+                    "action_eased": 0.18, "action_escalated": 0.18, "action_plain": 0.0},
+          "linked": {"of": 1, "action": 0.2, "action_plain": 0.2},
+          "unlinked": {"of": 2, "action": 0.32, "eased": 0.0, "escalated": 0.25,
+                       "action_escalated": 0.32}}
+    chips = [{"rank": 1, "action": "Extricate person_1.", "label": "grounded", "link": "named",
+              "moved": "eased"},
+             {"rank": 2, "action": "Suppress smoke_1.", "label": "reversed", "link": "named",
+              "moved": "escalated",
+              "way": {"direction": "escalated", "by": "judge", "judge": "escalated",
+                      "cluster": "eased"}},
+             {"rank": 3, "label": "spurious", "link": "unlinked", "moved": "escalated"},
+             {"rank": 4, "label": "independent", "link": "unlinked", "moved": "unmoved"},
+             {"rank": 5, "label": "indirect", "link": "linked", "moved": "changed"}]
+    (block,) = ui_iv.column_block(sm, chips)
+    assert [_flat(x) for x in _by_class(block, "iv-sum-line")] == [
+        "action recs that name it eased 0.18 escalated 0.18",
+        "recs that do not escalated 0.32",
+        "urgency recs that name it escalated 0.12",
+        "recs that do not escalated 0.25"]
+    rows = _by_class(block, "iv-col-chips")
+    assert [_flat(x) for x in rows] == ["name it: #1 eased #2 escalated",
+                                        "do not: #3 escalated #4 unmoved",
+                                        "linked to it: #5 changed"]
+    two = _by_class(rows[0], "iv-col-chip")[1]
+    assert getattr(two, "data-moved") == "escalated" and getattr(two, "data-label") == "reversed"
+    # its hover: the action, what the word means, the rec's own word, and the two readers
+    for word in ("Suppress smoke_1.", "its action escalated", "reversed",
+                 "judge: escalated \u00b7 clusters: eased"):
+        assert word in two.title, word
+    assert "grounded" not in _flat(block) and "spurious" not in _flat(block)
+    # a group with no recommendation says so; a missing group of chips has no row
+    (half,) = ui_iv.column_block({"unlinked": {"of": 1, "action": 0.0}},
+                                 [{"rank": 1, "link": "unlinked", "moved": "unmoved"}])
+    assert _flat(_by_class(half, "iv-sum-line")[0]) == "action recs that name it none"
+    assert [_flat(x) for x in _by_class(half, "iv-col-chips")] == ["do not: #1 unmoved"]
+    # nothing to read, or malformed
+    for bad in (None, "x", 3, {}, {"named": None}, {"named": {"of": "2"}}, {"named": {"of": 0}}):
+        assert ui_iv.column_block(bad, None) == []
+    (odd,) = ui_iv.column_block({"named": {"of": 1, "action": "x"}},
+                                [None, 3, "x", {}, {"rank": 1, "link": "named", "moved": "sideways"},
+                                 {"rank": 2, "link": "named", "moved": None},
+                                 {"rank": 3, "link": 7, "moved": "eased"}])
+    assert not _by_class(odd, "iv-col-chips")
+    for bad in (None, "x", {}, {"moved": 3}):
+        assert ui_iv.column_chip(bad) is None
+
+
+def test_a_summary_is_the_average_of_cells_that_are_drawn_the_same_way():
+    """Sunny, 2026-12-01: "we need a representation so that both column and
+    row summary can be consistent". One reading of an action's direction
+    feeds the try cell, the row summary and the column summary."""
+    from agentic import grounding4 as g, ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class
+    cell = {"state": g.CHANGED, "link": "named", "named_removed": True,
+            "ground": {"action": True, "urgency": "wrong way", "action_size": 0.6,
+                       "urgency_eased": 0.0, "urgency_escalated": 0.25},
+            "action_way": {"direction": "escalated", "by": "judge"}}
+    assert g.action_bar_way(cell) == "escalated"
+    s = g.causal_summary([cell])["named"]
+    assert (s["action_escalated"], s["escalated"]) == (0.6, 0.25)
+    (mini,) = ui_iv.cell_ground(cell)
+    act = _by_class(mini, "iv-mini-action")[0].children[1].children[1]
+    urg = _by_class(mini, "iv-mini-urgency")[0].children[1].children[1]
+    assert act.style["background"] == urg.style["background"] == "#b91c1c"
+    assert act.style["left"] == urg.style["left"] == "50%"
+    assert g.moved_word(cell) == "escalated"
+    # the word clusters alone, on the same action in other words: no direction anywhere
+    weak = {"state": g.CHANGED, "named_removed": True,
+            "ground": {"action": False, "urgency": "not followed", "action_size": 0.2},
+            "action_way": {"direction": "eased", "by": "word clusters"}}
+    assert g.action_bar_way(weak) == ""
+    assert g.causal_summary([weak])["named"]["action_plain"] == 0.2
+    assert g.moved_word(weak) == "unmoved"
+    for bad in (None, "x", 3, [], {}):
+        assert g.action_bar_way(bad) == ""
