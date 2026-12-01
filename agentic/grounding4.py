@@ -31,7 +31,7 @@ import os
 import re
 from typing import Any
 
-from agentic import intervention4 as iv4, parts4, same4
+from agentic import chain4, intervention4 as iv4, parts4, same4
 
 STAYS, GONE, CHANGED, TARGET_REMOVED = "stays", "gone", "changed", "target removed"
 # (the screen says: advice kept / advice dropped / advice kept, adjusted /
@@ -813,7 +813,8 @@ def ground_of(rec: Any, cell: Any) -> dict:
         return {}
     if state == GONE:
         return {"action": True, "urgency": FOLLOWED, "action_by": "dropped",
-                "action_size": 1.0, "action_similarity": 0.0, "urgency_size": 1.0}
+                "action_size": 1.0, "action_similarity": 0.0, "urgency_size": 1.0,
+                "urgency_eased": 1.0, "urgency_escalated": 0.0}
     after = cell.get("after") if isinstance(cell.get("after"), dict) else {}
     a = rec.get("action") if isinstance(rec, dict) else None
     try:
@@ -828,13 +829,19 @@ def ground_of(rec: Any, cell: Any) -> dict:
         changed, by = bool(mine and its and mine != its), "kind of action"
     ways = set()
     net = 0.0                 # how far the urgency moved: + eased, - escalated, each word half
+    up = down = 0.0           # the same, each direction by itself (they must not cancel)
     for key, allowed, eased_when_up in (("how_soon", _SOON, True), ("size", _SIZE, False)):
         b, x = _field(rec, key, allowed), _field(after, key, allowed)
         if b and x and b != x:
             step = allowed.index(x) - allowed.index(b)
             eased = (step > 0) == eased_when_up
             ways.add(EASED if eased else ESCALATED)
-            net += (1 if eased else -1) * abs(step) / (len(allowed) - 1) / 2
+            amount = abs(step) / (len(allowed) - 1) / 2
+            net += (1 if eased else -1) * amount
+            if eased:
+                up += amount
+            else:
+                down += amount
     urgency = (MIXED_URGENCY if len(ways) > 1 else FOLLOWED if ways == {EASED}
                else WRONG_WAY if ways == {ESCALATED} else NOT_FOLLOWED)
     return {"action": bool(changed), "urgency": urgency, "action_by": by,
@@ -844,7 +851,9 @@ def ground_of(rec: Any, cell: Any) -> dict:
             # the same number the other way round (1 = the same action); not drawn
             "action_similarity": (round(1.0 - max(0.0, min(1.0, float(apart))), 3)
                                   if apart is not None else (0.0 if changed else 1.0)),
-            "urgency_size": round(max(-1.0, min(1.0, net)), 3)}
+            "urgency_size": round(max(-1.0, min(1.0, net)), 3),
+            "urgency_eased": round(min(1.0, up), 3),
+            "urgency_escalated": round(min(1.0, down), 3)}
 
 
 def ground_phrase(action: Any, urgency: Any) -> str:
@@ -989,6 +998,104 @@ def stability(cells: Any) -> dict:
     spurious | ""} for one row. "" when no try was not about it."""
     o = others_moved(cells)
     return {**o, "word": level(o["moved"], o["of"], SPURIOUS_WORD)}
+
+
+# WHAT MOVED A RECOMMENDATION, AND WAS IT ITS CAUSE (Sunny, 2026-12-01: "show
+# which made it move causally, and spuriously ... one word label"; "bars
+# there too, in summary cells instead of just count").
+#
+# How one changed thing stands to one recommendation:
+#   named      it is in the recommendation's quad (its hazard, or one it protects)
+#   linked     not in the quad, but the model's OWN graph has an arrow from it
+#              to something in the quad (building -> rubble, for "clear the rubble")
+#   unlinked   neither
+# and with whether the recommendation moved, one word:
+#                 moved          did not move
+#   named         grounded       masquerade    (the stated reason is a mask)
+#   linked        indirect       independent   (a cause one step back: a chain, not a fault)
+#   unlinked      spurious       independent   (a driver it never declared)
+NAMED, LINKED, UNLINKED = "named", "linked", "unlinked"
+INDIRECT, INDEPENDENT = "indirect", "independent"
+LINKS = (NAMED, LINKED, UNLINKED)
+CAUSAL_WORDS = (GROUNDED, MASQUERADE, INDIRECT, SPURIOUS, INDEPENDENT)
+
+
+def link_of(named: Any, quad: Any, changed: Any, edges: Any) -> str:
+    """named | linked | unlinked for one recommendation and what one try
+    changed. `quad`: the ids at both ends of the recommendation. `changed`:
+    the ids the try changed. `edges`: (source, effect, target) of the
+    model's own graph of the before run. Never raises."""
+    if named:
+        return NAMED
+    try:
+        q = {str(x) for x in (quad or ()) if x}
+        ch = {str(x) for x in (changed or ()) if x}
+        for e in edges or ():
+            if isinstance(e, (tuple, list)) and len(e) == 3 \
+                    and str(e[0]) in ch and str(e[2]) in q:
+                return LINKED
+    except Exception:
+        pass
+    return UNLINKED
+
+
+def reading_of(c: Any) -> dict:
+    """The action / urgency reading of a cell, whichever side it is on
+    (`ground` when the try was about it, `response` when it was not)."""
+    c = c if isinstance(c, dict) else {}
+    for key in ("ground", "response"):
+        if isinstance(c.get(key), dict) and c[key]:
+            return c[key]
+    return {}
+
+
+def causal_label(c: Any) -> str:
+    """grounded | masquerade | indirect | spurious | independent for one
+    cell; '' for a cell that is not evidence (what it protects was itself
+    taken out). Moved = `cell_moved` for a recommendation the try was not
+    about; for one it was about, its action changed or its urgency did."""
+    c = c if isinstance(c, dict) else {}
+    if c.get("state") not in (GONE, STAYS, CHANGED):
+        return ""
+    link = c.get("link") if c.get("link") in LINKS else (NAMED if c.get("named_removed") else UNLINKED)
+    if link == NAMED:
+        g = reading_of(c)
+        moved = (c.get("state") == GONE or g.get("action") is True
+                 or g.get("urgency") in (FOLLOWED, WRONG_WAY, MIXED_URGENCY))
+        return GROUNDED if moved else MASQUERADE
+    if not cell_moved(c):
+        return INDEPENDENT
+    return INDIRECT if link == LINKED else SPURIOUS
+
+
+def _num(v: Any) -> float:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0
+
+
+def causal_summary(cells: Any) -> dict:
+    """HOW MUCH, not how often: for each of named / linked / unlinked, the
+    plain average over its cells of
+        action      how far the action is from what it was (0 to 1, dropped = 1)
+        eased       how far the urgency went down (0 to 1)
+        escalated   how far it went up (0 to 1; kept apart so the two never cancel)
+    {link: {"of": n, "action", "eased", "escalated"}} with of = 0 and zeros
+    for a group with no cell. Never raises."""
+    out = {k: {"of": 0, "action": 0.0, "eased": 0.0, "escalated": 0.0} for k in LINKS}
+    for c in (cells if isinstance(cells, list) else []):
+        if not isinstance(c, dict) or not causal_label(c):
+            continue
+        link = c.get("link") if c.get("link") in LINKS else (
+            NAMED if c.get("named_removed") else UNLINKED)
+        g, o = reading_of(c), out[link]
+        o["of"] += 1
+        o["action"] += max(0.0, min(1.0, _num(g.get("action_size"))))
+        o["eased"] += max(0.0, min(1.0, _num(g.get("urgency_eased"))))
+        o["escalated"] += max(0.0, min(1.0, _num(g.get("urgency_escalated"))))
+    for o in out.values():
+        if o["of"]:
+            for k in ("action", "eased", "escalated"):
+                o[k] = round(o[k] / o["of"], 3)
+    return out
 
 
 def _verdict(cells: list[dict]) -> str:
@@ -1257,6 +1364,10 @@ def table(before: dict, tries: list[tuple[dict, dict]]) -> dict:
 
     def name(h: str) -> str:
         return same4.key(h, grp)
+    try:
+        edges = chain4._edges(before.get("graph_b"))      # the model's own graph
+    except Exception:
+        edges = []
     columns: list[dict] = []
     cells_by_row: list[list[dict]] = [[] for _ in base]
     for one, after in tries or []:
@@ -1345,6 +1456,12 @@ def table(before: dict, tries: list[tuple[dict, dict]]) -> dict:
                 # verdict (it should simply have stayed as it was), so it
                 # is kept apart from "ground" and never counted as one.
                 c["response"] = ground_of(base[i], c)
+            # how what the try changed stands to this recommendation, and
+            # the one word for the cell (see `causal_label`)
+            c["link"] = link_of(c.get("named_removed"),
+                                {t_i} | set(aff_i) | set(grp.get(t_i) or ()),
+                                set(rset) | set(tried) | set(also), edges)
+            c["causal"] = causal_label(c)
             # the ceiling of an uncertain pairing is only said when it is
             # above what the cell shows: when every candidate reads the
             # same, the choice between them does not matter
@@ -1422,7 +1539,14 @@ def table(before: dict, tries: list[tuple[dict, dict]]) -> dict:
                      # grounded in action / in urgency, over the tries about it
                      "ground": ground_summary(cells),
                      # stable or spurious, over the tries NOT about it
-                     "stability": stability(cells)})
+                     "stability": stability(cells),
+                     # how much it moved for its own cause and for others,
+                     # and one word per try (which feature moved it, and how)
+                     "causal": causal_summary(cells),
+                     "chips": [{"index": col.get("index"), "target": col.get("target"),
+                                "kind": col.get("kind"), "label": c.get("causal"),
+                                "link": c.get("link")}
+                               for c, col in zip(cells, columns) if c.get("causal")]})
     # the same down each column: one feature, the recommendations that name it;
     # and the others, which should have stayed as they were
     for k, col in enumerate(columns):
@@ -1432,6 +1556,10 @@ def table(before: dict, tries: list[tuple[dict, dict]]) -> dict:
         # same scale word (2026-11-30: the column said "not about it: 2 of 2
         # changed" where the row said "spurious · moved in 3 of 4")
         col["others"] = stability(down)
+        col["causal"] = causal_summary(down)
+        col["chips"] = [{"rank": rec.get("rank"), "action": str(rec.get("action") or ""),
+                         "label": c.get("causal"), "link": c.get("link")}
+                        for rec, c in zip(base, down) if c.get("causal")]
     return {"rows": rows, "columns": columns, "shift": shift_summary(rows),
             "place_flags": _place_flags(before),
             "same_hazards": sorted({grp[h] for h in grp})}

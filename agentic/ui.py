@@ -5834,7 +5834,7 @@ app.index_string = """<!DOCTYPE html>
   .tile-label { font-size:10px; color:var(--faint); letter-spacing:1px; text-transform:uppercase; }
   .tile.amber .tile-value { color:#d97706; } .tile.green .tile-value { color:#16a34a; }
   .tile.gray .tile-value { color:var(--faint); }
-  .main { display:grid; grid-template-columns: 1fr 540px; gap:20px; }
+  .main { display:grid; grid-template-columns: minmax(0, 1fr) 540px; gap:20px; }
   .scene { position:relative; border-radius:14px; overflow:visible; background:#0f172a;
       box-shadow:var(--shadow-lift); }
   .scene-img { width:100%; display:block; border-radius:14px; }

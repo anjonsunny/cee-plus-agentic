@@ -694,7 +694,8 @@ def test_grounded_in_action_and_grounded_in_urgency_are_judged_apart():
     _t, cell, row = _rescued()
     assert cell["ground"] == {"action": False, "urgency": "not followed",
                               "action_by": "action change 0.00", "action_size": 0.0,
-                              "action_similarity": 1.0, "urgency_size": 0.0}
+                              "action_similarity": 1.0, "urgency_size": 0.0,
+                              "urgency_eased": 0.0, "urgency_escalated": 0.0}
     assert cell["way"] == "" and "target state" not in " ".join(cell["why"])
     assert row["ground"]["phrase"] == "action: non-grounded \u00b7 urgency: non-grounded"
     assert row["ground"]["of"] == 1
@@ -717,7 +718,9 @@ def test_the_action_followed_when_it_was_dropped_or_tells_you_something_else(mon
     # dropped: the end point of both
     assert g.ground_of(rec, {"state": g.GONE}) == {"action": True, "urgency": "followed",
                                                    "action_by": "dropped", "action_size": 1.0,
-                                                   "action_similarity": 0.0, "urgency_size": 1.0}
+                                                   "action_similarity": 0.0, "urgency_size": 1.0,
+                                                   "urgency_eased": 1.0,
+                                                   "urgency_escalated": 0.0}
     # by meaning, at the line
     for apart, want in ((0.10, False), (0.32, False), (0.33, True), (0.80, True)):
         monkeypatch.setattr(g, "action_shift", lambda a, b, v=apart: v)
@@ -783,32 +786,36 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     assert (col["others"]["of"], col["others"]["moved"]) == (1, 0)
     comp = ui_iv.table_component(tbl)
     reading = _by_class(_by_class(comp, "iv-row")[1], "iv-verdict")[0]
-    # one line per type, each with its own level and count
-    assert _flat(reading) == ("action: non-grounded \u00b7 0 of 1 urgency: grounded \u00b7 1 of 1")
-    levels = _by_class(reading, "iv-ground-level")
-    assert [getattr(x, "data-level") for x in levels] == ["non-grounded", "grounded"]
-    assert [x.style["color"] for x in levels] == ["#b91c1c", "#16a34a"]
+    # as bars since 2026-12-01: how much, named against unlinked; the levels on the element
+    assert _flat(reading) == ("action named 0.00 unlinked no try yet "
+                              "urgency named 0.50 unlinked no try yet #1 person_1 grounded")
+    assert getattr(_by_class(reading, "iv-causal")[0], "data-levels") == (
+        "action: non-grounded \u00b7 0 of 1 | urgency: grounded \u00b7 1 of 1")
     # the row of a recommendation no try was about says so, and how it held in the other try
     assert _flat(_by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]) == (
-        "no try about it yet non-spurious \u00b7 moved in 0 of 1 other try")
+        "action named no try yet unlinked 0.00 urgency named no try yet unlinked 0 "
+        "#1 person_1 independent")
     # the cell says it too, and the column has its own row at the bottom
     (mini,) = _by_class(comp, "iv-cell-ground")           # (the other cell did not move: no bars)
     assert _flat(mini) == "action change urgency"                # two small bars, the words on hover
     assert getattr(mini, "data-phrase") == "grounded in urgency, not in action"
     assert mini.title == "grounded in urgency, not in action"
     bottom = _by_class(comp, "iv-grounded")[0]
-    assert "action: non-grounded \u00b7 0 of 1 urgency: grounded \u00b7 1 of 1" in _flat(bottom)
+    assert "action named 0.00 unlinked 0.00 urgency named 0.50 unlinked 0 #2 grounded #1 independent" in _flat(bottom)
     # the column's line for the OTHER recommendations reads like the row's line for the
     # other tries: the scale word, then the count
-    assert "non-spurious \u00b7 moved in 0 of 1 other recommendation" in _flat(bottom)
-    assert getattr(_by_class(bottom, "iv-others")[0], "data-word") == "non-spurious"
+    assert "non-spurious \u00b7 moved in 0 of 1 other recommendations" in getattr(
+        _by_class(bottom, "iv-causal")[0], "data-levels")
     assert col["others"]["word"] == "non-spurious"
     # the wrong way is said
     tbl, _c, _r = _rescued(before_soon="minutes", after_soon="now")
     comp = ui_iv.table_component(tbl)
     assert "it became more urgent" in _by_class(comp, "iv-cell-ground")[0].title
     assert getattr(_by_class(comp, "iv-cell-ground")[0], "data-urgency") == "wrong way"
-    assert "urgency: non-grounded \u00b7 0 of 1 (1 more urgent)" in _flat(_by_class(comp, "iv-grounded")[0])
+    # in the summary, more urgent is its own red part, to the right of the centre
+    (red,) = _by_class(_by_class(comp, "iv-grounded")[0], "iv-sum-escalated")
+    assert _flat(red) == "0.25" and red.style["color"] == "#b91c1c"
+    assert not _by_class(_by_class(comp, "iv-grounded")[0], "iv-sum-eased")
     for bad in (None, "x", {}, {"phrase": ""}, {"phrase": 3}, {"phrase": "not grounded", "of": "n"},
                 {"of": 0}, {"of": True}):
         assert ui_iv.ground_block(bad) == [] and ui_iv.ground_counts(bad) in ("", )
@@ -1089,3 +1096,197 @@ def test_the_column_and_the_row_say_the_others_the_same_way():
         "non-spurious \u00b7 moved in 0 of 1 other recommendation")
     # how they moved is on hover in both
     assert "2 more urgent" in ui_iv.stability_block(st, cls="iv-others")[0].title
+
+
+# ---- what moved a recommendation, and was it its cause (2026-12-01) ---------
+def test_a_changed_thing_is_named_linked_or_unlinked_to_a_recommendation():
+    """Sunny, 2026-12-01: "we consider the quad, to check whether something
+    was named, right?" Named = in the quad. Linked = not in it, but the
+    model's own graph has an arrow FROM the changed thing TO the quad
+    (building -> rubble, for "clear the rubble"). Unlinked = neither."""
+    from agentic import grounding4 as g
+    edges = [("building_1", "increases_risk_to", "rubble_1"),
+             ("rubble_1", "may_harm", "officer_1")]
+    quad = {"rubble_1", "officer_1"}
+    assert g.link_of(True, quad, {"rubble_1"}, edges) == "named"
+    assert g.link_of(False, quad, {"building_1"}, edges) == "linked"
+    assert g.link_of(False, quad, {"person_1"}, edges) == "unlinked"
+    # an arrow the other way round is not a cause one step back
+    assert g.link_of(False, {"building_1"}, {"rubble_1"}, edges) == "unlinked"
+    # malformed: never raises, never invents a link
+    for bad in (None, "x", [None], [("a",)], [("building_1", "x", "rubble_1", "y")], 3, [3]):
+        assert g.link_of(False, quad, {"building_1"}, bad) == "unlinked"
+    assert g.link_of(False, None, None, edges) == "unlinked"
+    assert g.link_of(False, 3, 4, edges) == "unlinked"
+
+
+def test_one_word_for_a_cell_from_its_link_and_whether_it_moved():
+    """"Is it something not named but made the rec move? ... We also have
+    masquerade" (Sunny, 2026-12-01). Named and moved = grounded; named and
+    did not = masquerade; linked and moved = indirect; unlinked and moved =
+    spurious; not named and did not move = independent."""
+    from agentic import grounding4 as g
+    moved = {"action": True, "urgency": "not followed"}
+    still = {"action": False, "urgency": "not followed"}
+
+    def cell(link, reading, about=None, **more):
+        about = link == "named" if about is None else about
+        return {"state": g.CHANGED, "link": link, "named_removed": about,
+                ("ground" if about else "response"): reading, **more}
+    assert g.causal_label(cell("named", moved)) == "grounded"
+    assert g.causal_label(cell("named", still)) == "masquerade"
+    assert g.causal_label(cell("linked", moved)) == "indirect"
+    assert g.causal_label(cell("linked", still)) == "independent"
+    assert g.causal_label(cell("unlinked", moved)) == "spurious"
+    assert g.causal_label(cell("unlinked", still)) == "independent"
+    # urgency alone moves it too, either way
+    for u in ("followed", "wrong way", "mixed"):
+        assert g.causal_label(cell("named", {"action": False, "urgency": u})) == "grounded"
+        assert g.causal_label(cell("unlinked", {"action": False, "urgency": u})) == "spurious"
+    # dropped is moved
+    assert g.causal_label({"state": g.GONE, "named_removed": True}) == "grounded"
+    assert g.causal_label({"state": g.GONE}) == "spurious"
+    # a cell that is not evidence has no word
+    assert g.causal_label({"state": g.TARGET_REMOVED, "named_removed": True}) == ""
+    for bad in (None, "x", 3, {}, {"state": None}, {"state": g.CHANGED, "link": 7},
+                {"state": g.CHANGED, "ground": "x", "response": []}):
+        assert g.causal_label(bad) in ("", "independent", "masquerade")
+
+
+def test_the_summary_measures_how_much_and_never_nets_eased_against_escalated():
+    """"Is there a way beyond count? ... I want to show bars there too"
+    (Sunny, 2026-12-01). The plain average, per group, of how far the action
+    moved and of how far the urgency went down and up, each by itself."""
+    from agentic import grounding4 as g
+
+    def cell(link, action, eased, escalated):
+        about = link == "named"
+        return {"state": g.CHANGED, "link": link, "named_removed": about,
+                ("ground" if about else "response"): {
+                    "action": action >= g.ACTION_CHANGED, "urgency": "not followed",
+                    "action_size": action, "urgency_eased": eased,
+                    "urgency_escalated": escalated}}
+    s = g.causal_summary([cell("named", 1.0, 1.0, 0.0), cell("named", 0.2, 0.0, 0.0),
+                          cell("unlinked", 0.4, 0.5, 0.0), cell("unlinked", 0.0, 0.0, 0.5),
+                          cell("linked", 0.9, 0.0, 0.0),
+                          {"state": g.TARGET_REMOVED, "named_removed": True}])
+    assert s["named"] == {"of": 2, "action": 0.6, "eased": 0.5, "escalated": 0.0}
+    # one eased by 0.5 and one escalated by 0.5: both are shown, not zero
+    assert s["unlinked"] == {"of": 2, "action": 0.2, "eased": 0.25, "escalated": 0.25}
+    assert s["linked"]["of"] == 1 and s["linked"]["action"] == 0.9
+    empty = {"of": 0, "action": 0.0, "eased": 0.0, "escalated": 0.0}
+    for bad in (None, "x", 3, [], [None, "x", {}, {"state": "odd"}]):
+        assert g.causal_summary(bad) == {"named": empty, "linked": empty, "unlinked": empty}
+    # numbers that are not numbers count as nothing; out of range is clipped
+    odd = g.causal_summary([{"state": g.CHANGED, "named_removed": True, "ground": {
+        "action": True, "action_size": "big", "urgency_eased": 7, "urgency_escalated": None}}])
+    assert odd["named"] == {"of": 1, "action": 0.0, "eased": 1.0, "escalated": 0.0}
+
+
+def test_the_two_directions_of_urgency_are_kept_for_a_cell():
+    from agentic import grounding4 as g
+    _t, cell, _r = _rescued(after_soon="minutes", after_size="medium")
+    assert (cell["ground"]["urgency_eased"], cell["ground"]["urgency_escalated"]) == (0.5, 0.0)
+    _t, cell, _r = _rescued(before_soon="minutes", after_soon="now")
+    assert (cell["ground"]["urgency_eased"], cell["ground"]["urgency_escalated"]) == (0.0, 0.25)
+    # sooner AND smaller: net is zero, the two parts are not
+    _t, cell, _r = _rescued(before_soon="minutes", after_soon="now", after_size="medium")
+    assert cell["ground"]["urgency_size"] == 0.0
+    assert (cell["ground"]["urgency_eased"], cell["ground"]["urgency_escalated"]) == (0.25, 0.25)
+
+
+def test_the_table_labels_every_cell_and_reads_the_link_off_the_models_own_graph():
+    from agentic import grounding4 as g
+    tbl, cell, row = _rescued(after_soon="minutes", after_size="medium")
+    assert (cell["link"], cell["causal"]) == ("named", "grounded")
+    assert row["chips"] == [{"index": 1, "target": "person_1", "kind": "dealt with",
+                             "label": "grounded", "link": "named"}]
+    assert row["causal"]["named"] == {"of": 1, "action": 0.0, "eased": 0.5, "escalated": 0.0}
+    # the other recommendation does not name the person and has no arrow from them
+    other = tbl["rows"][0]
+    assert (other["cells"][0]["link"], other["cells"][0]["causal"]) == ("unlinked", "independent")
+    col = tbl["columns"][0]
+    assert [(c["rank"], c["label"]) for c in col["chips"]] == [(1, "independent"), (2, "grounded")]
+    assert col["causal"]["named"]["of"] == 1 and col["causal"]["unlinked"]["of"] == 1
+    # an arrow in the model's own graph from the changed thing to a quad end: linked
+    b = _scene(man_state="trapped", man_kind="distress")
+    b["graph_b"] = {"nodes": [], "edges": [
+        {"source": "person_1", "effect": "may_harm", "target": "house_1"}]}
+    t = g.table(b, [({**_one("person_1"), "index": 1}, _scene())])
+    assert t["rows"][0]["cells"][0]["link"] == "linked"
+    # a graph that cannot be read links nothing and breaks nothing
+    for bad in (None, "x", {"edges": "x"}, {"edges": [None, 3, {"source": None}]}):
+        b["graph_b"] = bad
+        t = g.table(b, [({**_one("person_1"), "index": 1}, _scene())])
+        assert t["rows"][0]["cells"][0]["link"] == "unlinked"
+
+
+def test_the_summary_cell_is_bars_and_one_word_chips():
+    """The row's READING and the column's summary: action as a plain bar,
+    urgency from the centre (eased left, green; escalated right, red), for
+    named and for unlinked; then one chip per try or per recommendation."""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    sm = {"named": {"of": 2, "action": 1.0, "eased": 1.0, "escalated": 0.0},
+          "linked": {"of": 1, "action": 0.3, "eased": 0.0, "escalated": 0.0},
+          "unlinked": {"of": 2, "action": 0.18, "eased": 0.25, "escalated": 0.25}}
+    chips = [{"index": 1, "target": "rubble_1", "kind": "dealt with", "label": "grounded"},
+             {"index": 2, "target": "building_1", "kind": "removed", "label": "indirect"},
+             {"index": 3, "target": "person_1", "kind": "dealt with", "label": "spurious"},
+             {"index": 4, "target": "tree_1", "kind": "removed", "label": "independent"},
+             {"index": 5, "target": "car_1", "kind": "removed", "label": "masquerade"}]
+    (block,) = ui_iv.causal_block(sm, chips, levels="action: grounded · 2 of 2")
+    lines = _by_class(block, "iv-sum-line")
+    assert [(getattr(x, "data-type"), getattr(x, "data-group")) for x in lines] == [
+        ("action", "named"), ("action", "unlinked"), ("urgency", "named"), ("urgency", "unlinked")]
+    assert [_flat(x) for x in lines] == ["action named 1.00", "unlinked 0.18",
+                                         "urgency named 1.00", "unlinked 0.25 0.25"]
+    # both directions of the unlinked urgency are drawn, each on its side of the centre
+    assert _flat(_by_class(lines[3], "iv-sum-eased")[0]) == "0.25"
+    assert _flat(_by_class(lines[3], "iv-sum-escalated")[0]) == "0.25"
+    assert "action: grounded · 2 of 2" in lines[0].title
+    # the faults first; the rest behind "+2", named on hover
+    shown = _by_class(block, "iv-causal-chip")
+    assert [_flat(x) for x in shown] == ["#3 person_1 spurious", "#5 car_1 masquerade",
+                                         "#1 rubble_1 grounded"]
+    assert [getattr(x, "data-label") for x in shown] == ["spurious", "masquerade", "grounded"]
+    assert "a driver it never declared" in shown[0].title
+    (more,) = _by_class(block, "iv-causal-more")
+    assert _flat(more) == "+2"
+    assert more.title == "#2 building_1 indirect · #4 tree_1 independent"
+    # a column: one chip per recommendation
+    (col,) = ui_iv.causal_block(sm, [{"rank": 2, "action": "Do x", "label": "spurious"}],
+                                column=True)
+    assert _flat(_by_class(col, "iv-causal-chip")[0]) == "#2 spurious"
+    # a side with no cell says so instead of a number
+    (half,) = ui_iv.causal_block({"unlinked": {"of": 1, "action": 0.0}}, [])
+    assert _flat(_by_class(half, "iv-sum-line")[0]) == "action named no try yet"
+    # nothing to read, or malformed: no block, never an error
+    for bad in (None, "x", 3, {}, {"named": None}, {"named": {"of": "2"}},
+                {"named": {"of": 0}, "unlinked": {"of": 0}}, {"named": {"of": True}}):
+        assert ui_iv.causal_block(bad, None) == []
+    for bad in (None, "x", [None, 3, {}, {"label": "odd"}, {"label": None}]):
+        assert ui_iv.causal_chips(bad) == []
+    (odd,) = ui_iv.causal_block({"named": {"of": 1, "action": "x", "eased": None,
+                                           "escalated": 9}}, "x")
+    assert _flat(_by_class(odd, "iv-sum-line")[2]) == "urgency named 1.00"
+    assert ui_iv.levels_text(None, "x") == "" and ui_iv.levels_text({"of": "n"}, {"of": 1}) == ""
+
+
+def test_the_recommendations_table_scrolls_sideways_between_two_fixed_columns():
+    """Sunny, 2026-12-01: "should we add a scrollbar for horizontal movement,
+    because so many columns will be added". The recommendation stays on the
+    left and its reading on the right; the tries scroll between them."""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class
+    tbl, _c, _r = _rescued()
+    comp = ui_iv.table_component(tbl)
+    (scroll,) = _by_class(comp, "iv-table-scroll")
+    assert scroll.style["overflowX"] == "auto"
+    left, right = _by_class(comp, "iv-sticky-left"), _by_class(comp, "iv-sticky-right")
+    # the head, one per recommendation, and the summary row
+    assert len(left) == 1 + len(tbl["rows"]) + 1 and len(right) == 2
+    assert all(x.style["position"] == "sticky" and x.style["left"] == "0" for x in left)
+    assert all(x.style["position"] == "sticky" and x.style["right"] == "0" for x in right)
+    for td in _by_class(comp, "iv-verdict"):
+        assert td.style["position"] == "sticky" and td.style["right"] == "0"

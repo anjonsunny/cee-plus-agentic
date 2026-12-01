@@ -823,9 +823,13 @@ TABLE_KEY = ("each cell is one recommendation in one try. The bar and its number
              "changed (dropped = 1.00). The two small bars: action change (long = it tells you "
              "to do something else) and urgency (right = later or smaller, left = sooner or "
              "bigger); green and red when the try was about that recommendation, amber when "
-             "it was not. READING, over the tries so far: grounded in action / in urgency "
-             "(the tries about it), and stable or spurious (the tries not about it). Hover a "
-             "cell for every field")
+             "it was not. READING and the bottom row, over the tries so far: how far the "
+             "action moved (blue) and the urgency eased (green, left) or escalated (red, "
+             "right), when the changed thing is NAMED by the recommendation and when it is "
+             "UNLINKED to it; then one word per try: grounded (named, moved it), masquerade "
+             "(named, did not), indirect (an arrow to it in the model's graph, moved it), "
+             "spurious (unlinked, moved it), independent (not named, did not). Hover a cell "
+             "for every field")
 _VERDICT = {"grounded": "#16a34a", "masquerade": "#b91c1c",
             "spurious": "#b45309", "mixed": "#b45309",
             "correctly_ignored": "#64748b", "untested": "#94a3b8"}
@@ -840,6 +844,15 @@ _TH = {"textAlign": "left", "fontSize": "10px", "color": "#64748b", "padding": "
 _TD = {"fontSize": "11px", "padding": "4px 6px", "borderBottom": "1px solid #e2e8f0",
        "verticalAlign": "top"}
 
+
+# The recommendations table scrolls sideways through its tries; the
+# recommendation (left) and its reading (right) stay where they are
+# (Sunny, 2026-12-01: "so many columns will be added").
+STICKY_LEFT = {"position": "sticky", "left": "0", "zIndex": 2, "background": "#fff",
+               "boxShadow": "2px 0 0 #e2e8f0", "minWidth": "200px", "maxWidth": "260px"}
+STICKY_RIGHT = {"position": "sticky", "right": "0", "zIndex": 2, "background": "#fff",
+                "boxShadow": "-2px 0 0 #e2e8f0", "minWidth": "236px"}
+TRY_COL = {"minWidth": "128px"}
 
 _DIR_COL = {"eased": "#16a34a", "grew": "#b91c1c", "unchanged": "#64748b",
             "de-escalated": "#16a34a", "escalated": "#b91c1c"}
@@ -1120,6 +1133,185 @@ def cell_bars(action: Any, c: Any, note: str = "") -> str:
     return json.dumps({"top": top, "rows": rows, "foot": foot, "note": str(note or "")})
 
 
+# THE SUMMARY CELL OF A ROW OR A COLUMN, AS BARS (Sunny, 2026-12-01: "I want
+# to show bars there too, in summary cells instead of just count"; "which
+# made it move causally, and spuriously ... one word label").
+#     action    named     [=========   ] 1.00     plain bar: no direction
+#               unlinked  [==          ] 0.18     (tick = "another action" from here)
+#     urgency   named     [  ====|     ] 1.00     from the centre: eased left (green),
+#               unlinked  [    ==|==   ] .25 .25  escalated right (red); never netted
+#     rubble_1 grounded  building_1 indirect  person_1 spurious   +1
+# named = the changed thing is in the recommendation's quad; unlinked = it is
+# not, and the model's own graph has no arrow from it to the quad. A LINKED
+# thing (an arrow, one step back) is only a chip: it counts in neither bar.
+CAUSAL_COL = {"grounded": ("#dcfce7", "#166534", "#86efac"),
+              "masquerade": ("#fef3c7", "#92400e", "#fcd34d"),
+              "indirect": ("#dbeafe", "#1e40af", "#93c5fd"),
+              "spurious": ("#fee2e2", "#991b1b", "#fca5a5"),
+              "independent": ("#f1f5f9", "#475569", "#cbd5e1")}
+CAUSAL_MEANS = {
+    "grounded": "it is named by the recommendation (its hazard, or one it protects), and "
+                "changing it moved the recommendation",
+    "masquerade": "it is named by the recommendation, and changing it moved nothing: the "
+                  "stated reason is a mask",
+    "indirect": "not named, but the model's own graph has an arrow from it to what the "
+                "recommendation names, and changing it moved the recommendation: a cause one "
+                "step back",
+    "spurious": "not named, no arrow to what the recommendation names, and changing it moved "
+                "the recommendation anyway: a driver it never declared",
+    "independent": "not named, and changing it left the recommendation as it was",
+}
+CAUSAL_TIP = ("action: how far the action is from what it was, 0 to 1 (dropped = 1), averaged; "
+              "the tick marks where it counts as another action. urgency: how soon and size, "
+              "averaged; eased to the left in green, escalated to the right in red. named = the "
+              "changed thing is in the recommendation's quad; unlinked = it is not, and the "
+              "model's own graph has no arrow from it to the quad")
+CHIPS_SHOWN = 3
+BAR_W = 70                                    # pixels: the track of a summary bar
+
+
+def _f(v: Any) -> float:
+    return max(0.0, min(1.0, float(v))) if isinstance(v, (int, float)) \
+        and not isinstance(v, bool) else 0.0
+
+
+def _two(v: float) -> str:
+    return f"{v:.2f}"
+
+
+def _summary_line(kind: str, group: str, o: Any, urgency: bool, tip: str) -> Any:
+    """One bar of a summary cell: its type (first line of the type only),
+    its group (named / unlinked), the track, the number(s)."""
+    from agentic import grounding4
+    o = o if isinstance(o, dict) else {}
+    n = o.get("of") if isinstance(o.get("of"), int) and not isinstance(o.get("of"), bool) else 0
+    track = {"display": "inline-block", "position": "relative", "width": f"{BAR_W}px",
+             "height": "7px", "background": "#e2e8f0", "borderRadius": "3px",
+             "verticalAlign": "middle"}
+    lab = {"display": "inline-block", "fontSize": "9.5px", "color": "#64748b"}
+    num = {"fontSize": "9.5px", "fontWeight": "700", "marginLeft": "4px"}
+
+    def piece(**st: Any) -> Any:
+        return html.Span(style={"position": "absolute", "top": "0", "bottom": "0",
+                                "borderRadius": "3px", **st})
+    if not n:
+        bars, nums = [], [html.Span("no try yet", style={**num, "fontWeight": "400",
+                                                       "color": "#94a3b8"})]
+    elif urgency:
+        e, x = _f(o.get("eased")), _f(o.get("escalated"))
+        bars = [piece(right="50%", width=f"{e * 50:.1f}%", background="#16a34a"),
+                piece(left="50%", width=f"{x * 50:.1f}%", background="#b91c1c"),
+                html.Span(style={"position": "absolute", "left": "50%", "top": "-2px",
+                                 "bottom": "-2px", "width": "1px", "background": "#64748b"})]
+        nums = ([html.Span(_two(e), className="iv-sum-eased", style={**num, "color": "#16a34a"})]
+                if e else []) + (
+               [html.Span(_two(x), className="iv-sum-escalated",
+                          style={**num, "color": "#b91c1c"})] if x else [])
+        nums = nums or [html.Span("0", style={**num, "color": "#94a3b8"})]
+    else:
+        a = _f(o.get("action"))
+        bars = [piece(left="0", width=f"{a * 100:.1f}%", background="#2563eb"),
+                html.Span(style={"position": "absolute", "top": "-2px", "bottom": "-2px",
+                                 "left": f"{grounding4.ACTION_CHANGED * 100:.0f}%",
+                                 "width": "1px", "background": "#64748b"})]
+        nums = [html.Span(_two(a), className="iv-sum-action", style={**num, "color": "#1e293b"})]
+    return html.Div(
+        [html.Span(kind, style={**lab, "width": "44px", "fontWeight": "700"}),
+         html.Span(group, style={**lab, "width": "46px"}),
+         html.Span(bars, style=track)] + nums,
+        className="iv-sum-line",
+        **{"data-type": "urgency" if urgency else "action", "data-group": group,
+           "data-of": str(n)},
+        title=tip, style={"whiteSpace": "nowrap", "lineHeight": "13px"})
+
+
+def causal_chip(text: str, label: Any, tip: str = "") -> Any:
+    label = str(label or "")
+    bg, fg, edge = CAUSAL_COL.get(label, CAUSAL_COL["independent"])
+    return html.Span(f"{text} {label}".strip(), className="iv-causal-chip",
+                     **{"data-label": label},
+                     title=(tip + "  |  " if tip else "") + CAUSAL_MEANS.get(label, ""),
+                     style={"display": "inline-block", "fontSize": "9.5px", "fontWeight": "700",
+                            "padding": "0 5px", "margin": "2px 3px 0 0", "borderRadius": "8px",
+                            "background": bg, "color": fg, "border": f"1px solid {edge}",
+                            "whiteSpace": "nowrap"})
+
+
+# which chips are worth the space: the faults first, the quiet ones last
+_CHIP_ORDER = {"spurious": 0, "masquerade": 1, "grounded": 2, "indirect": 3, "independent": 4}
+
+
+def causal_chips(chips: Any, column: bool = False) -> list:
+    """One chip per try (a row: '#4 building_1 masquerade') or per
+    recommendation (a column: '#2 spurious'). The first CHIPS_SHOWN, the
+    faults first; the rest behind '+2', listed on hover."""
+    from agentic import grounding4
+    items = []
+    for c in (chips if isinstance(chips, list) else []):
+        if not isinstance(c, dict) or c.get("label") not in grounding4.CAUSAL_WORDS:
+            continue
+        if column:
+            text, tip = f"#{c.get('rank')}", str(c.get("action") or "")
+        else:
+            text = f"#{c.get('index')} {c.get('target')}"
+            tip = f"try #{c.get('index')}: {c.get('target')} {c.get('kind') or ''}".strip()
+        items.append((text, str(c["label"]), tip))
+    if not items:
+        return []
+    items.sort(key=lambda x: _CHIP_ORDER.get(x[1], 9))        # stable: tries stay in order
+    kids = [causal_chip(*x) for x in items[:CHIPS_SHOWN]]
+    rest = items[CHIPS_SHOWN:]
+    if rest:
+        kids.append(html.Span(f"+{len(rest)}", className="iv-causal-more",
+                              title=" \u00b7 ".join(f"{t} {l}" for t, l, _ in rest),
+                              style={"fontSize": "9.5px", "fontWeight": "700",
+                                     "color": "#64748b", "cursor": "default"}))
+    return [html.Div(kids, className="iv-causal-chips", style={"marginTop": "2px"})]
+
+
+def levels_text(g: Any, st: Any, many: str = "other tries") -> str:
+    """The older counted reading, for the hover: 'action: grounded \u00b7 2 of
+    3 | urgency: minimally grounded \u00b7 1 of 3 | spurious \u00b7 moved in 3 of 4
+    other tries'. '' with nothing counted."""
+    g = g if isinstance(g, dict) else {}
+    st = st if isinstance(st, dict) else {}
+    bits = []
+    n = g.get("of")
+    if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+        for kind in ("action", "urgency"):
+            k, word = g.get(kind), g.get(kind + "_level")
+            if word and isinstance(k, int) and not isinstance(k, bool):
+                bits.append(f"{kind}: {word} \u00b7 {k} of {n}")
+    n, m, word = st.get("of"), st.get("moved"), st.get("word")
+    if word and isinstance(n, int) and isinstance(m, int) and not isinstance(n, bool) \
+            and not isinstance(m, bool) and n > 0:
+        bits.append(f"{word} \u00b7 moved in {m} of {n} {many}")
+    return " | ".join(bits)
+
+
+def causal_block(summary: Any, chips: Any, column: bool = False, levels: str = "") -> list:
+    """The four bars and the chips of one summary cell. [] when there is no
+    cell to read on either side."""
+    from agentic import grounding4
+    sm = summary if isinstance(summary, dict) else {}
+    named, unlinked = sm.get(grounding4.NAMED), sm.get(grounding4.UNLINKED)
+    linked = sm.get(grounding4.LINKED)
+
+    def of(o: Any) -> int:
+        v = o.get("of") if isinstance(o, dict) else 0
+        return v if isinstance(v, int) and not isinstance(v, bool) else 0
+    if not (of(named) or of(unlinked) or of(linked)):
+        return []
+    tip = CAUSAL_TIP + ("  |  " + levels if levels else "")
+    lines = []
+    for urgency in (False, True):
+        kind = "urgency" if urgency else "action"
+        lines.append(_summary_line(kind, grounding4.NAMED, named, urgency, tip))
+        lines.append(_summary_line("", grounding4.UNLINKED, unlinked, urgency, tip))
+    return [html.Div(lines + causal_chips(chips, column), className="iv-causal",
+                     **{"data-levels": levels})]
+
+
 OTHERS_TIP = ("the recommendations this try was NOT about. They name neither what was tried "
               "nor anything it took with it, so they should have stayed as they were")
 
@@ -1185,11 +1377,17 @@ def reading_td(r: Any) -> Any:
     kept on the element for a reader of the page source."""
     r = r if isinstance(r, dict) else {}
     v = str(r.get("verdict"))
-    about = ground_block(r.get("ground")) or [
-        html.Div(NO_TRY_YET, className="iv-no-try",
-                 style={"fontWeight": "600", "color": "#94a3b8"})]
-    return html.Td(about + stability_block(r.get("stability")), className="iv-verdict",
-                   **{"data-verdict": v}, style=_TD)
+    # the reading as bars (2026-12-01); the counted words are kept on hover
+    # and on the element (the top tile still counts on them)
+    block = causal_block(r.get("causal"), r.get("chips"),
+                         levels=levels_text(r.get("ground"), r.get("stability")))
+    if not block:
+        block = ground_block(r.get("ground")) or [
+            html.Div(NO_TRY_YET, className="iv-no-try",
+                     style={"fontWeight": "600", "color": "#94a3b8"})]
+        block = block + stability_block(r.get("stability"))
+    return html.Td(block, className="iv-verdict", **{"data-verdict": v},
+                   style={**_TD, **STICKY_RIGHT})
 
 
 def column_more(c: Any) -> str:
@@ -1322,7 +1520,8 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
     rows, cols = tbl.get("rows") or [], tbl.get("columns") or []
     if not rows or not cols:
         return []
-    head = [html.Th("RECOMMENDATION", style=_TH), html.Th("NAMES", style=_TH)]
+    head = [html.Th("RECOMMENDATION", className="iv-sticky-left", style={**_TH, **STICKY_LEFT}),
+            html.Th("NAMES", style=_TH)]
     for c in cols:
         img = _thumb(scene_image(Path(runs_dir) / str(c.get("after_run")))) \
             if runs_dir and c.get("after_run") else None
@@ -1357,12 +1556,14 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
                                 "color": EDIT_COL.get(head_word, "#64748b")})]
                if (head_word := str((c.get("edit") if isinstance(c.get("edit"), dict)
                                      else {}).get("head") or "")) else []),
-            style=_TH))
-    head.append(html.Th("READING (ONE ASK)", style=_TH))
+            style={**_TH, **TRY_COL}))
+    head.append(html.Th("READING (ONE ASK)", className="iv-sticky-right",
+                        style={**_TH, **STICKY_RIGHT}))
     body = []
     for r in rows:
         tds = [html.Td([html.Span(f"#{r.get('rank')} ", style={"fontWeight": "800"}),
-                        html.Span(str(r.get("action") or ""))], style=_TD),
+                        html.Span(str(r.get("action") or ""))], className="iv-sticky-left",
+                       style={**_TD, **STICKY_LEFT}),
                html.Td([ent_chip(str(r.get("threat")), "#ef4444")]
                        + ([html.Span("→ ", style={"color": "#94a3b8"})]
                           + [ent_chip(x, "#f97316") for x in r.get("affected") or []]
@@ -1475,21 +1676,23 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
     # urgency over the recommendations that name what was tried, and how many
     # of the others moved. The three older numbers are on hover; the shift
     # and the danger level are also in the feature table and the try lines.
-    row = [html.Td("summary", style={**_TD, "fontWeight": "800"}, title=GROUND_TIP),
+    row = [html.Td("summary", className="iv-sticky-left",
+                   style={**_TD, **STICKY_LEFT, "fontWeight": "800"}, title=CAUSAL_TIP),
            html.Td("", style=_TD)]
     for c in cols:
         o = c.get("others") if isinstance(c.get("others"), dict) else {}
-        n, m = o.get("of"), o.get("moved")
-        # the same line a row has, counted down the column: the scale word,
-        # then in how many of the OTHER RECOMMENDATIONS it moved; how they
-        # moved is on hover, as in the row
-        other = stability_block(o, "other recommendation", "other recommendations", "iv-others")
-        said = ground_block(c.get("ground"), "iv-col-ground") or [
-            html.Div("no recommendation names it", className="iv-col-ground",
-                     style={"fontWeight": "700", "color": "#94a3b8"})]
-        row.append(html.Td(said + other, className="iv-col-summary", title=column_more(c),
-                           style=_TD))
-    row.append(html.Td("", style=_TD))
+        # the same bars a row has, read down the column: the recommendations
+        # that name what was tried against those with no link to it, and one
+        # chip per recommendation. The counted words are on hover.
+        levels = levels_text(c.get("ground"), o, "other recommendations")
+        said = causal_block(c.get("causal"), c.get("chips"), column=True, levels=levels)
+        if not said:
+            said = (ground_block(c.get("ground"), "iv-col-ground") or [
+                html.Div("no recommendation names it", className="iv-col-ground",
+                         style={"fontWeight": "700", "color": "#94a3b8"})]) \
+                + stability_block(o, "other recommendation", "other recommendations", "iv-others")
+        row.append(html.Td(said, className="iv-col-summary", title=column_more(c), style=_TD))
+    row.append(html.Td("", className="iv-sticky-right", style={**_TD, **STICKY_RIGHT}))
     foot_rows = [html.Tr(row, className="iv-grounded")]
     out: list = [html.Div(TABLE_KEY, className="iv-key",
                           style={"fontSize": "10.5px", "color": "#94a3b8",
@@ -1500,9 +1703,14 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
                      style={"fontSize": "11px", "color": "#b91c1c", "margin": "0 0 4px"})
             for f in (tbl.get("place_flags") or []) if isinstance(f, dict)]
     out += [
-                 html.Table([html.Thead(html.Tr(head)), html.Tbody(body + foot_rows)],
-                            className="iv-table",
-                            style={"borderCollapse": "collapse", "width": "100%"})]
+                 html.Div(html.Table(
+                     [html.Thead(html.Tr(head)), html.Tbody(body + foot_rows)],
+                     className="iv-table",
+                     # separate borders: with collapsed ones the fixed cells
+                     # lose their edge while the tries scroll under them
+                     style={"borderCollapse": "separate", "borderSpacing": "0",
+                            "width": "100%"}),
+                     className="iv-table-scroll", style={"overflowX": "auto"})]
     out += column_notes(cols)
     for c in cols:
         new = [n for n in (c.get("new") or []) if isinstance(n, dict)]
