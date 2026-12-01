@@ -788,7 +788,7 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     comp = ui_iv.table_component(tbl)
     reading = _by_class(_by_class(comp, "iv-row")[1], "iv-verdict")[0]
     # as bars since 2026-12-01: how much, named against unlinked; the levels on the element
-    assert _flat(reading) == ("action non-grounded \u00b7 urgency grounded "
+    assert _flat(reading) == ("about it: action non-grounded \u00b7 urgency grounded "
                               "action about it no change unrelated no try yet "
                               "urgency about it eased 0.50 unrelated no try yet "
                               "#1 person_1 grounded")
@@ -803,7 +803,7 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     # the row of a recommendation no try was about says so, and how it held in the other try
     other = _by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]
     assert _flat(other) == (
-        "non-spurious action about it no try yet unrelated no change "
+        "unrelated: non-spurious action about it no try yet unrelated no change "
         "urgency about it no try yet unrelated no change #1 person_1 independent")
     (spur,) = _by_class(other, "iv-spurious-level")
     assert getattr(spur, "data-level") == "non-spurious" and spur.style["color"] == "#16a34a"
@@ -814,7 +814,7 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     assert getattr(mini, "data-phrase") == "grounded in urgency, not in action"
     assert mini.title == "grounded in urgency, not in action"
     bottom = _by_class(comp, "iv-grounded")[0]
-    assert ("action non-grounded \u00b7 urgency grounded \u00b7 non-spurious "
+    assert ("about it: action non-grounded \u00b7 urgency grounded unrelated: non-spurious "
             "action about it no change unrelated no change "
             "urgency about it eased 0.50 unrelated no change "
             "#2 grounded #1 independent") in _flat(bottom)
@@ -1462,7 +1462,8 @@ def test_the_reading_in_words_reads_malformed_summaries_without_raising():
     (line,) = ui_iv.levels_line({"of": 3, "action": 3, "urgency": 1, "action_level": "super grounded",
                                  "urgency_level": "minimally grounded"},
                                 {"of": 2, "moved": 1, "word": "spurious"})
-    assert _flat(line) == "action super grounded \u00b7 urgency minimally grounded \u00b7 spurious"
+    assert _flat(line) == ("about it: action super grounded \u00b7 urgency minimally grounded "
+                           "unrelated: spurious")
 
 
 def test_the_summary_splits_the_action_by_the_way_it_went():
@@ -1573,5 +1574,5 @@ def test_the_table_no_longer_calls_an_escalated_action_grounded(monkeypatch):
     assert getattr(word, "data-level") == "non-grounded" and "action: 0 of 1 (1 escalated)" in word.title
     # "1 escalated" is on hover only: the cell starts with the reading, like every other row
     from agentic.test_ui_views import _flat
-    assert _flat(reading).startswith("action non-grounded \u00b7 urgency ")
+    assert _flat(reading).startswith("about it: action non-grounded \u00b7 urgency ")
     assert "1 escalated" not in _flat(_by_class(reading, "iv-levels")[0])

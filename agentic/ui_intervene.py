@@ -1376,24 +1376,28 @@ def levels_text(g: Any, st: Any, many: str = "other tries") -> str:
 def levels_line(g: Any, st: Any) -> list:
     """The reading of the recommendation (or of the feature, in a column)
     IN WORDS, above its bars (Sunny, 2026-12-01: "I don't see any labeling
-    text: grounded, minimally grounded... spurious... about the rec itself"):
+    text: grounded, minimally grounded... spurious... about the rec itself"),
+    one line for each group of tries, named as the bar rows are:
 
-        action grounded \u00b7 urgency minimally grounded \u00b7 spurious
+        about it:   action grounded \u00b7 urgency minimally grounded
+        unrelated:  spurious
 
-    each word in the colour of its step; the counts behind it are on hover.
-    [] when nothing was counted."""
+    (on one line, "non-grounded \u00b7 spurious" read as one phrase.) Each word
+    is in the colour of its step; the counts behind it are on hover. [] when
+    nothing was counted."""
     from agentic import grounding4
     g = g if isinstance(g, dict) else {}
     st = st if isinstance(st, dict) else {}
-    bits: list = []
+    about: list = []
+    other: list = []
 
-    def add(lead: str, word: Any, colours: dict, cls: str, tip: str) -> None:
+    def add(line: list, lead: str, word: Any, colours: dict, cls: str, tip: str) -> None:
         if not (isinstance(word, str) and word) or grounding4.level_rank(word) < 0:
             return
-        if bits:
-            bits.append(html.Span(" \u00b7 ", style={"color": "#cbd5e1"}))
+        if line:
+            line.append(html.Span(" \u00b7 ", style={"color": "#cbd5e1"}))
         # one piece per reading, never broken inside ("non-" / "grounded")
-        bits.append(html.Span(
+        line.append(html.Span(
             ([html.Span(lead + " ", style={"color": "#64748b", "fontWeight": "600"})]
              if lead else [])
             + [html.Span(word, className=cls, **{"data-level": word}, title=tip,
@@ -1406,23 +1410,30 @@ def levels_line(g: Any, st: Any) -> list:
             k = g.get(kind)
             extra = ""
             if kind == "action":
-                # (its own name: "bits" is the line being built, and reusing it
-                #  put "1 escalated" on the cell as words, 2026-12-01)
                 why = [f"{g.get(key)} {word}" for key, word in
                        (("action_wrong", "escalated"), ("action_sideways", "another action of "
                                                         "the same strength"))
                        if isinstance(g.get(key), int) and not isinstance(g.get(key), bool)
                        and g.get(key)]
                 extra = " (" + ", ".join(why) + ")" if why else ""
-            add(kind, g.get(kind + "_level"), LEVEL_COL, "iv-ground-level",
+            add(about, kind, g.get(kind + "_level"), LEVEL_COL, "iv-ground-level",
                 f"{kind}: {k} of {n}{extra}  |  " + GROUND_TIP)
     n, m = st.get("of"), st.get("moved")
     if isinstance(n, int) and isinstance(m, int) and not isinstance(n, bool) and n > 0:
-        add("", st.get("word"), SPUR_COL, "iv-spurious-level",
+        add(other, "", st.get("word"), SPUR_COL, "iv-spurious-level",
             f"moved in {m} of {n} that were not about it  |  " + STABILITY_TIP)
-    if not bits:
+
+    def row(name: str, line: list, cls: str) -> list:
+        if not line:
+            return []
+        return [html.Div([html.Span(name + ": ", style={"display": "inline-block",
+                                                        "width": "56px", "color": "#64748b"})]
+                         + line, className=cls, style={"whiteSpace": "nowrap"})]
+    rows = (row(GROUP_WORDS["named"], about, "iv-levels-about")
+            + row(GROUP_WORDS["unlinked"], other, "iv-levels-unrelated"))
+    if not rows:
         return []
-    return [html.Div(bits, className="iv-levels",
+    return [html.Div(rows, className="iv-levels",
                      style={"fontSize": "10.5px", "lineHeight": "14px", "marginBottom": "2px"})]
 
 
