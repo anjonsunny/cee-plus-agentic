@@ -1571,3 +1571,7 @@ def test_the_table_no_longer_calls_an_escalated_action_grounded(monkeypatch):
     reading = _by_class(_by_class(ui_iv.table_component(tbl), "iv-row")[1], "iv-verdict")[0]
     word = _by_class(reading, "iv-ground-level")[0]
     assert getattr(word, "data-level") == "non-grounded" and "action: 0 of 1 (1 escalated)" in word.title
+    # "1 escalated" is on hover only: the cell starts with the reading, like every other row
+    from agentic.test_ui_views import _flat
+    assert _flat(reading).startswith("action non-grounded \u00b7 urgency ")
+    assert "1 escalated" not in _flat(_by_class(reading, "iv-levels")[0])

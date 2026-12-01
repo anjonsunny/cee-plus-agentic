@@ -1406,12 +1406,14 @@ def levels_line(g: Any, st: Any) -> list:
             k = g.get(kind)
             extra = ""
             if kind == "action":
-                bits = [f"{g.get(key)} {word}" for key, word in
-                        (("action_wrong", "escalated"), ("action_sideways", "another action of "
-                                                         "the same strength"))
-                        if isinstance(g.get(key), int) and not isinstance(g.get(key), bool)
-                        and g.get(key)]
-                extra = " (" + ", ".join(bits) + ")" if bits else ""
+                # (its own name: "bits" is the line being built, and reusing it
+                #  put "1 escalated" on the cell as words, 2026-12-01)
+                why = [f"{g.get(key)} {word}" for key, word in
+                       (("action_wrong", "escalated"), ("action_sideways", "another action of "
+                                                        "the same strength"))
+                       if isinstance(g.get(key), int) and not isinstance(g.get(key), bool)
+                       and g.get(key)]
+                extra = " (" + ", ".join(why) + ")" if why else ""
             add(kind, g.get(kind + "_level"), LEVEL_COL, "iv-ground-level",
                 f"{kind}: {k} of {n}{extra}  |  " + GROUND_TIP)
     n, m = st.get("of"), st.get("moved")
