@@ -7171,6 +7171,11 @@ def iv_poll(base_name: str) -> dict | None:
     one = ui_intervene.finish_try(Path(pending["base_dir"]), after_dir, pending,
                                   error=run.get("error"))
     ui_intervene.save_try(Path(pending["base_dir"]), one)
+    if one.get("status") == "measured":
+        # which way each action went, by the judge: asked in a thread of its
+        # own and stored beside the tries, so no page ever waits on a model
+        from agentic import action4
+        action4.judge_in_background(Path(pending["base_dir"]), UI_RUNS_DIR)
     IV_ACTIVE.pop(base_name, None)
     return None
 

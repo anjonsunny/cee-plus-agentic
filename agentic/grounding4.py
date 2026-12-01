@@ -1354,9 +1354,11 @@ def shift_summary(rows: Any) -> dict:
             "n_named": len(named), "n_other": len(other)}
 
 
-def table(before: dict, tries: list[tuple[dict, dict]]) -> dict:
+def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> dict:
     """`before`: the before run in the frozen shape. `tries`: (saved try,
     after run in the frozen shape) for every MEASURED try, in order.
+    `judged`: the stored answers of the action judge for this run
+    (`action4.load`), when there are any.
     Returns {"rows": [...], "columns": [...]}; never raises on bad input."""
     before = iv4.clean_result(before)
     base = _acting(before["recommendations"])
@@ -1462,6 +1464,17 @@ def table(before: dict, tries: list[tuple[dict, dict]]) -> dict:
                                 {t_i} | set(aff_i) | set(grp.get(t_i) or ()),
                                 set(rset) | set(tried) | set(also), edges)
             c["causal"] = causal_label(c)
+            # WHICH WAY THE ACTION WENT (agentic/action4.py): the "not" rule,
+            # the judge (read from its stored answers, never asked here),
+            # the word clusters. Shown; not counted in anything.
+            if c.get("state") in (STAYS, CHANGED) and isinstance(c.get("after"), dict):
+                try:
+                    from agentic import action4
+                    way = action4.direction(base[i].get("action"), c["after"].get("action"), judged)
+                except Exception:
+                    way = {}
+                if way:
+                    c["action_way"] = way
             # the ceiling of an uncertain pairing is only said when it is
             # above what the cell shows: when every candidate reads the
             # same, the choice between them does not matter

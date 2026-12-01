@@ -1030,11 +1030,61 @@ def cell_ground(c: Any) -> list:
               f"action change {a:.2f}: {'another action' if g.get('action') is True else 'the same action'}"
               f" ({grounding_line():.2f} or more counts as another action)  |  " + tip,
               "iv-mini-action"),
-        _mini("urgency", urg, f"urgency: {u}  |  " + tip, "iv-mini-urgency")],
+        _mini("urgency", urg, f"urgency: {u}  |  " + tip, "iv-mini-urgency")]
+        + action_way_line(c),
         className="iv-cell-ground", title=said,
         **{"data-phrase": phrase, "data-action": str(g.get("action") is True).lower(),
            "data-urgency": str(u), "data-about": "no" if other else "yes"},
         style={"marginTop": "2px"})]
+
+
+WAY_TIP_ACTION = ("which way the ACTION went. judge: a small local model is asked which of the "
+                  "two actions intervenes more, once in each order; its word counts only when "
+                  "both orders agree ('unsure' when they do not). clusters: how much closer "
+                  "the action is to strong-response words than to weak ones, after against "
+                  "before; a 'do not ...' reads eased. The first word is what is taken: the "
+                  "'not' rule, else the judge, else the clusters")
+_WAY_WORD_COL = {"eased": "#16a34a", "escalated": "#b91c1c", "none": "#64748b",
+                 "unsure": "#b45309", "": "#94a3b8"}
+
+
+def action_way_words(c: Any) -> str:
+    """'action direction: eased (judge: eased \u00b7 clusters: none)' for the
+    hover of a cell; '' when no direction was read."""
+    w = c.get("action_way") if isinstance(c, dict) else None
+    if not isinstance(w, dict) or not any(
+            isinstance(w.get(k), str) and w.get(k) for k in ("direction", "judge", "cluster")):
+        return ""                              # nothing was read (no judge answer, no sentence model)
+    said = lambda v: str(v) if isinstance(v, str) and v else "not asked"       # noqa: E731
+    by = f", by the {w.get('by')}" if isinstance(w.get("by"), str) and w.get("by") else ""
+    return (f"action direction: {str(w.get('direction') or 'not read')}{by} "
+            f"(judge: {said(w.get('judge'))} \u00b7 clusters: "
+            f"{str(w.get('cluster') or 'not measured')})")
+
+
+def action_way_line(c: Any) -> list:
+    """One small line in a cell, when the judge or the clusters read a
+    direction (or the judge was unsure): 'judge eased \u00b7 clusters none'.
+    [] when both say there is none, or nothing was read: the cell stays tight."""
+    w = c.get("action_way") if isinstance(c, dict) else None
+    if not isinstance(w, dict):
+        return []
+    jd = w.get("judge") if isinstance(w.get("judge"), str) else ""
+    cl = w.get("cluster") if isinstance(w.get("cluster"), str) else ""
+    if jd not in ("eased", "escalated", "unsure") and cl not in ("eased", "escalated"):
+        return []
+
+    def word(name: str, v: str, missing: str) -> list:
+        return [html.Span(name + " ", style={"color": "#64748b"}),
+                html.Span(v or missing, className="iv-way-" + name, **{"data-way": v},
+                          style={"fontWeight": "700", "color": _WAY_WORD_COL.get(v, "#94a3b8")})]
+    return [html.Div(word("judge", jd, "not asked")
+                     + [html.Span(" \u00b7 ", style={"color": "#cbd5e1"})]
+                     + word("clusters", cl, "not measured"),
+                     className="iv-action-way", title=action_way_words(c) + "  |  " + WAY_TIP_ACTION,
+                     **{"data-direction": str(w.get("direction") or ""),
+                        "data-by": str(w.get("by") or "")},
+                     style={"fontSize": "9.5px", "whiteSpace": "nowrap", "lineHeight": "13px"})]
 
 
 def grounding_line() -> float:
@@ -1123,6 +1173,8 @@ def cell_bars(action: Any, c: Any, note: str = "") -> str:
         foot += " \u00b7 shown, not counted: " + ", ".join(extra)
     if c.get("victim") and c.get("still_names"):
         top.append(still_words(c))
+    if action_way_words(c):
+        top.append(action_way_words(c))
     mx = _ceiling(c)
     if mx is not None:
         n, far = c.get("pair_of"), c.get("pair_max_rank")
@@ -2615,7 +2667,9 @@ def result_parts(base_dir: Path | None, runs_dir: Path | None,
     if measured and base_dir:
         try:
             before, pairs = try_pairs(base_dir, runs_dir, measured)
-            tbl = grounding4.table(before, pairs)
+            from agentic import action4
+            # the judge's stored answers for this run (a file; it is never asked here)
+            tbl = grounding4.table(before, pairs, action4.load(base_dir))
             for col, (t, after) in zip(tbl["columns"], pairs):
                 try:
                     col["chain"] = chain4.direction(before, after)
