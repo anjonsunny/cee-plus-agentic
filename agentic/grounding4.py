@@ -1145,9 +1145,15 @@ def causal_summary(cells: Any) -> dict:
         action      how far the action is from what it was (0 to 1, dropped = 1)
         eased       how far the urgency went down (0 to 1)
         escalated   how far it went up (0 to 1; kept apart so the two never cancel)
-    {link: {"of": n, "action", "eased", "escalated"}} with of = 0 and zeros
-    for a group with no cell. Never raises."""
-    out = {k: {"of": 0, "action": 0.0, "eased": 0.0, "escalated": 0.0} for k in LINKS}
+    and the action's amount again, split by THE WAY THE ACTION WENT (the
+    hybrid of agentic/action4.py; dropped = eased in full):
+        action_eased / action_escalated / action_plain (it changed, and no
+        direction could be read); the three add up to `action`.
+    {link: {"of": n, "action", "eased", "escalated", "action_eased",
+    "action_escalated", "action_plain"}} with of = 0 and zeros for a group
+    with no cell. Never raises."""
+    out = {k: {"of": 0, "action": 0.0, "eased": 0.0, "escalated": 0.0, "action_eased": 0.0,
+               "action_escalated": 0.0, "action_plain": 0.0} for k in LINKS}
     for c in (cells if isinstance(cells, list) else []):
         if not isinstance(c, dict) or not causal_label(c):
             continue
@@ -1155,12 +1161,18 @@ def causal_summary(cells: Any) -> dict:
             NAMED if c.get("named_removed") else UNLINKED)
         g, o = reading_of(c), out[link]
         o["of"] += 1
-        o["action"] += max(0.0, min(1.0, _num(g.get("action_size"))))
+        amount = max(0.0, min(1.0, _num(g.get("action_size"))))
+        o["action"] += amount
+        w = c.get("action_way") if isinstance(c.get("action_way"), dict) else {}
+        way = parts4.EASED if c.get("state") == GONE else w.get("direction")
+        o["action_eased" if way == parts4.EASED else
+          "action_escalated" if way == parts4.ESCALATED else "action_plain"] += amount
         o["eased"] += max(0.0, min(1.0, _num(g.get("urgency_eased"))))
         o["escalated"] += max(0.0, min(1.0, _num(g.get("urgency_escalated"))))
     for o in out.values():
         if o["of"]:
-            for k in ("action", "eased", "escalated"):
+            for k in ("action", "eased", "escalated", "action_eased", "action_escalated",
+                      "action_plain"):
                 o[k] = round(o[k] / o["of"], 3)
     return out
 
@@ -1627,7 +1639,8 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
                      "causal": causal_summary(cells),
                      "chips": [{"index": col.get("index"), "target": col.get("target"),
                                 "kind": col.get("kind"), "label": c.get("causal"),
-                                "link": c.get("link"), "doubt": c.get("causal_doubt") or []}
+                                "link": c.get("link"), "doubt": c.get("causal_doubt") or [],
+                                "way": c.get("action_way") or {}}
                                for c, col in zip(cells, columns) if c.get("causal")]})
     # the same down each column: one feature, the recommendations that name it;
     # and the others, which should have stayed as they were
@@ -1641,7 +1654,8 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
         col["causal"] = causal_summary(down)
         col["chips"] = [{"rank": rec.get("rank"), "action": str(rec.get("action") or ""),
                          "label": c.get("causal"), "link": c.get("link"),
-                         "doubt": c.get("causal_doubt") or []}
+                         "doubt": c.get("causal_doubt") or [],
+                         "way": c.get("action_way") or {}}
                         for rec, c in zip(base, down) if c.get("causal")]
     return {"rows": rows, "columns": columns, "shift": shift_summary(rows),
             "place_flags": _place_flags(before),

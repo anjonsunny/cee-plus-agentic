@@ -983,7 +983,7 @@ def test_the_title_counts_hazards_and_victims_apart_and_the_key_names_amber():
     assert ui_iv.removed_words(None) == "0 removed hazards"
     assert ui_iv.removed_words([None, "x", {"victim": True}]) == "1 removed victim"
     # the key describes what is on the screen now (rewritten 2026-12-01)
-    for word in ("amber", "action change", "urgency", "NAMED", "UNLINKED", "masquerade", "indirect", "spurious", "independent"):
+    for word in ("amber", "action change", "urgency", "ABOUT IT", "UNRELATED", "reversed", "masquerade", "indirect", "spurious", "independent"):
         assert word in ui_iv.TABLE_KEY, word
     for old in ("demoted", "promoted", "re-aimed", "unaffected"):
         assert old not in ui_iv.TABLE_KEY, old

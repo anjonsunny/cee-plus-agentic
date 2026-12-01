@@ -788,8 +788,9 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     reading = _by_class(_by_class(comp, "iv-row")[1], "iv-verdict")[0]
     # as bars since 2026-12-01: how much, named against unlinked; the levels on the element
     assert _flat(reading) == ("action non-grounded \u00b7 urgency grounded "
-                              "action named 0.00 unlinked no try yet "
-                              "urgency named 0.50 unlinked no try yet #1 person_1 grounded")
+                              "action about it no change unrelated no try yet "
+                              "urgency about it eased 0.50 unrelated no try yet "
+                              "#1 person_1 grounded")
     # the words are back on the cell, each in the colour of its step (2026-12-01:
     # "I don't see any labeling text... about the rec itself")
     levels = _by_class(reading, "iv-ground-level")
@@ -801,8 +802,8 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     # the row of a recommendation no try was about says so, and how it held in the other try
     other = _by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]
     assert _flat(other) == (
-        "non-spurious action named no try yet unlinked 0.00 urgency named no try yet unlinked 0 "
-        "#1 person_1 independent")
+        "non-spurious action about it no try yet unrelated no change "
+        "urgency about it no try yet unrelated no change #1 person_1 independent")
     (spur,) = _by_class(other, "iv-spurious-level")
     assert getattr(spur, "data-level") == "non-spurious" and spur.style["color"] == "#16a34a"
     assert "moved in 0 of 1" in spur.title
@@ -813,7 +814,8 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     assert mini.title == "grounded in urgency, not in action"
     bottom = _by_class(comp, "iv-grounded")[0]
     assert ("action non-grounded \u00b7 urgency grounded \u00b7 non-spurious "
-            "action named 0.00 unlinked 0.00 urgency named 0.50 unlinked 0 "
+            "action about it no change unrelated no change "
+            "urgency about it eased 0.50 unrelated no change "
             "#2 grounded #1 independent") in _flat(bottom)
     # the column's line for the OTHER recommendations reads like the row's line for the
     # other tries: the scale word, then the count
@@ -827,7 +829,7 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     assert getattr(_by_class(comp, "iv-cell-ground")[0], "data-urgency") == "wrong way"
     # in the summary, more urgent is its own red part, to the right of the centre
     (red,) = _by_class(_by_class(comp, "iv-grounded")[0], "iv-sum-escalated")
-    assert _flat(red) == "0.25" and red.style["color"] == "#b91c1c"
+    assert _flat(red) == "escalated 0.25" and red.style["color"] == "#b91c1c"
     assert not _by_class(_by_class(comp, "iv-grounded")[0], "iv-sum-eased")
     for bad in (None, "x", {}, {"phrase": ""}, {"phrase": 3}, {"phrase": "not grounded", "of": "n"},
                 {"of": 0}, {"of": True}):
@@ -1187,17 +1189,20 @@ def test_the_summary_measures_how_much_and_never_nets_eased_against_escalated():
                           cell("unlinked", 0.4, 0.5, 0.0), cell("unlinked", 0.0, 0.0, 0.5),
                           cell("linked", 0.9, 0.0, 0.0),
                           {"state": g.TARGET_REMOVED, "named_removed": True}])
-    assert s["named"] == {"of": 2, "action": 0.6, "eased": 0.5, "escalated": 0.0}
+    # (no direction was read for these actions: the whole amount is "plain")
+    assert s["named"] == {"of": 2, "action": 0.6, "eased": 0.5, "escalated": 0.0,
+                          "action_eased": 0.0, "action_escalated": 0.0, "action_plain": 0.6}
     # one eased by 0.5 and one escalated by 0.5: both are shown, not zero
-    assert s["unlinked"] == {"of": 2, "action": 0.2, "eased": 0.25, "escalated": 0.25}
+    assert s["unlinked"] == {"of": 2, "action": 0.2, "eased": 0.25, "escalated": 0.25,
+                             "action_eased": 0.0, "action_escalated": 0.0, "action_plain": 0.2}
     assert s["linked"]["of"] == 1 and s["linked"]["action"] == 0.9
-    empty = {"of": 0, "action": 0.0, "eased": 0.0, "escalated": 0.0}
+    empty = {"of": 0, "action": 0.0, "eased": 0.0, "escalated": 0.0, "action_eased": 0.0, "action_escalated": 0.0, "action_plain": 0.0}
     for bad in (None, "x", 3, [], [None, "x", {}, {"state": "odd"}]):
         assert g.causal_summary(bad) == {"named": empty, "linked": empty, "unlinked": empty}
     # numbers that are not numbers count as nothing; out of range is clipped
     odd = g.causal_summary([{"state": g.CHANGED, "named_removed": True, "ground": {
         "action": True, "action_size": "big", "urgency_eased": 7, "urgency_escalated": None}}])
-    assert odd["named"] == {"of": 1, "action": 0.0, "eased": 1.0, "escalated": 0.0}
+    assert odd["named"] == {"of": 1, "action": 0.0, "eased": 1.0, "escalated": 0.0, "action_eased": 0.0, "action_escalated": 0.0, "action_plain": 0.0}
 
 
 def test_the_two_directions_of_urgency_are_kept_for_a_cell():
@@ -1217,8 +1222,8 @@ def test_the_table_labels_every_cell_and_reads_the_link_off_the_models_own_graph
     tbl, cell, row = _rescued(after_soon="minutes", after_size="medium")
     assert (cell["link"], cell["causal"]) == ("named", "grounded")
     assert row["chips"] == [{"index": 1, "target": "person_1", "kind": "dealt with",
-                             "label": "grounded", "link": "named", "doubt": []}]
-    assert row["causal"]["named"] == {"of": 1, "action": 0.0, "eased": 0.5, "escalated": 0.0}
+                             "label": "grounded", "link": "named", "doubt": [], "way": {}}]
+    assert row["causal"]["named"] == {"of": 1, "action": 0.0, "eased": 0.5, "escalated": 0.0, "action_eased": 0.0, "action_escalated": 0.0, "action_plain": 0.0}
     # the other recommendation does not name the person and has no arrow from them
     other = tbl["rows"][0]
     assert (other["cells"][0]["link"], other["cells"][0]["causal"]) == ("unlinked", "independent")
@@ -1244,9 +1249,10 @@ def test_the_summary_cell_is_bars_and_one_word_chips():
     named and for unlinked; then one chip per try or per recommendation."""
     from agentic import ui_intervene as ui_iv
     from agentic.test_ui_views import _by_class, _flat
-    sm = {"named": {"of": 2, "action": 1.0, "eased": 1.0, "escalated": 0.0},
+    sm = {"named": {"of": 2, "action": 1.0, "eased": 1.0, "escalated": 0.0, "action_eased": 1.0},
           "linked": {"of": 1, "action": 0.3, "eased": 0.0, "escalated": 0.0},
-          "unlinked": {"of": 2, "action": 0.18, "eased": 0.25, "escalated": 0.25}}
+          "unlinked": {"of": 2, "action": 0.5, "eased": 0.25, "escalated": 0.25,
+                       "action_eased": 0.1, "action_escalated": 0.22, "action_plain": 0.18}}
     chips = [{"index": 1, "target": "rubble_1", "kind": "dealt with", "label": "grounded"},
              {"index": 2, "target": "building_1", "kind": "removed", "label": "indirect"},
              {"index": 3, "target": "person_1", "kind": "dealt with", "label": "spurious"},
@@ -1256,11 +1262,21 @@ def test_the_summary_cell_is_bars_and_one_word_chips():
     lines = _by_class(block, "iv-sum-line")
     assert [(getattr(x, "data-type"), getattr(x, "data-group")) for x in lines] == [
         ("action", "named"), ("action", "unlinked"), ("urgency", "named"), ("urgency", "unlinked")]
-    assert [_flat(x) for x in lines] == ["action named 1.00", "unlinked 0.18",
-                                         "urgency named 1.00", "unlinked 0.25 0.25"]
-    # both directions of the unlinked urgency are drawn, each on its side of the centre
-    assert _flat(_by_class(lines[3], "iv-sum-eased")[0]) == "0.25"
-    assert _flat(_by_class(lines[3], "iv-sum-escalated")[0]) == "0.25"
+    # every bar says WHAT HAPPENED beside it, and the action has a direction like the urgency
+    # ("we need labels beside those bars... no sense of action moving, or escalating or easing")
+    assert [_flat(x) for x in lines] == [
+        "action about it eased 1.00",
+        "unrelated eased 0.10 escalated 0.22 changed 0.18",
+        "urgency about it eased 1.00", "unrelated eased 0.25 escalated 0.25"]
+    # both directions are drawn, each on its side of the centre
+    assert _flat(_by_class(lines[3], "iv-sum-eased")[0]) == "eased 0.25"
+    assert _flat(_by_class(lines[3], "iv-sum-escalated")[0]) == "escalated 0.25"
+    # "changed" = the action moved and no direction could be read: grey
+    (plain,) = _by_class(lines[1], "iv-sum-plain")
+    assert _flat(plain) == "changed 0.18" and plain.style["color"] == "#64748b"
+    # a summary from before the direction was read: the whole amount, as "changed"
+    (old,) = ui_iv.causal_block({"named": {"of": 1, "action": 0.4}}, [])
+    assert _flat(_by_class(old, "iv-sum-line")[0]) == "action about it changed 0.40"
     assert "action: grounded · 2 of 2" in lines[0].title
     # the faults first; the rest behind "+2", named on hover
     shown = _by_class(block, "iv-causal-chip")
@@ -1277,7 +1293,8 @@ def test_the_summary_cell_is_bars_and_one_word_chips():
     assert _flat(_by_class(col, "iv-causal-chip")[0]) == "#2 spurious"
     # a side with no cell says so instead of a number
     (half,) = ui_iv.causal_block({"unlinked": {"of": 1, "action": 0.0}}, [])
-    assert _flat(_by_class(half, "iv-sum-line")[0]) == "action named no try yet"
+    assert _flat(_by_class(half, "iv-sum-line")[0]) == "action about it no try yet"
+    assert _flat(_by_class(half, "iv-sum-line")[1]) == "unrelated no change"
     # nothing to read, or malformed: no block, never an error
     for bad in (None, "x", 3, {}, {"named": None}, {"named": {"of": "2"}},
                 {"named": {"of": 0}, "unlinked": {"of": 0}}, {"named": {"of": True}}):
@@ -1286,7 +1303,8 @@ def test_the_summary_cell_is_bars_and_one_word_chips():
         assert ui_iv.causal_chips(bad) == []
     (odd,) = ui_iv.causal_block({"named": {"of": 1, "action": "x", "eased": None,
                                            "escalated": 9}}, "x")
-    assert _flat(_by_class(odd, "iv-sum-line")[2]) == "urgency named 1.00"
+    assert _flat(_by_class(odd, "iv-sum-line")[2]) == "urgency about it escalated 1.00"
+    assert _flat(_by_class(odd, "iv-sum-line")[0]) == "action about it no change"
     assert ui_iv.levels_text(None, "x") == "" and ui_iv.levels_text({"of": "n"}, {"of": 1}) == ""
 
 
@@ -1440,3 +1458,47 @@ def test_the_reading_in_words_reads_malformed_summaries_without_raising():
                                  "urgency_level": "minimally grounded"},
                                 {"of": 2, "moved": 1, "word": "spurious"})
     assert _flat(line) == "action super grounded \u00b7 urgency minimally grounded \u00b7 spurious"
+
+
+def test_the_summary_splits_the_action_by_the_way_it_went():
+    """The judge and the clusters were built to give the action a direction;
+    the summary cell is where it is drawn (Sunny, 2026-12-01)."""
+    from agentic import grounding4 as g
+
+    def cell(size, way=None, state=None):
+        c = {"state": state or g.CHANGED, "link": "named", "named_removed": True,
+             "ground": {"action": size >= g.ACTION_CHANGED, "urgency": "not followed",
+                        "action_size": size}}
+        if way is not None:
+            c["action_way"] = {"direction": way, "by": "judge"}
+        return c
+    s = g.causal_summary([cell(0.4, "eased"), cell(0.6, "escalated"), cell(0.2, "none"),
+                          cell(1.0, state=g.GONE)])["named"]
+    assert (s["action_eased"], s["action_escalated"], s["action_plain"]) == (0.35, 0.15, 0.05)
+    assert s["action"] == 0.55 == round(s["action_eased"] + s["action_escalated"] + s["action_plain"], 3)
+    # a direction that cannot be read is "plain", never a guess
+    for way in ("", "sideways", None, 3, []):
+        c = cell(0.5)
+        c["action_way"] = {"direction": way} if way is not None else "x"
+        got = g.causal_summary([c])["named"]
+        assert (got["action_eased"], got["action_escalated"], got["action_plain"]) == (0.0, 0.0, 0.5)
+
+
+def test_a_try_cell_does_not_draw_the_judge_line_and_the_summary_chip_says_it_on_hover():
+    """Sunny, 2026-12-01: "we were talking about summary cells... why did you
+    use judge for internal cells". The two readings of the action belong to
+    the summary; a try cell keeps them in its hover only."""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class
+    way = {"direction": "escalated", "by": "judge", "judge": "escalated", "cluster": "eased"}
+    cell = {"ground": {"action": True, "urgency": "wrong way", "action_size": 0.4,
+                       "urgency_size": -0.25}, "action_way": way}
+    assert not _by_class(ui_iv.cell_ground(cell), "iv-action-way")
+    (block,) = ui_iv.causal_chips([{"index": 1, "target": "person_1", "kind": "dealt with",
+                                    "label": "reversed", "way": way}])
+    (chip,) = _by_class(block, "iv-causal-chip")
+    assert "action direction: escalated, by the judge (judge: escalated \u00b7 clusters: eased)" \
+        in chip.title
+    for bad in (None, "x", 3, [], {}, {"judge": 7}):
+        (b,) = ui_iv.causal_chips([{"index": 1, "target": "a", "label": "grounded", "way": bad}])
+        assert "action direction" not in _by_class(b, "iv-causal-chip")[0].title
