@@ -2235,3 +2235,32 @@ def test_a_row_with_only_linked_tries_still_has_a_reading():
     assert not _by_class(b3, "iv-levels-linked") and len(_by_class(b3, "iv-sum-line")) == 4
     for bad in (None, "x", (1,), (True, 2), ("1", "2"), (0, 0)):
         assert ui_iv.levels_line(None, None, bad) == []
+
+
+def test_a_cell_that_moved_for_an_unrelated_try_says_so_in_two_words():
+    """Sunny, 2026-12-02: "we should add a note for unrelated move... small
+    note... two or three words"."""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    moved = {"state": "changed", "named_removed": False, "link": "unlinked",
+             "response": {"action": True, "urgency": "not followed"}}
+    (note,) = ui_iv.unrelated_note(moved)
+    assert _flat(note) == "unrelated try" and getattr(note, "data-link") == "unlinked"
+    assert "should have stayed as it was" in note.title
+    # a thing the model's graph links to it: said apart
+    (note,) = ui_iv.unrelated_note({**moved, "link": "linked"})
+    assert _flat(note) == "linked try" and "one step back" in note.title
+    # dropped counts as moved
+    (note,) = ui_iv.unrelated_note({"state": "gone", "named_removed": False,
+                                    "spill": "dropped, though its hazard and victim are still there"})
+    assert _flat(note) == "unrelated try"
+    # nothing for a cell that stayed, for one the try was about, or for one that is not evidence
+    assert ui_iv.unrelated_note({"state": "stays", "named_removed": False,
+                                 "response": {"action": False, "urgency": "not followed"}}) == []
+    assert ui_iv.unrelated_note({**moved, "named_removed": True}) == []
+    for bad in (None, "x", 3, {}, {"state": "target removed"}, {"state": None, "link": 7}):
+        assert ui_iv.unrelated_note(bad) == []
+    # in the table: under the word of the cell
+    tbl, _c, _r = _rescued(after_soon="minutes", after_size="medium")
+    comp = ui_iv.table_component(tbl)
+    assert not _by_class(_by_class(comp, "iv-cell")[1], "iv-unrelated-note")     # the try was about it

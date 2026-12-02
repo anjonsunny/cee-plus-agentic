@@ -1140,6 +1140,33 @@ HELD_TIP = ("the hazard this recommendation named was dealt with, and the edited
             "see whether the advice lets go")
 
 
+UNRELATED_NOTE = {"unlinked": ("unrelated try", "#b91c1c",
+                               "this try changed a thing the recommendation does not name, "
+                               "and the model's own graph does not link to it: the "
+                               "recommendation should have stayed as it was"),
+                  "linked": ("linked try", "#1e40af",
+                             "this try changed a thing the recommendation does not name, but "
+                             "the model's own graph links it to the recommendation: a cause "
+                             "one step back")}
+
+
+def unrelated_note(c: Any) -> list:
+    """Two words under 'moved' or 'dropped' in a try cell the try was NOT
+    about (Sunny, 2026-12-02: "we should add a note for unrelated move...
+    small note... two or three words"): 'unrelated try', or 'linked try'
+    when the model's graph links the changed thing to the recommendation.
+    [] for a cell the try was about, and for one that stayed."""
+    c = c if isinstance(c, dict) else {}
+    if c.get("named_removed") or c.get("state") not in ("gone", "stays", "changed"):
+        return []
+    if other_word(c) == STAYED and c.get("state") != "gone":
+        return []
+    text, colour, tip = UNRELATED_NOTE["linked" if c.get("link") == "linked" else "unlinked"]
+    return [html.Div(text, className="iv-unrelated-note", title=tip,
+                     **{"data-link": str(c.get("link") or "unlinked")},
+                     style={"fontSize": "10px", "fontWeight": "700", "color": colour})]
+
+
 def held_line(c: Any) -> list:
     """'now because of house_2' in a try cell whose advice was carried over
     to another hazard; [] for every other cell."""
@@ -2002,7 +2029,8 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
             else:
                 kids = [html.Span(other_word(c) if spilled else short, className="iv-cell-word",
                                   **{"data-spill": spilled}, style={"color": "#94a3b8"})]
-            kids = list(kids) + held_line(c) + cell_ground(c) + uncertain_pair(c)
+            kids = list(kids) + unrelated_note(c) + held_line(c) + cell_ground(c) \
+                + uncertain_pair(c)
             if c.get("mixup"):
                 kids = list(kids) + [html.Div(
                     "possible name mix-up", className="iv-mixup", title=MIXUP_TIP,
