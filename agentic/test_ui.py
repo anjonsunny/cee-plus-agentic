@@ -2579,8 +2579,10 @@ def test_replay_list_is_newest_first_and_labelled_by_image_and_time(tmp_path, mo
     monkeypatch.setattr(ui, "UI_RUNS_DIR", runs)
     monkeypatch.setattr(ui, "PERCEPTION_DIR", tmp_path / "none")
     opts = ui.saved_records()
-    assert [o["label"].split(" · ")[0] for o in opts] == ["A_fire", "C_tanker_fire"]
-    assert all(o["label"].endswith(o["value"].split("/")[-2]) for o in opts)
+    # (a label is one line that never wraps since 2026-12-02; `option_text` reads its words)
+    assert [ui.option_text(o).split(" · ")[0] for o in opts] == ["A_fire", "C_tanker_fire"]
+    assert all(ui.option_text(o).endswith(o["value"].split("/")[-2]) for o in opts)
+    assert all(o["label"].style["whiteSpace"] == "nowrap" for o in opts)
     assert "refresh_replay_options" in dir(ui)
 
 

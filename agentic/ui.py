@@ -981,19 +981,33 @@ def saved_records() -> list[dict[str, Any]]:
         edits = sorted(under.get(r["name"], []), key=lambda x: x["t"], reverse=True)
         done = measured(r) if edits else set()
         n = sum(1 for e in edits if e["name"] in done)
-        opts.append({"label": f"{img} · {r['when']}"
-                              + (f" · {n} tr{'y' if n == 1 else 'ies'}" if n else "")
-                              + (f" · ported from {r['ported']}"
-                                 + (" · urgency by hand" if r.get("by_hand") else "")
-                                 if r.get("ported") else "")
-                              + f" · {r['name']}", "value": str(r["path"])})
+        # ONE LINE per run (Sunny, 2026-12-02: "the run options dropdown is
+        # too crowded, overlapped"): the rows of the list have a fixed height,
+        # so a label that wraps runs into the next one. A ported copy says
+        # only "ported" (and "by hand"); what it is a copy of is on hover,
+        # and typing that run's id still finds it.
+        text = (f"{img} · {r['when']}"
+                + (f" · {n} tr{'y' if n == 1 else 'ies'}" if n else "")
+                + ((" · ported" + (", urgency by hand" if r.get("by_hand") else ""))
+                   if r.get("ported") else "")
+                + f" · {r['name']}")
+        full = text + (f" · ported from {r['ported']}" if r.get("ported") else "")
+        opts.append({"label": html.Span(text, className="replay-run", title=full,
+                                        style={"display": "block", "whiteSpace": "nowrap",
+                                               "overflow": "hidden", "textOverflow": "ellipsis",
+                                               "fontSize": "13px"}),
+                     "value": str(r["path"]), "search": full})
         for e in edits:
             what = str(e["origin"].get("target") or "") or "something"
             text = (f"{EDIT_MARK}{ui_intervene.kind_phrase(e['origin'], what)} · {e['when']}"
                     + ("" if e["name"] in done else
                        " · running" if running(e["name"]) else " · not measured"))
-            opts.append({"label": html.Span(text, className="replay-edit",
-                                            style={"color": "#64748b", "fontSize": "12px"}),
+            opts.append({"label": html.Span(text, className="replay-edit", title=text.strip(),
+                                            # one line too: a long one ran into the next row
+                                            style={"color": "#64748b", "fontSize": "12px",
+                                                   "display": "block", "whiteSpace": "pre",
+                                                   "overflow": "hidden",
+                                                   "textOverflow": "ellipsis"}),
                          "value": str(e["path"]),
                          # typed text finds it by what was removed, its scene, its id
                          "search": f"{text} {img} {e['name']}"})

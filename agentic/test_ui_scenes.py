@@ -181,7 +181,7 @@ def test_the_replay_list_still_names_the_image_when_settings_come_first(tmp_path
     _run(tmp_path, "ui_new", "H_car_house_fire.png", [_YES], settings_first=True)
     monkeypatch.setattr(ui, "UI_RUNS_DIR", tmp_path)
     monkeypatch.setattr(ui, "PERCEPTION_DIR", tmp_path / "none")
-    labels = [o["label"] for o in ui.saved_records()]
+    labels = [ui.option_text(o) for o in ui.saved_records()]
     assert len(labels) == 1 and labels[0].startswith("H_car_house_fire · ")
     assert labels[0].endswith("ui_new")
     row_scene = ui_scenes.run_head(tmp_path / "ui_new" / "events.jsonl")["image_name"]
@@ -325,3 +325,33 @@ def test_a_torn_or_odd_origin_file_never_breaks_the_list(tmp_path, monkeypatch):
     assert ui.option_text(None) == "" and ui.option_text({"label": 3}) == ""
     (tmp_path / "ui_empty").mkdir()
     assert len(ui.saved_records()) == 6                                # a folder with no events
+
+
+def test_a_run_is_one_line_in_the_list_and_a_port_says_so_briefly(tmp_path, monkeypatch):
+    """Sunny, 2026-12-02: "the run options dropdown is too crowded,
+    overlapped". The rows of the list have a fixed height; a label that
+    wraps runs into the next one. A ported copy is listed by when it was
+    ported, says only "ported" (and "urgency by hand"); what it is a copy
+    of is on hover, and typing that run's id still finds it."""
+    import json as _json
+    _listed(tmp_path, monkeypatch, [("ui_old", "A_fire.png", 1000.0, None),
+                                    ("ui_new", "A_fire.png", 2000.0, None),
+                                    ("ui_port", "A_fire.png", 1000.0, None)])
+    (tmp_path / "ui_port" / "ported_from.json").write_text(_json.dumps(
+        {"from": "ui_old", "t": 3000.0, "filled_by_hand": {"1": {"how_soon": "now"}}}))
+    opts = ui.saved_records()
+    assert [o["value"].split("/")[-2] for o in opts] == ["ui_port", "ui_new", "ui_old"]
+    port = opts[0]["label"]
+    assert port.children.startswith("A_fire · ")
+    assert port.children.endswith(" · ported, urgency by hand · ui_port")
+    assert "ui_old" not in port.children and port.title.endswith("ported from ui_old")
+    assert "ui_old" in opts[0]["search"]
+    for o in opts:
+        st = o["label"].style
+        assert (st["whiteSpace"], st["overflow"], st["textOverflow"]) == ("nowrap", "hidden", "ellipsis")
+    # a port note that cannot be read: an ordinary run
+    (tmp_path / "ui_port" / "ported_from.json").write_text("{broken")
+    assert "ported" not in ui.option_text(ui.saved_records()[-1])
+    # a port with nothing filled in says only "ported"
+    (tmp_path / "ui_port" / "ported_from.json").write_text(_json.dumps({"from": "ui_old", "t": "x"}))
+    assert ui.saved_records()[-1]["label"].children.endswith(" · ported · ui_port")
