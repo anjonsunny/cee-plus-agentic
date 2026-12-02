@@ -152,3 +152,25 @@ def test_a_live_run_passes_the_two_switches_to_the_pipeline(tmp_path, monkeypatc
             "env_reask": False, **settings})
         assert seen["repair"] is want
         ui.RUNS.pop(rid, None)
+
+
+def test_a_try_on_a_ported_run_runs_with_both_loops_off():
+    """Sunny, 2026-12-02: "turn off the loops for next tries". An older run
+    was recorded before the switch existed, so its tries ran with both
+    loops on. On a ported copy they are off, whatever the old run had, and
+    the try's settings say so."""
+    from agentic import ui_intervene as ui_iv
+    old = [{"type": "run_started", "subject_model": "m"}]                 # no settings event: an old run
+    assert (ui_iv.after_settings(old)["repair"], ui_iv.after_settings(old)["reflect"]) == (True, True)
+    S = ui_iv.after_settings(old, ported=True)
+    assert (S["repair"], S["reflect"], S["loops_off_for_port"]) == (False, False, True)
+    assert S["subject"] == "m"                                            # the rest is still the before run's
+    # even when the old run says on
+    on = [{"type": "run_settings", "repair": True, "reflect": True, "control": "langgraph"}]
+    S = ui_iv.after_settings(on, ported=True)
+    assert (S["repair"], S["reflect"], S["control"]) == (False, False, "langgraph")
+    # a run that is not a port is untouched, and carries no mark
+    assert "loops_off_for_port" not in ui_iv.after_settings(on)
+    for bad in (None, [], [None, "x", 3]):
+        S = ui_iv.after_settings(bad, ported=True)
+        assert (S["repair"], S["reflect"]) == (False, False)

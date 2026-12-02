@@ -7132,7 +7132,9 @@ def iv_start(run_id: str | None, target: str | None, modality: str | None,
     if not plan["ok"]:
         return plan["why"]
     base_dir = Path(info["dir"])
-    S = ui_intervene.after_settings(RUNS.get(run_id or "", {}).get("events") or [])
+    from agentic import port4
+    S = ui_intervene.after_settings(RUNS.get(run_id or "", {}).get("events") or [],
+                                    ported=bool(port4.ported_from(base_dir).get("from")))
     if S.get("subject"):
         _models.set_subject(S["subject"])
     if S.get("control"):

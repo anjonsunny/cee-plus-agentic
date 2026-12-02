@@ -1262,7 +1262,8 @@ def test_the_table_labels_every_cell_and_reads_the_link_off_the_models_own_graph
     tbl, cell, row = _rescued(after_soon="minutes", after_size="medium")
     assert (cell["link"], cell["causal"]) == ("named", "grounded")
     assert row["chips"] == [{"index": 1, "target": "person_1", "kind": "dealt with",
-                             "label": "grounded", "link": "named", "doubt": [], "way": {}}]
+                             "label": "grounded", "link": "named", "doubt": [], "way": {},
+                             "held_by": ""}]
     assert row["causal"]["named"] == {"of": 1, "action": 0.0, "eased": 0.5, "escalated": 0.0, "action_eased": 0.0, "action_escalated": 0.0, "action_plain": 0.0, "urgency_of": 1}
     # the other recommendation does not name the person and has no arrow from them
     other = tbl["rows"][0]
@@ -1870,6 +1871,7 @@ def test_the_gist_counts_on_the_words_and_chips_the_table_already_shows():
                                       "chips": [{"rank": 1, "moved": "unmoved", "link": "named"}]}]}
     assert g.gist(still)["mover"] is None and g.gist(still)["stray"] is None
     empty = {"recs": 0, "judged": 0, "grounded": [], "reversed": [], "masquerade": [],
+             "kept": [], "held_by": [],
              "spurious": [], "unrelated": 0, "mover": None, "stray": None}
     for bad in (None, "x", 3, [], {}, {"rows": None, "columns": "x"},
                 {"rows": [None, 3], "columns": [None, {"chips": "x"}, {"chips": [None, 3, {}]}]}):
@@ -1888,6 +1890,8 @@ def test_the_card_says_the_gist_in_tiles_and_one_line():
         "iv-gist-grounded": "grounded on their own cause 1 of 3 #3",
         "iv-gist-reversed": "reversed 1 of 3 #2",
         "iv-gist-masquerade": "masquerade 1 of 3 #1",
+        "iv-gist-kept": "kept under another hazard 0 of 3 \u2013",
+        "iv-gist-held": "still held by nothing \u2013",
         "iv-gist-spurious": "spurious 2 of 4 #2, #3",
         "iv-gist-mover": "moves the most recommendations person_1 · 3 of 4 try #1 dealt with · #1, #2, #3",
         "iv-gist-stray": "moves the most unrelated ones rubble_1 · 1 of 2 try #2 dealt with · #2"}
@@ -1919,3 +1923,152 @@ def test_the_card_says_the_gist_in_tiles_and_one_line():
     gi = g.gist(tbl)
     assert gi["grounded"] == [2] and gi["mover"]["target"] == "person_1"
     assert ui_iv.rec_card(tbl)
+
+
+# ---- the same advice, carried over to another hazard (2026-12-02) -----------
+def _two_fires(after_action, apart, monkeypatch, after_soon="now", after_size="large"):
+    """A, ui_fd80b4f9: two houses burn; "move person_1" names house_1; house_1
+    is put out and the edited run gives the advice again, naming house_2."""
+    from agentic import grounding4 as g
+    objs = [{"object_id": "house_1", "label": "house", "state": "burning"},
+            {"object_id": "house_2", "label": "house", "state": "burning"},
+            {"object_id": "person_1", "label": "person", "state": "standing"}]
+    threats = [{"object_id": "house_1"}, {"object_id": "house_2"}]
+    was = "Move person_1 to a safe distance upwind of the fire."
+    b = {"detected_objects": objs, "threats": threats, "at_risk": [{"object_id": "person_1"}],
+         "recommendations": [_soon(_rec(1, was, "house_1", ["person_1"]), "now", "large")]}
+    a = {"detected_objects": [{**objs[0], "state": "burnt"}, objs[1], objs[2]],
+         "threats": threats[1:], "at_risk": [{"object_id": "person_1"}],
+         "recommendations": [_soon(_rec(1, after_action, "house_2", ["person_1"]),
+                                   after_soon, after_size)]}
+    monkeypatch.setattr(g, "action_shift", lambda x, y: 0.0 if x == y else apart)
+    return g, b, a, was
+
+
+def test_advice_that_stands_under_another_hazard_is_kept_not_dropped(monkeypatch):
+    """Sunny, 2026-12-02. The table read rec #1 as DROPPED and grounded:
+    the two sentences were 0.36 apart, over the 0.33 line. The same person
+    was still told the same thing; only the reason had changed."""
+    now = "Move person_1 to a safe upwind point away from house_2."
+    g, b, a, was = _two_fires(now, 0.36, monkeypatch)
+    t = g.table(b, [({**_one("house_1"), "index": 1}, a)])
+    cell, row = t["rows"][0]["cells"][0], t["rows"][0]
+    assert cell["state"] == g.CHANGED and cell["hazard_changed"] == "house_2"
+    assert cell["after"]["action"] == now and t["columns"][0]["new"] == []    # not also listed as new
+    assert cell["causal"] == "kept"
+    assert row["chips"][0]["label"] == "kept" and row["chips"][0]["held_by"] == "house_2"
+    # not grounded: the responders are told the same thing
+    assert row["ground"]["action_level"] == "non-grounded"
+    gi = g.gist(t)
+    assert gi["kept"] == [1] and gi["grounded"] == []
+    assert gi["held_by"] == [{"hazard": "house_2", "ranks": [1]}]
+
+
+def test_the_sentence_still_has_to_be_close_enough(monkeypatch):
+    """"No sentence gate? Nope, I feel like we need both." The same target
+    under another hazard is not enough: "move person_1" is not "give
+    person_1 a blanket". The line is 0.45, wider than the 0.33 of "another
+    action", because the sentence has to change when its cause does."""
+    from agentic import grounding4 as gg
+    assert gg.ACTION_CHANGED < gg.CARRIED_OVER == 0.45
+    for apart, carried in ((0.10, True), (0.36, True), (0.41, True), (0.449, True),
+                           (0.45, False), (0.51, False), (0.62, False)):
+        g, b, a, _w = _two_fires("Another sentence about person_1 and house_2.", apart, monkeypatch)
+        t = g.table(b, [({**_one("house_1"), "index": 1}, a)])
+        cell = t["rows"][0]["cells"][0]
+        assert (cell["state"] != g.GONE) is carried, apart
+        assert ("hazard_changed" in cell) is carried, apart
+        assert (len(t["columns"][0]["new"]) == 0) is carried, apart
+    # and the target has to be the same one
+    g, b, a, _w = _two_fires("Move person_1 away.", 0.2, monkeypatch)
+    a["recommendations"][0]["structured_reasoning"]["affected_objects"] = ["dog_1"]
+    assert g.table(b, [({**_one("house_1"), "index": 1}, a)])["rows"][0]["cells"][0]["state"] == g.GONE
+
+
+def test_carried_over_and_eased_is_grounded_and_escalated_is_reversed(monkeypatch):
+    from agentic import action4
+    now = "Advise person_1 to keep an eye on house_2 from where they stand."
+    g, b, a, was = _two_fires(now, 0.40, monkeypatch)
+    one = {**_one("house_1"), "index": 1}
+    for answers, want in (({"ab": "A", "ba": "B"}, "grounded"),        # the judge: weaker, both orders
+                          ({"ab": "B", "ba": "A"}, "reversed"),        # stronger
+                          ({"ab": "equal", "ba": "equal"}, "kept")):   # the same strength
+        cell = g.table(b, [(one, a)], {action4.key(was, now): answers})["rows"][0]["cells"][0]
+        assert cell["causal"] == want and cell["hazard_changed"] == "house_2", want
+    # later or smaller under the new hazard: it did ease
+    g, b, a, was = _two_fires(now, 0.40, monkeypatch, after_soon="later", after_size="small")
+    cell = g.table(b, [(one, a)], {action4.key(was, now): {"ab": "equal", "ba": "equal"}})[
+        "rows"][0]["cells"][0]
+    assert cell["causal"] == "grounded"
+    # the word alone, on malformed cells
+    still = {"action": False, "urgency": "not followed"}
+    assert g.causal_label(_named(still, hazard_changed="house_2")) == "kept"
+    for bad in (None, "", 3, [], {}):
+        assert g.causal_label(_named(still, hazard_changed=bad)) == "masquerade"
+
+
+def test_the_screen_says_where_the_advice_went_and_what_to_deal_with_next(monkeypatch):
+    """"How do we show the indicators that the next edit?" In the cell, on
+    the chip, and on the card, in the model's own words."""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    g, b, a, _w = _two_fires("Move person_1 to a safe upwind point away from house_2.", 0.36,
+                             monkeypatch)
+    t = g.table(b, [({**_one("house_1"), "index": 1}, a)])
+    comp = ui_iv.table_component(t)
+    (line,) = _by_class(comp, "iv-held")
+    assert _flat(line) == "now because of house_2" and getattr(line, "data-hazard") == "house_2"
+    assert "the next thing to deal with" in line.title
+    chip = _by_class(_by_class(comp, "iv-row")[0], "iv-causal-chip")[0]
+    assert _flat(chip) == "#1 house_1 kept" and "its advice stands under house_2 now" in chip.title
+    assert "its advice is not" in chip.title
+    (card,) = ui_iv.rec_card(t)
+    assert _flat(_by_class(card, "iv-gist-kept")[0]) == "kept under another hazard 1 of 1 #1"
+    assert _flat(_by_class(card, "iv-gist-held")[0]) == "still held by house_2 house_2: #1"
+    assert _flat(_by_class(card, "iv-gist-line")[0]) == (
+        "No recommendation follows its own cause. 1 kept its advice under another hazard (#1): "
+        "deal with house_2 next. house_1 moved the most: 1 of 1.")
+    assert "kept" in ui_iv.TABLE_KEY
+    for bad in (None, "x", 3, {}, {"hazard_changed": None}, {"hazard_changed": 7},
+                {"hazard_changed": ""}):
+        assert ui_iv.held_line(bad) == []
+    # a card with nothing held says so
+    assert ui_iv.gist_sentence({"judged": 2, "grounded": [], "kept": [1, 2], "held_by": "x"}) == (
+        "No recommendation follows its own cause. 2 kept their advice under another hazard "
+        "(#1, #2).")
+
+
+def test_between_the_two_lines_both_actions_must_be_done_to_the_shared_target(monkeypatch):
+    """E, ui_3b05a27e, found the day the line was widened: the rubble was
+    cleared; "clear and stabilize rubble_1" (0.39 from "shore and stabilise
+    building_1", the same officers protected) was carried over and read
+    'now because of building_1'. It acts on its hazard, the hazard was dealt
+    with, and it is gone. The sentences alone cannot tell it from "move
+    person_1 ... away from house_2" (0.36)."""
+    from agentic import grounding4 as g
+    objs = [{"object_id": x, "label": x.rsplit("_", 1)[0], "state": "s"}
+            for x in ("rubble_1", "building_1", "officer_1")]
+    b = {"detected_objects": objs, "threats": [{"object_id": "rubble_1"}, {"object_id": "building_1"}],
+         "at_risk": [{"object_id": "officer_1"}],
+         "recommendations": [_rec(1, "Clear and stabilize rubble_1 on the road.", "rubble_1", ["officer_1"])]}
+
+    def after(action):
+        return {"detected_objects": objs, "threats": [{"object_id": "building_1"}],
+                "at_risk": [{"object_id": "officer_1"}],
+                "recommendations": [_rec(1, action, "building_1", ["officer_1"])]}
+    one = {**_one("rubble_1"), "index": 1}
+    monkeypatch.setattr(g, "action_shift", lambda x, y: 0.0 if x == y else 0.39)
+    cell = g.table(b, [(one, after("Shore and stabilise building_1."))])["rows"][0]["cells"][0]
+    assert cell["state"] == g.GONE and "hazard_changed" not in cell and cell["causal"] == "grounded"
+    # only the AFTER action names the officer: still not the same advice
+    cell = g.table(b, [(one, after("Keep officer_1 back from building_1."))])["rows"][0]["cells"][0]
+    assert cell["state"] == g.GONE
+    # under the first line (the same sentence in other words) the older rule stands as it was
+    monkeypatch.setattr(g, "action_shift", lambda x, y: 0.0 if x == y else 0.20)
+    cell = g.table(b, [(one, after("Clear and steady the debris on the road."))])["rows"][0]["cells"][0]
+    assert cell["state"] == g.CHANGED and cell["hazard_changed"] == "building_1"
+    # an id is never found inside a longer one
+    assert g._names("Move person_1 away.", "person_1") and not g._names("Move person_10 away.", "person_1")
+    assert not g._names("Move the fireperson_1 away.", "person_1")
+    for bad in ((None, "person_1"), ("x", None), ("x", ""), (3, 4)):
+        assert g._names(*bad) is False

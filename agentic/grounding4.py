@@ -145,6 +145,14 @@ def removed_set(before: dict, after: dict, target: str, ren: dict[str, str]) -> 
     return out
 
 
+def _names(text: Any, oid: Any) -> bool:
+    """Does a sentence name this object by its id (never inside a longer
+    id: 'person_1' is not in 'person_10')?"""
+    if not (isinstance(text, str) and isinstance(oid, str) and oid):
+        return False
+    return re.search(r"(?<![A-Za-z0-9_])" + re.escape(oid) + r"(?![A-Za-z0-9])", text) is not None
+
+
 def _mentions(rec: Any, ids: set[str], labels: set[str]) -> bool:
     """True when a recommendation still names one of `ids`: in the things
     it protects, or by id or label as a whole word in its action."""
@@ -425,9 +433,9 @@ def _match_column(base: list[dict], after_recs: list[dict], removed: set[str],
 
     def same_action(i: int, j: int) -> Any:
         """How far apart the two actions are when they count as the same
-        one, else None."""
+        advice carried over to another hazard (see CARRIED_OVER), else None."""
         apart = actions_apart(i, j)
-        return apart if apart < ACTION_CHANGED else None
+        return apart if apart < CARRIED_OVER else None
     moved_on = []
     for i in range(len(base)):
         if not about(i) or raw[i] not in removed_all:
@@ -440,6 +448,21 @@ def _match_column(base: list[dict], after_recs: list[dict], removed: set[str],
                 continue
             apart = same_action(i, j)
             if apart is None:
+                continue
+            # BETWEEN THE TWO LINES (not the same sentence any more, still
+            # close) it is the same advice only when BOTH actions are done TO
+            # that shared target: each names it. Advice that acts on its
+            # hazard is finished when the hazard is dealt with, and advice
+            # about another hazard is not it again. E, ui_3b05a27e: the
+            # rubble was cleared, and "clear and stabilize rubble_1" is 0.39
+            # from "shore and stabilise building_1" (the same officers
+            # protected): inside the 0.45 line, and not the same advice. No
+            # line on the sentences alone separates that pair from "move
+            # person_1 ... away from house_2" (0.36); who the action is done
+            # to does.
+            if apart >= ACTION_CHANGED and not any(
+                    _names(base[i].get("action"), t) and _names(a["rec"].get("action"), t)
+                    for t in left & a["quad"][2]):
                 continue
             # ... unless that recommendation already has its own counterpart:
             # one that names ITS hazard, shares a target with it, and is at
@@ -797,6 +820,19 @@ def impact(rec: Any, cell: Any, n: int) -> tuple[Any, list[str]]:
 # because another one was dropped. Who it protects is its identity.
 ACTION_CHANGE = "action change"             # the name of that row in a cell's picture
 ACTION_CHANGED = 0.33      # the meaning distance above which two actions are "another action".
+# THE SAME ADVICE, CARRIED OVER TO ANOTHER HAZARD. A recommendation whose own
+# hazard was dealt with is looked for in the edited run by its TARGET (the
+# same one, under another hazard) AND by what it does (Sunny, 2026-12-02: "No
+# sentence gate? Nope, I feel like we need both"). The line for "what it
+# does" is wider than ACTION_CHANGED, because the sentence itself has to
+# change when its cause does ("upwind of the fire" -> "away from house_2").
+# A, ui_fd80b4f9: "move person_1 upwind" came back as "move person_1 ... away
+# from house_2" at 0.36 and read DROPPED and grounded, though the same person
+# was still told the same thing. Measured that day on seven pairs (five of
+# them written by hand): the ones that should carry over 0.36, 0.38, 0.41;
+# the ones that should not 0.51 to 0.62. 0.45 sits in the gap ("build it
+# with .45 for now... we will see later what happens").
+CARRIED_OVER = 0.45
 #                            A prior: on E and H the same action reworded read 0.25 to 0.30
 #                            and a different one 0.36 and more. Too close to trust at the line.
 FOLLOWED, NOT_FOLLOWED, WRONG_WAY, MIXED_URGENCY = "followed", "not followed", "wrong way", "mixed"
@@ -1059,7 +1095,16 @@ LINKS = (NAMED, LINKED, UNLINKED)
 # and the chip then carries a doubt.
 REVERSED = "reversed"
 EXPECTED = parts4.EASED
-CAUSAL_WORDS = (GROUNDED, REVERSED, MASQUERADE, INDIRECT, SPURIOUS, INDEPENDENT)
+# KEPT (Sunny, 2026-12-02): its own hazard was dealt with, and the same
+# advice for the same target stands under ANOTHER hazard, as strong as it
+# was. Its reason is gone and its advice is not. Neither grounded (the
+# responders are told the same thing) nor masquerade (the model did react:
+# it gave the advice a new cause). It says the recommendation named one
+# cause and does not rest on that cause alone; `hazard_changed` on the cell
+# is the hazard that holds it now, which is the next thing to deal with.
+# Carried over AND eased is grounded; carried over AND escalated is reversed.
+KEPT = "kept"
+CAUSAL_WORDS = (GROUNDED, REVERSED, KEPT, MASQUERADE, INDIRECT, SPURIOUS, INDEPENDENT)
 DOUBT_CLUSTERS = "the action's direction is from the word clusters alone"
 DOUBT_PAIRING = "which recommendation of the edited run this became is not certain"
 
@@ -1142,7 +1187,10 @@ def action_reading(c: Any) -> str:
         return SAME
     w = c.get("action_way") if isinstance(c.get("action_way"), dict) else {}
     read = isinstance(w.get("direction"), str) and w.get("direction")
-    return SIDEWAYS if read else WITH
+    # advice carried over to another hazard is never "it eased" by default:
+    # it is the same advice until a reader says it got weaker
+    carried = isinstance(c.get("hazard_changed"), str) and c.get("hazard_changed")
+    return SIDEWAYS if read or carried else WITH
 
 
 def _named_reading(c: Any) -> tuple[bool, bool, bool]:
@@ -1219,7 +1267,9 @@ def causal_label(c: Any) -> str:
     link = c.get("link") if c.get("link") in LINKS else (NAMED if c.get("named_removed") else UNLINKED)
     if link == NAMED:
         with_it, against, _weak = _named_reading(c)
-        return GROUNDED if with_it else REVERSED if against else MASQUERADE
+        if with_it or against:
+            return GROUNDED if with_it else REVERSED
+        return KEPT if isinstance(c.get("hazard_changed"), str) and c["hazard_changed"] else MASQUERADE
     if not cell_moved(c):
         return INDEPENDENT
     return INDIRECT if link == LINKED else SPURIOUS
@@ -1321,7 +1371,19 @@ def gist(table: Any) -> dict:
                        "moved": len(moved), "of": len(mine),
                        "ranks": [x.get("rank") for x in moved]}
         return top
+    # WHAT STILL HOLDS a recommendation whose own cause was dealt with: the
+    # hazard its carried-over advice names now. The next thing to deal with,
+    # read from the model's own words.
+    held: dict[str, list] = {}
+    for r in rows:
+        for c in chips(r):
+            h = c.get("held_by")
+            if isinstance(h, str) and h and r.get("rank") not in held.setdefault(h, []):
+                held[h].append(r.get("rank"))
     return {"recs": len(rows), "judged": len(judged), "grounded": grounded,
+            "kept": having(KEPT),
+            "held_by": [{"hazard": h, "ranks": ks} for h, ks in
+                        sorted(held.items(), key=lambda x: (-len(x[1]), x[0]))],
             "reversed": having(REVERSED), "masquerade": having(MASQUERADE),
             "spurious": having(SPURIOUS), "unrelated": unrelated,
             "mover": best(False), "stray": best(True)}
@@ -1794,7 +1856,9 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
                      "chips": [{"index": col.get("index"), "target": col.get("target"),
                                 "kind": col.get("kind"), "label": c.get("causal"),
                                 "link": c.get("link"), "doubt": c.get("causal_doubt") or [],
-                                "way": c.get("action_way") or {}}
+                                "way": c.get("action_way") or {},
+                                # the hazard that holds the advice now, when it was carried over
+                                "held_by": str(c.get("hazard_changed") or "")}
                                for c, col in zip(cells, columns) if c.get("causal")]})
     # the same down each column: one feature, the recommendations that name it;
     # and the others, which should have stayed as they were
@@ -1809,7 +1873,8 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
         col["chips"] = [{"rank": rec.get("rank"), "action": str(rec.get("action") or ""),
                          "label": c.get("causal"), "link": c.get("link"),
                          "doubt": c.get("causal_doubt") or [],
-                         "way": c.get("action_way") or {}, "moved": moved_word(c)}
+                         "way": c.get("action_way") or {}, "moved": moved_word(c),
+                         "held_by": str(c.get("hazard_changed") or "")}
                         for rec, c in zip(base, down) if c.get("causal")]
     return {"rows": rows, "columns": columns, "shift": shift_summary(rows),
             "place_flags": _place_flags(before),

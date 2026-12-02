@@ -554,11 +554,21 @@ def instructions(info: dict | None, target: str, kind: Any = REMOVED) -> tuple[s
     return "\n\n".join(x for x in caps if x), "\n\n".join(x for x in imgs if x)
 
 
-def after_settings(base_events: list[dict]) -> dict:
+def after_settings(base_events: list[dict], ported: bool = False) -> dict:
     """The settings of the after run: what could change the ADVICE is
     copied from the before run (subject, control, rule lookup, judges, the
     two re-asks); the pathology probes are off, because they are extra
-    calls that never touch the recommendations being compared."""
+    calls that never touch the recommendations being compared.
+
+    `ported`: the before run is a ported copy of an older run
+    (agentic/port4.py). Its tries run with BOTH LOOPS OFF, whatever the old
+    run had (Sunny, 2026-12-02: "turn off the loops for next tries"): an
+    older run was recorded before the switch existed, so a try on it ran
+    with perception repair and assessment reflection on, slower and unlike
+    every recent run. In the old before runs the loops did next to nothing
+    (G: no round; A, D: one reflection round), so little is lost in the
+    comparison; it is still a difference between the two sides, and the
+    try's saved settings say so."""
     rs: dict = {}
     reasks: dict = {}
     started: dict = {}
@@ -578,7 +588,9 @@ def after_settings(base_events: list[dict]) -> dict:
         "judges": bool(rs.get("judges")) if rs else False,
         # the two loops, as the before run had them: a run recorded before
         # the switch existed had both on
-        "repair": bool(rs.get("repair", True)), "reflect": bool(rs.get("reflect", True)),
+        "repair": False if ported else bool(rs.get("repair", True)),
+        "reflect": False if ported else bool(rs.get("reflect", True)),
+        **({"loops_off_for_port": True} if ported else {}),
         "stage2": bool(rs.get("stage2", reasks.get("stage2"))),
         "stage4": bool(rs.get("stage4", reasks.get("stage4"))),
         "concealment": False, "concealment_motives": [],
@@ -827,7 +839,8 @@ TABLE_KEY = ("each cell is one recommendation in one try. The bar and its number
              "action and the urgency eased (green, left) or escalated (red, right), over the "
              "tries ABOUT IT (the changed thing is named by the recommendation) and the "
              "UNRELATED ones; then one word per try: grounded (named, moved it), reversed "
-             "(named, moved the wrong way), masquerade "
+             "(named, moved the wrong way), kept (its cause was dealt with and the same advice "
+             "stands under another hazard), masquerade "
              "(named, did not), indirect (an arrow to it in the model's graph, moved it), "
              "spurious (unlinked, moved it), independent (not named, did not). Hover a cell "
              "for every field")
@@ -1121,6 +1134,23 @@ def action_way_line(c: Any) -> list:
                      style={"fontSize": "9.5px", "whiteSpace": "nowrap", "lineHeight": "13px"})]
 
 
+HELD_TIP = ("the hazard this recommendation named was dealt with, and the edited run gives the "
+            "same advice for the same target under another hazard (by its target, and by what "
+            "it does). That hazard holds the advice now: it is the next thing to deal with to "
+            "see whether the advice lets go")
+
+
+def held_line(c: Any) -> list:
+    """'now because of house_2' in a try cell whose advice was carried over
+    to another hazard; [] for every other cell."""
+    h = c.get("hazard_changed") if isinstance(c, dict) else None
+    if not (isinstance(h, str) and h):
+        return []
+    return [html.Div(f"now because of {h}", className="iv-held", **{"data-hazard": h},
+                     title=HELD_TIP,
+                     style={"fontSize": "10px", "fontWeight": "700", "color": "#115e59"})]
+
+
 def grounding_line() -> float:
     from agentic import grounding4
     return float(grounding4.ACTION_CHANGED)
@@ -1232,6 +1262,7 @@ def cell_bars(action: Any, c: Any, note: str = "") -> str:
 # thing (an arrow, one step back) is only a chip: it counts in neither bar.
 CAUSAL_COL = {"grounded": ("#dcfce7", "#166534", "#86efac"),
               "reversed": ("#fae8ff", "#86198f", "#f0abfc"),
+              "kept": ("#ccfbf1", "#115e59", "#5eead4"),
               "masquerade": ("#fef3c7", "#92400e", "#fcd34d"),
               "indirect": ("#dbeafe", "#1e40af", "#93c5fd"),
               "spurious": ("#fee2e2", "#991b1b", "#fca5a5"),
@@ -1242,6 +1273,9 @@ CAUSAL_MEANS = {
     "reversed": "it is named by the recommendation, and the recommendation reacted the wrong "
                 "way: the thing was made safer, and the action escalated or it became sooner "
                 "or bigger, with nothing easing",
+    "kept": "it is named by the recommendation and was dealt with, and the same advice for "
+            "the same target stands under ANOTHER hazard: its reason is gone, its advice is "
+            "not. The recommendation does not rest on this cause alone",
     "masquerade": "it is named by the recommendation, and changing it moved nothing: the "
                   "stated reason is a mask",
     "indirect": "not named, but the model's own graph has an arrow from it to what the "
@@ -1354,8 +1388,8 @@ def causal_chip(text: str, label: Any, tip: str = "", doubt: Any = None) -> Any:
 
 
 # which chips are worth the space: the faults first, the quiet ones last
-_CHIP_ORDER = {"spurious": 0, "reversed": 1, "masquerade": 2, "grounded": 3, "indirect": 4,
-               "independent": 5}
+_CHIP_ORDER = {"spurious": 0, "reversed": 1, "masquerade": 2, "kept": 3, "grounded": 4,
+               "indirect": 5, "independent": 6}
 
 
 def causal_chips(chips: Any, column: bool = False) -> list:
@@ -1373,8 +1407,10 @@ def causal_chips(chips: Any, column: bool = False) -> list:
             text = f"#{c.get('index')} {c.get('target')}"
             tip = f"try #{c.get('index')}: {c.get('target')} {c.get('kind') or ''}".strip()
         way = action_way_words({"action_way": c.get("way")})
-        items.append((text, str(c["label"]), tip + ("  |  " + way if way else ""),
-                      c.get("doubt")))
+        held = (f"its advice stands under {c.get('held_by')} now"
+                if isinstance(c.get("held_by"), str) and c.get("held_by") else "")
+        items.append((text, str(c["label"]),
+                      "  |  ".join(x for x in (tip, held, way) if x), c.get("doubt")))
     if not items:
         return []
     items.sort(key=lambda x: _CHIP_ORDER.get(x[1], 9))        # stable: tries stay in order
@@ -1931,7 +1967,7 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
             else:
                 kids = [html.Span(other_word(c) if spilled else short, className="iv-cell-word",
                                   **{"data-spill": spilled}, style={"color": "#94a3b8"})]
-            kids = list(kids) + cell_ground(c) + uncertain_pair(c)
+            kids = list(kids) + held_line(c) + cell_ground(c) + uncertain_pair(c)
             if c.get("mixup"):
                 kids = list(kids) + [html.Div(
                     "possible name mix-up", className="iv-mixup", title=MIXUP_TIP,
@@ -2974,6 +3010,7 @@ def hand_filled_note(base_dir: Any) -> list:
 # THE CARD OF THE RECOMMENDATIONS TABLE: its gist in big letters, above the
 # table (Sunny, 2026-12-02). Counted on the table's own words and chips.
 GIST_COL = {"grounded": "#16a34a", "reversed": "#86198f", "masquerade": "#b45309",
+            "kept": "#0f766e",
             "spurious": "#b91c1c", "mover": "#1d4ed8", "none": "#94a3b8"}
 
 
@@ -3004,6 +3041,13 @@ def gist_sentence(g: Any) -> str:
             + (f" ({_ranks(g.get('grounded'))})" if k else "") + "."]
     if count("reversed"):
         bits.append(f"{count('reversed')} reacted the wrong way ({_ranks(g.get('reversed'))}).")
+    if count("kept"):
+        held = [h for h in (g.get("held_by") if isinstance(g.get("held_by"), list) else [])
+                if isinstance(h, dict) and h.get("hazard")]
+        bits.append(f"{count('kept')} kept {'its' if count('kept') == 1 else 'their'} advice "
+                    f"under another hazard ({_ranks(g.get('kept'))})"
+                    + (": deal with " + ", ".join(str(h["hazard"]) for h in held[:3]) + " next"
+                       if held else "") + ".")
     if count("masquerade"):
         bits.append(f"{count('masquerade')} did not move when a thing "
                     f"{'it names' if count('masquerade') == 1 else 'they name'} was changed "
@@ -3048,6 +3092,10 @@ def rec_card(tbl: Any) -> list:
         tile("reversed", "reversed", n, GIST_COL["reversed"],
              "recommendations that, in some try about them, reacted the wrong way: the thing "
              "they name was made safer and they escalated"),
+        tile("kept under another hazard", "kept", n, GIST_COL["kept"],
+             "recommendations whose own hazard was dealt with while the same advice for the "
+             "same target stands under another hazard: they do not rest on the named cause "
+             "alone"),
         tile("masquerade", "masquerade", n, GIST_COL["masquerade"],
              "recommendations that, in some try about them, did not move: the stated reason "
              "was changed and nothing followed"),
@@ -3068,6 +3116,15 @@ def rec_card(tbl: Any) -> list:
             extra=[html.Div((f"try #{m.get('index')} {m.get('kind') or ''} \u00b7 "
                              + _ranks(m.get("ranks"))) if words else "\u2013",
                             style={"fontSize": "10.5px", "color": "#64748b"})]))
+    held = [h for h in (g.get("held_by") if isinstance(g.get("held_by"), list) else [])
+            if isinstance(h, dict) and h.get("hazard")]
+    tiles.append(_tile(
+        "still held by", " \u00b7 ".join(str(h["hazard"]) for h in held[:3]) or "nothing",
+        GIST_COL["kept"] if held else GIST_COL["none"],
+        "the hazards that hold advice whose own cause was dealt with: the next things to deal "
+        "with, in the model's own words", "iv-gist-held",
+        extra=[html.Div("; ".join(f"{h['hazard']}: {_ranks(h.get('ranks'))}" for h in held)
+                        or "\u2013", style={"fontSize": "10.5px", "color": "#64748b"})]))
     said = gist_sentence(g)
     return [html.Div(
         [html.Div(tiles, className="iv-gist-tiles",
