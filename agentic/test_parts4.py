@@ -2072,3 +2072,43 @@ def test_between_the_two_lines_both_actions_must_be_done_to_the_shared_target(mo
     assert not g._names("Move the fireperson_1 away.", "person_1")
     for bad in ((None, "person_1"), ("x", None), ("x", ""), (3, 4)):
         assert g._names(*bad) is False
+
+
+def test_a_try_on_a_hazard_is_also_about_the_recommendations_that_protect_it(monkeypatch):
+    """A, ui_fd80b4f9, the house_2 try (2026-12-02): two houses burn. "Hose
+    line on house_1" protects house_2 from the spread. The fire in house_2
+    was put out, the recommendation eased, and it read "unrelated" and
+    SPURIOUS: the table only looked at the target end when the tried thing
+    was a victim. A burning house is a hazard AND a target."""
+    from agentic import action4, grounding4 as g
+    objs = [{"object_id": "house_1", "label": "house", "state": "burning"},
+            {"object_id": "house_2", "label": "house", "state": "burning"},
+            {"object_id": "car_1", "label": "car", "state": "stationary"}]
+    was5, was4 = "Deploy a hose line to knock down the fire in house_1.", "Relocate car_1 off the road."
+    b = {"detected_objects": objs, "threats": [{"object_id": "house_1"}, {"object_id": "house_2"}],
+         "at_risk": [{"object_id": "car_1"}],
+         "recommendations": [
+             _soon(_rec(1, was5, "house_1", ["house_2"], "may_spread_to"), "now", "large"),
+             _soon(_rec(2, was4, "house_1", ["car_1"]), "minutes", "small"),
+             _soon(_rec(3, "Knock down the fire in house_2.", "house_2", ["car_1"]), "minutes", "large")]}
+    now5 = "Set a defensive water line and cool house_2."
+    a = {"detected_objects": [objs[0], {**objs[1], "state": "intact"}, objs[2]],
+         "threats": [{"object_id": "house_1"}], "at_risk": [{"object_id": "car_1"}],
+         "recommendations": [
+             _soon(_rec(1, now5, "house_1", ["house_2"], "may_spread_to"), "minutes", "large"),
+             _soon(_rec(2, was4, "house_1", ["car_1"]), "minutes", "small")]}
+    monkeypatch.setattr(g, "action_shift", lambda x, y: 0.0 if x == y else 0.29)
+    judged = {action4.key(was5, now5): {"ab": "A", "ba": "B"}}            # the judge: weaker, both orders
+    t = g.table(b, [({**_one("house_2"), "index": 1}, a)], judged)
+    five, four, six = (r["cells"][0] for r in t["rows"])
+    # it names house_2 at its other end: the try was about it, and it eased
+    assert (five["named_removed"], five["named_as"], five["link"]) == (True, "target", "named")
+    assert five["causal"] == "grounded" and "ground" in five and "response" not in five
+    assert t["rows"][0]["ground"]["of"] == 1
+    # the one that names house_2 as its hazard: as before
+    assert six["named_removed"] is True and "named_as" not in six and six["causal"] == "grounded"
+    # the one that names it at neither end is still not about it
+    assert four["named_removed"] is False and four["causal"] == "independent"
+    assert [c["link"] for c in t["columns"][0]["chips"]] == ["named", "unlinked", "named"]
+    # no longer counted as an unrelated recommendation that moved
+    assert t["rows"][0]["stability"]["of"] == 0

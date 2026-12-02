@@ -1503,7 +1503,11 @@ def test_advice_recorded_with_another_target_is_kept_not_dropped():
     t = g.table(before, [({"index": 1, "target": "fire_1"}, after)])
     by = {r["rank"]: r for r in t["rows"]}
     assert by[1]["cells"][0]["state"] == "gone" and by[1]["verdict"] == "grounded"
-    assert by[2]["cells"][0]["state"] == "changed" and by[2]["verdict"] == "untested"
+    # "contain spill_1 away from fire_1" PROTECTS fire_1 (the spill may spread to it): the
+    # try that took the fire out is about it too, at its other end (2026-12-02). Its older
+    # word is "masquerade" (it names what was removed and is still there), no longer "untested"
+    assert by[2]["cells"][0]["state"] == "changed" and by[2]["verdict"] == "masquerade"
+    assert by[2]["cells"][0]["named_as"] == "target" and "named_as" not in by[5]["cells"][0]
     assert by[5]["cells"][0]["state"] == "changed" and by[5]["verdict"] == "untested"
     assert by[5]["cells"][0]["after"]["action"] == "Isolate the leak at tanker_1."
     assert by[2]["cells"][0]["after"]["action"] == "Contain spill_1 with booms."   # same action
@@ -1514,7 +1518,7 @@ def test_advice_recorded_with_another_target_is_kept_not_dropped():
     cells = {_flat(r).split()[0]: _flat(_by_class(r, "iv-cell")) for r in _by_class(comp, "iv-row")}
     assert cells["#5"] == "0.50 moved action urgency not measured"     # "rank 5 -> 3" is in its hover
     # (two recommendations of the edited run fit it equally: the ceiling is said, 2026-11-30)
-    assert cells["#2"] == "0.35 moved action urgency not measured up to 0.42"
+    assert cells["#2"] == "0.35 adjusted action urgency not measured up to 0.42"   # the try was about it (it protects what was removed): "adjusted", not "moved"
 
 
 def test_gone_spurious_and_target_removed_still_exist_when_the_hazard_has_no_advice_left():

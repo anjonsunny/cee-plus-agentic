@@ -1720,6 +1720,17 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
         unsure = {str(x) for x in (after.get("unsure") or []) if isinstance(x, str)}
         for i, c in enumerate(col_cells):
             t_i, _e_i, aff_i = _quad(base[i])
+            # NAMED AT ITS OTHER END. A try on a HAZARD is also about every
+            # recommendation that PROTECTS that thing. A, ui_fd80b4f9: the
+            # fire in house_2 was put out; "hose line on house_1 ... [so it
+            # does not spread to] house_2" names house_2 as what it protects,
+            # and read "unrelated" and spurious when it eased. Until
+            # 2026-12-02 the target end was only looked at when the tried
+            # thing was a victim; a burning house is a hazard AND a target.
+            if not c.get("named_removed") and c.get("state") in (GONE, STAYS, CHANGED) \
+                    and set(aff_i) & (set(rset) | set(tried) | set(also)):
+                c["named_removed"] = True
+                c["named_as"] = "target"
             c["unsure"] = sorted(({t_i} | set(aff_i)) & unsure)
             c["dealt"] = one.get("kind") == "dealt with"
             if is_victim:
