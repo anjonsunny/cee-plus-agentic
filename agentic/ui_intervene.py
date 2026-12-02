@@ -2928,8 +2928,8 @@ def result_parts(base_dir: Path | None, runs_dir: Path | None,
                            + removed_words(tbl["columns"]),
                            style={"fontWeight": "400", "color": "#64748b"})],
                 # one of the two main panels: open to start, one click to fold
-                rec_card(tbl) + table_component(tbl, runs_dir), open_=True,
-                cls="by-recommendation"))
+                hand_filled_note(base_dir) + rec_card(tbl) + table_component(tbl, runs_dir),
+                open_=True, cls="by-recommendation"))
         except Exception as exc:                # never lose the try lines to a bad card
             top.append(html.Div(f"the card could not be built: {exc}",
                                 className="ticket-empty"))
@@ -2941,6 +2941,34 @@ def result_parts(base_dir: Path | None, runs_dir: Path | None,
         bottom.append(_fold(f"the tries · {n}", rest, cls="tries"))
         return top + running, bottom
     return rest + running, []
+
+
+HAND_FILLED_TIP = ("this run is a ported copy of an older one that had no 'how soon' and no "
+                   "'size'. They were written in afterwards by someone who is not the model, so "
+                   "that tries have something to compare with. A change in urgency read against "
+                   "them is the gap between two authors, not the effect of the edit")
+
+
+def hand_filled_note(base_dir: Any) -> list:
+    """A line above the recommendations table when the before run's urgency
+    is not the model's own. [] for every other run."""
+    try:
+        from agentic import port4
+        note = port4.ported_from(base_dir)
+    except Exception:
+        return []
+    filled = note.get("filled_by_hand")
+    if not isinstance(filled, dict) or not filled:
+        return []
+    by = str(note.get("filled_by") or "hand")
+    return [html.Div(
+        f"urgency of the before run was filled in by {by}, not by the model "
+        f"({len(filled)} recommendation{'s' if len(filled) != 1 else ''}): read urgency here "
+        "as a test of the table, not as a finding",
+        className="iv-hand-filled", title=HAND_FILLED_TIP,
+        style={"fontSize": "11.5px", "fontWeight": "700", "color": "#92400e",
+               "background": "#fef3c7", "border": "1px solid #fcd34d", "borderRadius": "6px",
+               "padding": "4px 8px", "margin": "2px 0 8px"})]
 
 
 # THE CARD OF THE RECOMMENDATIONS TABLE: its gist in big letters, above the

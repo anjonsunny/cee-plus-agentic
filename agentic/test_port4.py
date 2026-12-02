@@ -160,3 +160,60 @@ def test_a_ported_run_is_a_before_run_like_any_other(tmp_path):
     assert r["run_id"] == "ui_bbbb2222"
     assert {o["object_id"] for o in r["detected_objects"]} >= {"person_2", "person_3", "house_1"}
     assert not any(o["object_id"].startswith(("man_", "woman_", "boy_")) for o in r["detected_objects"])
+
+
+def test_urgency_can_be_filled_in_by_hand_on_a_port_only_and_it_is_recorded(tmp_path):
+    """Sunny, 2026-12-02: "you could do your own urgency from the image and
+    caption... I want to see if the mechanics are working in tries"."""
+    src = _old_run(tmp_path)
+    # never on a run the model made
+    with pytest.raises(port4.PortError, match="never edited"):
+        port4.fill_by_hand(src, {1: {"how_soon": "now", "size": "large"}})
+    assert "how_soon" not in json.loads((src / "stage4.json").read_text())[
+        "recommendations"][0]["structured_reasoning"]
+    new = port4.port(src, "ui_bbbb2222")
+    note = port4.fill_by_hand(new, {1: {"how_soon": "now", "size": "large"}}, by="Claude")
+    sr = json.loads((new / "stage4.json").read_text())["recommendations"][0]["structured_reasoning"]
+    assert (sr["how_soon"], sr["size"]) == ("now", "large")
+    assert note["filled_by_hand"] == {"1": {"how_soon": "now", "size": "large"}}
+    assert note["filled_by"] == "Claude" and note["missing"] == []
+    assert port4.ported_from(new)["filled_by_hand"] == note["filled_by_hand"]
+    # what is already there is never overwritten, by hand or twice
+    again = port4.fill_by_hand(new, {"1": {"how_soon": "later", "size": "small"}})
+    sr = json.loads((new / "stage4.json").read_text())["recommendations"][0]["structured_reasoning"]
+    assert (sr["how_soon"], sr["size"]) == ("now", "large")
+    assert again["filled_by_hand"] == {"1": {"how_soon": "now", "size": "large"}}
+    # the model's own value stays, and only the empty field is written
+    full = port4.port(_old_run(tmp_path, "ui_cccc3333", with_urgency=True), "ui_dddd4444")
+    assert "filled_by_hand" not in port4.fill_by_hand(full, {1: {"how_soon": "later"}})
+
+
+def test_filling_by_hand_takes_only_the_words_the_pipeline_uses(tmp_path):
+    new = port4.port(_old_run(tmp_path), "ui_bbbb2222")
+    for bad in (None, "x", 3, [], {}, {1: None}, {1: "now"}, {1: {"how_soon": "soon", "size": 3}},
+                {2: {"how_soon": "now"}}, {1: {"how_soon": None, "size": ["large"]}}):
+        assert "filled_by_hand" not in port4.fill_by_hand(new, bad)
+    sr = json.loads((new / "stage4.json").read_text())["recommendations"][0]["structured_reasoning"]
+    assert "how_soon" not in sr and "size" not in sr
+    # one good field of two is written, the other left empty (and still named as missing)
+    note = port4.fill_by_hand(new, {1: {"how_soon": "minutes", "size": "huge"}})
+    assert note["filled_by_hand"] == {"1": {"how_soon": "minutes"}} and note["missing"] == ["size"]
+    (new / "stage4.json").write_text("{broken")
+    with pytest.raises(port4.PortError, match="cannot be read"):
+        port4.fill_by_hand(new, {1: {"how_soon": "now"}})
+
+
+def test_the_screen_says_when_the_before_urgency_is_not_the_models(tmp_path):
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _flat
+    src = _old_run(tmp_path)
+    new = port4.port(src, "ui_bbbb2222")
+    assert ui_iv.hand_filled_note(new) == [] and ui_iv.hand_filled_note(src) == []
+    port4.fill_by_hand(new, {1: {"how_soon": "now", "size": "large"}}, by="Claude")
+    (line,) = ui_iv.hand_filled_note(new)
+    assert _flat(line) == ("urgency of the before run was filled in by Claude, not by the model "
+                           "(1 recommendation): read urgency here as a test of the table, not as "
+                           "a finding")
+    assert "gap between two authors" in line.title
+    for bad in (None, "x", 3, tmp_path / "nope"):
+        assert ui_iv.hand_filled_note(bad) == []

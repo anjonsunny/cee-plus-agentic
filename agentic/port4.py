@@ -177,6 +177,60 @@ def port(run_dir: Any, new_name: str | None = None) -> Path:
     return new
 
 
+HOW_SOON, SIZE = ("now", "minutes", "later"), ("small", "medium", "large")
+
+
+def fill_by_hand(run_dir: Any, values: Any, by: str = "hand") -> dict:
+    """Write "how soon" and "size" into the recommendations of a PORTED run
+    that has none, from someone who is NOT the model (Sunny, 2026-12-02: "you
+    could do your own urgency from the image and caption... I don't care if
+    it's your words against model, because I want to see if the mechanics
+    are working in tries").
+
+    `values`: {rank: {"how_soon": now | minutes | later, "size": small |
+    medium | large}}. Only a ported run is ever touched (a run the model
+    made is never edited), only fields the model left empty are written,
+    and the port note records every value and who gave it, so the screen
+    can say the urgency of this run is not the model's. Returns the note.
+
+    WHAT IT IS GOOD FOR: seeing the table work on more scenes. A change in
+    urgency read against these values is the gap between two authors, not
+    the effect of the edit. It is not a finding."""
+    d = Path(run_dir)
+    note = ported_from(d)
+    if not note.get("from"):
+        raise PortError(f"{d.name}: not a ported run; a run the model made is never edited")
+    s4 = _load(d / "stage4.json")
+    recs = s4.get("recommendations") if isinstance(s4, dict) else None
+    if not isinstance(recs, list):
+        raise PortError(f"{d.name}: its recommendations cannot be read")
+    vals = values if isinstance(values, dict) else {}
+    done: dict[str, dict] = dict(note.get("filled_by_hand") or {}) \
+        if isinstance(note.get("filled_by_hand"), dict) else {}
+    for r in recs:
+        if not isinstance(r, dict):
+            continue
+        v = vals.get(r.get("rank"), vals.get(str(r.get("rank"))))
+        if not isinstance(v, dict):
+            continue
+        sr = r.get("structured_reasoning")
+        if not isinstance(sr, dict):
+            continue
+        wrote = {}
+        for key, allowed in (("how_soon", HOW_SOON), ("size", SIZE)):
+            if v.get(key) in allowed and not sr.get(key):
+                sr[key] = v[key]
+                wrote[key] = v[key]
+        if wrote:
+            done[str(r.get("rank"))] = {**done.get(str(r.get("rank")), {}), **wrote}
+    if done:
+        (d / "stage4.json").write_text(json.dumps(s4, indent=1))
+        note = {**note, "filled_by_hand": done, "filled_by": by,
+                "missing": missing_fields(s4)}
+        (d / MARK).write_text(json.dumps(note, indent=1))
+    return note
+
+
 def ported_from(run_dir: Any) -> dict:
     """The port note of a run folder; {} for a run that is not a port."""
     got = _load(Path(run_dir) / MARK) if run_dir else None
