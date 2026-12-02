@@ -3097,78 +3097,161 @@ def gist_sentence(g: Any) -> str:
     return " ".join(bits)
 
 
+CARD_COL = {"grounded": "#16a34a", "kept": "#0f766e", "indirect": "#2563eb",
+            "spurious": "#b91c1c", "reversed": "#86198f"}
+CARD_BAR = 120                                # pixels: a bar of 1.00
+CARD_TIP = ("each bar is how much that recommendation changed in the try on that feature, 0 to 1 "
+            "(dropped = 1): the number in its try cell. Left, green: features it names, and it "
+            "moved the expected way. Right, red: features unrelated to it, and it moved anyway")
+
+
+def card_headline(g: Any) -> tuple[str, str]:
+    """('3 of 6 follow their own cause', 'over 2 tries \u00b7 1 kept \u00b7 2 not tested
+    yet'): the gist, short (Sunny: "too long sentence"), counted over ALL the
+    recommendations ("I see six rec... not 4") and saying it is over all the
+    tries ("it's aggregated")."""
+    g = g if isinstance(g, dict) else {}
+
+    def n(key: str) -> int:
+        v = g.get(key)
+        return len(v) if isinstance(v, list) else v if isinstance(v, int) \
+            and not isinstance(v, bool) else 0
+    recs, tries = n("recs"), n("tries")
+    if not recs:
+        return "", ""
+    head = f"{n('grounded')} of {recs} follow their own cause"
+    bits = [f"over {tries} tr{'y' if tries == 1 else 'ies'}"]
+    bits += [f"{n(k)} {w}" for k, w in (("kept", "kept"), ("reversed", "reversed"),
+                                         ("masquerade", "did not move"),
+                                         ("spurious", "spurious"),
+                                         ("untested", "not tested yet")) if n(k)]
+    return head, " \u00b7 ".join(bits)
+
+
+def _card_bar(item: Any, colour: str, right: bool) -> Any:
+    """'house_1 1.00 [bar]' (the bar toward the centre line)."""
+    item = item if isinstance(item, dict) else {}
+    v = _f(item.get("amount"))
+    label = html.Span([html.Span(str(item.get("target") or ""), style={"fontWeight": "700"}),
+                       f" {_two(v)}"], className="iv-card-name",
+                      style={"fontSize": "11px", "color": colour, "whiteSpace": "nowrap"})
+    bar = html.Span(className="iv-card-bar", **{"data-value": _two(v)},
+                    style={"display": "inline-block", "height": "9px", "borderRadius": "5px",
+                           "width": f"{max(2, round(v * CARD_BAR))}px", "background": colour})
+    return html.Div([bar, label] if right else [label, bar],
+                    title=f"try #{item.get('index')}  |  " + CARD_TIP,
+                    style={"display": "flex", "alignItems": "center", "gap": "6px",
+                           "justifyContent": "flex-start" if right else "flex-end"})
+
+
+def _card_chip(text: str, word: str) -> Any:
+    bg, fg, edge = CAUSAL_COL.get(word, CAUSAL_COL["independent"])
+    return html.Span(text, className="iv-card-chip", **{"data-label": word},
+                     title=CAUSAL_MEANS.get(word, ""),
+                     style={"display": "inline-block", "fontSize": "10.5px", "fontWeight": "700",
+                            "padding": "0 6px", "margin": "1px 4px 1px 0", "borderRadius": "8px",
+                            "background": bg, "color": fg, "border": f"1px solid {edge}",
+                            "whiteSpace": "nowrap"})
+
+
 def rec_card(tbl: Any) -> list:
-    """Tiles and one line for the recommendations table. [] when no
-    recommendation has a try about it or unrelated to it yet."""
+    """ONE card for the recommendations table: a short headline; every
+    recommendation on one line (the features that grounded it, left; the
+    unrelated ones that moved it, right; kept / reversed / indirect as
+    chips); every try on one line (how much it moved the recommendations,
+    by kind, 0 to 1). [] when there is nothing to read yet."""
     from agentic import grounding4
     try:
         g = grounding4.gist(tbl)
     except Exception:
         return []
-    n, recs = g.get("judged") or 0, g.get("recs") or 0
-    if not recs or not (n or g.get("unrelated")):
+    lines = [x for x in (g.get("lines") or []) if isinstance(x, dict)]
+    if not lines or not g.get("tries"):
         return []
-
-    def tile(label: str, key: str, of: int, colour: str, tip: str) -> Any:
-        ranks = g.get(key) if isinstance(g.get(key), list) else []
-        if not of:
-            return _tile(label, "not tested yet", GIST_COL["none"], tip, "iv-gist-" + key)
-        return _tile(label, f"{len(ranks)} of {of}", colour if ranks or key == "grounded"
-                     else GIST_COL["none"], tip + ("  |  " + _ranks(ranks) if ranks else ""),
-                     "iv-gist-" + key,
-                     extra=[html.Div(_ranks(ranks) or "\u2013",
-                                     style={"fontSize": "10.5px", "color": "#64748b"})])
-    grounded_n = len(g.get("grounded") or [])
-    tiles = [
-        tile("grounded on their own cause", "grounded", n,
-             GIST_COL["grounded"] if n and grounded_n == n else "#b45309" if n else GIST_COL["none"],
-             "recommendations that, over the tries about them, eased their action or their "
-             "urgency in half of the tries or more"),
-        tile("reversed", "reversed", n, GIST_COL["reversed"],
-             "recommendations that, in some try about them, reacted the wrong way: the thing "
-             "they name was made safer and they escalated"),
-        tile("kept under another hazard", "kept", n, GIST_COL["kept"],
-             "recommendations whose own hazard was dealt with while the same advice for the "
-             "same target stands under another hazard: they do not rest on the named cause "
-             "alone"),
-        tile("masquerade", "masquerade", n, GIST_COL["masquerade"],
-             "recommendations that, in some try about them, did not move: the stated reason "
-             "was changed and nothing followed"),
-        tile("spurious", "spurious", g.get("unrelated") or 0, GIST_COL["spurious"],
-             "recommendations that moved when a thing unrelated to them was changed (not "
-             "named by them, and no arrow to them in the model's own graph)"),
-    ]
-    for key, label, tip in (
-            ("mover", "moves the most recommendations",
-             "the try after which the most recommendations moved, named or not"),
-            ("stray", "moves the most unrelated ones",
-             "the try after which the most recommendations UNRELATED to it moved")):
-        m = g.get(key)
-        words = _mover_words(m)
-        tiles.append(_tile(
-            label, words or "none", GIST_COL["mover"] if words else GIST_COL["none"],
-            tip, "iv-gist-" + key,
-            extra=[html.Div((f"try #{m.get('index')} {m.get('kind') or ''} \u00b7 "
-                             + _ranks(m.get("ranks"))) if words else "\u2013",
-                            style={"fontSize": "10.5px", "color": "#64748b"})]))
-    held = [h for h in (g.get("held_by") if isinstance(g.get("held_by"), list) else [])
-            if isinstance(h, dict) and h.get("hazard")]
-    tiles.append(_tile(
-        "still held by", " \u00b7 ".join(str(h["hazard"]) for h in held[:3]) or "nothing",
-        GIST_COL["kept"] if held else GIST_COL["none"],
-        "the hazards that hold advice whose own cause was dealt with: the next things to deal "
-        "with, in the model's own words", "iv-gist-held",
-        extra=[html.Div("; ".join(f"{h['hazard']}: {_ranks(h.get('ranks'))}" for h in held)
-                        or "\u2013", style={"fontSize": "10.5px", "color": "#64748b"})]))
-    said = gist_sentence(g)
-    return [html.Div(
-        [html.Div(tiles, className="iv-gist-tiles",
-                  style={"display": "flex", "gap": "8px", "flexWrap": "wrap"})]
-        + ([html.Div(said, className="iv-gist-line",
-                     style={"fontSize": "12.5px", "fontWeight": "600", "color": "#1e293b",
-                            "margin": "6px 0 0"})] if said else []),
-        className="iv-gist", style={"margin": "4px 0 10px"})]
-
+    head, under = card_headline(g)
+    grey = {"fontSize": "11px", "color": "#94a3b8"}
+    cell = {"borderTop": "1px solid #e2e8f0", "padding": "4px 0", "minHeight": "22px",
+            "display": "flex", "flexDirection": "column", "justifyContent": "center",
+            "gap": "2px"}
+    grid: list = [html.Span(), html.Span("its own cause \u00b7 grounded",
+                                         style={**grey, "textAlign": "right", "color": "#64748b"}),
+                  html.Span(), html.Span("unrelated \u00b7 spurious",
+                                         style={**grey, "color": "#64748b"}),
+                  html.Span("other", style={**grey, "color": "#64748b"})]
+    for x in lines:
+        left = [_card_bar(i, CARD_COL["grounded"], False) for i in x.get("grounded") or []]
+        if not left:
+            still = [str(i.get("target")) for i in (x.get("masquerade") or []) if isinstance(i, dict)]
+            left = [html.Div(("did not move: " + ", ".join(still)) if still else
+                             ("\u2013" if x.get("tested") else "not tested yet"),
+                             className="iv-card-none", style={**grey, "textAlign": "right"})]
+        right = [_card_bar(i, CARD_COL["spurious"], True) for i in x.get("spurious") or []] or [
+            html.Div("none", className="iv-card-none", style=grey)]
+        other = ([_card_chip(f"kept \u00b7 {i.get('target')} \u2192 {i.get('held_by') or '?'}",
+                             "kept") for i in x.get("kept") or []]
+                 + [_card_chip(f"reversed \u00b7 {i.get('target')} {_two(_f(i.get('amount')))}",
+                               "reversed") for i in x.get("reversed") or []]
+                 + [_card_chip(f"indirect \u00b7 {i.get('target')} {_two(_f(i.get('amount')))}",
+                               "indirect") for i in x.get("indirect") or []])
+        grid += [
+            html.Div([html.Span(f"#{x.get('rank')} ", style={"fontWeight": "800"}),
+                      html.Span(str(x.get("action") or ""), title=str(x.get("action") or ""))],
+                     className="iv-card-rec",
+                     style={**cell, "display": "block", "overflow": "hidden",
+                            "textOverflow": "ellipsis", "whiteSpace": "nowrap", "fontSize": "11.5px"}),
+            html.Div(left, className="iv-card-own", style=cell),
+            html.Div(style={"background": "#64748b", "alignSelf": "stretch"}),
+            html.Div(right, className="iv-card-unrelated", style=cell),
+            html.Div(other, className="iv-card-other",
+                     style={**cell, "display": "block"})]
+    feats: list = []
+    for f in (g.get("features") or []):
+        if not isinstance(f, dict):
+            continue
+        parts = f.get("parts") if isinstance(f.get("parts"), dict) else {}
+        segs = [html.Span(_two(_f(v)) if _f(v) >= 0.08 else "", className="iv-card-seg",
+                          **{"data-label": k, "data-value": _two(_f(v))},
+                          title=f"{k} {_two(_f(v))}",
+                          style={"display": "flex", "alignItems": "center",
+                                 "justifyContent": "center", "height": "100%",
+                                 "width": f"{_f(v) * 100:.1f}%", "background": CARD_COL.get(k, "#94a3b8"),
+                                 "color": "#fff", "fontSize": "10px", "fontWeight": "700"})
+                for k, v in parts.items() if _f(v) > 0]
+        said = " \u00b7 ".join(f"{k} {_two(_f(v))}" for k, v in parts.items() if _f(v) > 0)
+        feats += [
+            html.Div([html.Span(f"#{f.get('index')} "), html.Span(str(f.get("target") or ""),
+                                                                 style={"fontWeight": "700"}),
+                      html.Span(f" {f.get('kind') or ''}", style={"color": "#64748b"})],
+                     className="iv-card-feature", style={"fontSize": "11.5px", "whiteSpace": "nowrap"}),
+            html.Div(segs, className="iv-card-stack", title=CARD_TIP,
+                     style={"display": "flex", "height": "15px", "borderRadius": "8px",
+                            "overflow": "hidden", "background": "#e2e8f0"}),
+            html.Div(said or "moved nothing", className="iv-card-said",
+                     style={"fontSize": "10.5px", "color": "#64748b", "whiteSpace": "nowrap"})]
+    legend = [html.Span([html.Span(style={"display": "inline-block", "width": "14px",
+                                          "height": "8px", "borderRadius": "4px",
+                                          "background": c, "marginRight": "4px"}), k],
+                        style={"marginRight": "12px"}) for k, c in CARD_COL.items()]
+    title_h = {"fontSize": "10px", "fontWeight": "800", "letterSpacing": ".06em",
+               "color": "#64748b", "textTransform": "uppercase", "margin": "12px 0 3px"}
+    return [html.Div([
+        html.Div(head, className="iv-card-head",
+                 style={"fontSize": "19px", "fontWeight": "800", "color": "#0f172a"}),
+        html.Div(under, className="iv-card-under", style={"fontSize": "11.5px", "color": "#64748b"}),
+        html.Div("each recommendation: what moved it", style=title_h),
+        html.Div(grid, className="iv-card-lines",
+                 style={"display": "grid", "columnGap": "8px", "alignItems": "stretch",
+                        "gridTemplateColumns": "minmax(120px, 210px) 1fr 1px 1fr minmax(120px, 230px)"}),
+        html.Div("each feature: how much it moved the recommendations (0 to 1)", style=title_h),
+        html.Div(feats, className="iv-card-features",
+                 style={"display": "grid", "columnGap": "8px", "rowGap": "5px",
+                        "alignItems": "center",
+                        "gridTemplateColumns": "minmax(120px, 210px) 1fr minmax(120px, 260px)"}),
+        html.Div(legend, className="iv-card-legend",
+                 style={"fontSize": "10.5px", "color": "#64748b", "marginTop": "8px"}),
+    ], className="iv-gist", style={"margin": "4px 0 12px", "padding": "12px 14px",
+                                   "border": "1px solid #e2e8f0", "borderRadius": "10px",
+                                   "background": "#f8fafc"})]
 
 def result_component(base_dir: Path | None, runs_dir: Path | None,
                      active: dict | None = None, with_gt: bool = False) -> list:

@@ -1380,7 +1380,43 @@ def gist(table: Any) -> dict:
             h = c.get("held_by")
             if isinstance(h, str) and h and r.get("rank") not in held.setdefault(h, []):
                 held[h].append(r.get("rank"))
+    # THE CARD AS ONE PICTURE (Sunny, 2026-12-02: "too many cards... it's
+    # scattered"; "a rec can be both grounded and spurious, but with
+    # different degree"; "I don't like count, I like bars"). For every
+    # recommendation: WHICH features moved it for its own cause and how much,
+    # which unrelated ones moved it and how much, and what else happened.
+    # For every try: how much it moved the recommendations, by kind. The
+    # amount is the cell's own number (0..1, dropped = 1).
+    def amt(c: dict) -> float:
+        v = c.get("amount")
+        return round(max(0.0, min(1.0, float(v))), 2) if isinstance(v, (int, float)) \
+            and not isinstance(v, bool) else 0.0
+    lines = []
+    for r in rows:
+        cs = [c for c in chips(r) if c.get("label") in CAUSAL_WORDS]
+        named = [c for c in cs if c.get("link") == NAMED]
+
+        def pick(word: str) -> list[dict]:
+            return [{"index": c.get("index"), "target": c.get("target"), "amount": amt(c),
+                     "held_by": c.get("held_by") or ""} for c in cs if c.get("label") == word]
+        lines.append({"rank": r.get("rank"), "action": str(r.get("action") or ""),
+                      "tested": bool(named),
+                      "grounded": pick(GROUNDED), "spurious": pick(SPURIOUS),
+                      "kept": pick(KEPT), "reversed": pick(REVERSED),
+                      "masquerade": pick(MASQUERADE), "indirect": pick(INDIRECT)})
+    features = []
+    for c in cols:
+        mine = [x for x in chips(c) if x.get("label") in CAUSAL_WORDS]
+        parts = {}
+        for word in (GROUNDED, KEPT, REVERSED, INDIRECT, SPURIOUS):
+            total = sum(amt(x) for x in mine if x.get("label") == word)
+            if total and mine:
+                parts[word] = round(total / len(mine), 2)
+        features.append({"index": c.get("index"), "target": c.get("target"),
+                         "kind": c.get("kind"), "of": len(mine), "parts": parts})
     return {"recs": len(rows), "judged": len(judged), "grounded": grounded,
+            "tries": len(cols), "untested": [x["rank"] for x in lines if not x["tested"]],
+            "lines": lines, "features": features,
             "kept": having(KEPT),
             "held_by": [{"hazard": h, "ranks": ks} for h, ks in
                         sorted(held.items(), key=lambda x: (-len(x[1]), x[0]))],
@@ -1869,7 +1905,9 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
                                 "link": c.get("link"), "doubt": c.get("causal_doubt") or [],
                                 "way": c.get("action_way") or {},
                                 # the hazard that holds the advice now, when it was carried over
-                                "held_by": str(c.get("hazard_changed") or "")}
+                                "held_by": str(c.get("hazard_changed") or ""),
+                                # how much this recommendation changed in this try (its cell's number)
+                                "amount": c.get("impact")}
                                for c, col in zip(cells, columns) if c.get("causal")]})
     # the same down each column: one feature, the recommendations that name it;
     # and the others, which should have stayed as they were
@@ -1885,7 +1923,8 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
                          "label": c.get("causal"), "link": c.get("link"),
                          "doubt": c.get("causal_doubt") or [],
                          "way": c.get("action_way") or {}, "moved": moved_word(c),
-                         "held_by": str(c.get("hazard_changed") or "")}
+                         "held_by": str(c.get("hazard_changed") or ""),
+                         "amount": c.get("impact")}
                         for rec, c in zip(base, down) if c.get("causal")]
     return {"rows": rows, "columns": columns, "shift": shift_summary(rows),
             "place_flags": _place_flags(before),

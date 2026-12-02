@@ -1263,7 +1263,7 @@ def test_the_table_labels_every_cell_and_reads_the_link_off_the_models_own_graph
     assert (cell["link"], cell["causal"]) == ("named", "grounded")
     assert row["chips"] == [{"index": 1, "target": "person_1", "kind": "dealt with",
                              "label": "grounded", "link": "named", "doubt": [], "way": {},
-                             "held_by": ""}]
+                             "held_by": "", "amount": row["cells"][0]["impact"]}]
     assert row["causal"]["named"] == {"of": 1, "action": 0.0, "eased": 0.5, "escalated": 0.0, "action_eased": 0.0, "action_escalated": 0.0, "action_plain": 0.0, "urgency_of": 1}
     # the other recommendation does not name the person and has no arrow from them
     other = tbl["rows"][0]
@@ -1876,58 +1876,141 @@ def test_the_gist_counts_on_the_words_and_chips_the_table_already_shows():
                                       "chips": [{"rank": 1, "moved": "unmoved", "link": "named"}]}]}
     assert g.gist(still)["mover"] is None and g.gist(still)["stray"] is None
     empty = {"recs": 0, "judged": 0, "grounded": [], "reversed": [], "masquerade": [],
-             "kept": [], "held_by": [],
+             "kept": [], "held_by": [], "tries": 0, "untested": [], "lines": [], "features": [],
              "spurious": [], "unrelated": 0, "mover": None, "stray": None}
     for bad in (None, "x", 3, [], {}, {"rows": None, "columns": "x"},
                 {"rows": [None, 3], "columns": [None, {"chips": "x"}, {"chips": [None, 3, {}]}]}):
-        assert g.gist(bad) == empty
+        got = g.gist(bad)
+        # (a malformed column is still a column: it is counted as a try that moved nothing)
+        assert {k: v for k, v in got.items() if k not in ("tries", "features")} == \
+            {k: v for k, v in empty.items() if k not in ("tries", "features")}
+        assert all(f["parts"] == {} for f in got["features"])
     odd = g.gist({"rows": [{"rank": 1, "ground": {"of": True}, "chips": "x"},
                            {"rank": 2, "ground": {"of": "2"}}, {"rank": 3, "ground": None}]})
     assert (odd["recs"], odd["judged"]) == (3, 0)
 
 
-def test_the_card_says_the_gist_in_tiles_and_one_line():
+def _card_table():
+    """Two tries on A's shape: house_1 dealt with, then house_2."""
+    def chip(index, target, label, link, amount, held=""):
+        return {"index": index, "target": target, "kind": "dealt with", "label": label,
+                "link": link, "amount": amount, "held_by": held}
+    rows = [
+        {"rank": 1, "action": "Move person_1 upwind.",
+         "ground": {"of": 1, "action_level": "non-grounded", "urgency_level": "non-grounded"},
+         "chips": [chip(1, "house_1", "kept", "named", 0.2, "house_2"),
+                   chip(2, "house_2", "independent", "linked", 0.0)]},
+        {"rank": 4, "action": "Relocate car_1.",
+         "ground": {"of": 1, "action_level": "grounded", "urgency_level": "grounded"},
+         "chips": [chip(1, "house_1", "grounded", "named", 1.0),
+                   chip(2, "house_2", "spurious", "unlinked", 0.36)]},
+        {"rank": 5, "action": "Hose line on house_1.",
+         "ground": {"of": 2, "action_level": "grounded", "urgency_level": "grounded"},
+         "chips": [chip(1, "house_1", "grounded", "named", 1.0),
+                   chip(2, "house_2", "grounded", "named", 0.48)]},
+        {"rank": 3, "action": "Perimeter and PPE.", "ground": {"of": 0},
+         "chips": [chip(1, "house_1", "indirect", "linked", 0.1),
+                   chip(2, "house_2", "indirect", "linked", 0.25)]},
+        {"rank": 7, "action": "Shore the wall.",
+         "ground": {"of": 1, "action_level": "non-grounded", "urgency_level": "non-grounded"},
+         "chips": [chip(1, "house_1", "masquerade", "named", 0.0),
+                   chip(2, "house_2", "reversed", "named", 0.3)]}]
+
+    def col(index, target):
+        return {"index": index, "target": target, "kind": "dealt with",
+                "chips": [{"rank": r["rank"], **c} for r in rows for c in r["chips"]
+                          if c["index"] == index]}
+    return {"rows": rows, "columns": [col(1, "house_1"), col(2, "house_2")]}
+
+
+def test_the_card_is_one_picture_a_line_per_recommendation_and_a_bar_per_feature():
+    """Sunny, 2026-12-02: "too many cards for rec table... it's scattered";
+    "a rec can be both grounded and spurious, but with different degree";
+    "I don't like count, I like bars... a number beside... from 0 to 1...
+    color coded to match rec table"; "no grounded features?" (every bar now
+    names its feature)."""
     from agentic import grounding4 as g, ui_intervene as ui_iv
     from agentic.test_ui_views import _by_class, _flat
-    (card,) = ui_iv.rec_card(_gist_table())
-    tiles = {t.className.split()[-1]: _flat(t) for t in _by_class(card, "iv-tile")}
-    assert tiles == {
-        "iv-gist-grounded": "grounded on their own cause 1 of 3 #3",
-        "iv-gist-reversed": "reversed 1 of 3 #2",
-        "iv-gist-masquerade": "masquerade 1 of 3 #1",
-        "iv-gist-kept": "kept under another hazard 0 of 3 \u2013",
-        "iv-gist-held": "still held by nothing \u2013",
-        "iv-gist-spurious": "spurious 2 of 4 #2, #3",
-        "iv-gist-mover": "moves the most recommendations person_1 · 3 of 4 try #1 dealt with · #1, #2, #3",
-        "iv-gist-stray": "moves the most unrelated ones rubble_1 · 1 of 2 try #2 dealt with · #2"}
-    assert _flat(_by_class(card, "iv-gist-line")[0]) == (
-        "1 of 3 recommendations follows its own cause (#3). 1 reacted the wrong way (#2). "
-        "1 did not move when a thing it names was changed (#1). "
-        "2 of 4 moved for an unrelated thing (#2, #3). person_1 moved the most: 3 of 4.")
-    # the plural, and none
+    tbl = _card_table()
+    gi = g.gist(tbl)
+    by = {x["rank"]: x for x in gi["lines"]}
+    # which features grounded it, which unrelated ones moved it, each with its amount
+    assert by[4]["grounded"] == [{"index": 1, "target": "house_1", "amount": 1.0, "held_by": ""}]
+    assert by[4]["spurious"] == [{"index": 2, "target": "house_2", "amount": 0.36, "held_by": ""}]
+    assert [(i["target"], i["amount"]) for i in by[5]["grounded"]] == [("house_1", 1.0), ("house_2", 0.48)]
+    assert by[1]["kept"][0]["held_by"] == "house_2" and by[1]["tested"] is True
+    assert by[3]["tested"] is False and gi["untested"] == [3] and gi["tries"] == 2
+    # a try: how much it moved the recommendations, by kind, averaged over all five
+    assert gi["features"][0] == {"index": 1, "target": "house_1", "kind": "dealt with", "of": 5,
+                                 "parts": {"grounded": 0.4, "kept": 0.04, "indirect": 0.02}}
+    assert gi["features"][1]["parts"] == {"grounded": 0.1, "reversed": 0.06, "indirect": 0.05,
+                                          "spurious": 0.07}
+    (card,) = ui_iv.rec_card(tbl)
+    # the headline: short, over ALL the recommendations, and it says it is over all the tries
+    assert _flat(_by_class(card, "iv-card-head")[0]) == "2 of 5 follow their own cause"
+    assert _flat(_by_class(card, "iv-card-under")[0]) == (
+        "over 2 tries \u00b7 1 kept \u00b7 1 reversed \u00b7 1 did not move \u00b7 1 spurious "
+        "\u00b7 1 not tested yet")
+    own = [_flat(x) for x in _by_class(card, "iv-card-own")]
+    assert own == ["\u2013", "house_1 1.00", "house_1 1.00 house_2 0.48", "not tested yet",
+                   "did not move: house_1"]
+    unrelated = [_flat(x) for x in _by_class(card, "iv-card-unrelated")]
+    assert unrelated == ["none", "house_2 0.36", "none", "none", "none"]
+    other = [_flat(x) for x in _by_class(card, "iv-card-other")]
+    assert other == ["kept \u00b7 house_1 \u2192 house_2", "", "",
+                     "indirect \u00b7 house_1 0.10 indirect \u00b7 house_2 0.25",
+                     "reversed \u00b7 house_2 0.30"]
+    # the bars: as long as the amount, in the colours of the table's chips
+    bars = _by_class(_by_class(card, "iv-card-own")[2], "iv-card-bar")
+    assert [b.style["width"] for b in bars] == ["120px", "58px"]
+    assert all(b.style["background"] == "#16a34a" for b in bars)
+    assert _by_class(_by_class(card, "iv-card-unrelated")[1], "iv-card-bar")[0].style["background"] == "#b91c1c"
+    # one stacked bar per try, 0 to 1, each part with its kind and its number
+    stacks = _by_class(card, "iv-card-stack")
+    segs = _by_class(stacks[0], "iv-card-seg")
+    assert [(getattr(x, "data-label"), getattr(x, "data-value"), x.style["width"]) for x in segs] == [
+        ("grounded", "0.40", "40.0%"), ("kept", "0.04", "4.0%"), ("indirect", "0.02", "2.0%")]
+    assert segs[0].style["background"] == "#16a34a" and _flat(segs[0]) == "0.40"
+    assert _flat(segs[1]) == ""                                   # too narrow for a number: it is beside
+    assert [_flat(x) for x in _by_class(card, "iv-card-said")] == [
+        "grounded 0.40 \u00b7 kept 0.04 \u00b7 indirect 0.02",
+        "grounded 0.10 \u00b7 reversed 0.06 \u00b7 indirect 0.05 \u00b7 spurious 0.07"]
+    assert not _by_class(card, "iv-tile")                         # no tiles any more
+
+
+def test_the_card_reads_malformed_tables_without_raising():
+    from agentic import grounding4 as g, ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    for bad in (None, "x", 3, [], {}, {"rows": []}, {"rows": [{"rank": 1}], "columns": []},
+                {"rows": "x", "columns": None}, {"rows": [None], "columns": [None]}):
+        assert ui_iv.rec_card(bad) == []
+    odd = {"rows": [{"rank": 1, "action": None, "ground": "x",
+                     "chips": [None, 3, {"label": "odd"}, {"label": "grounded", "link": "named",
+                                                           "amount": "big", "target": None},
+                               {"label": "spurious", "link": "unlinked", "amount": 7}]}],
+           "columns": [{"index": 1, "target": None, "chips": [{"label": "grounded", "amount": None},
+                                                               {"label": "spurious", "amount": 9}]}]}
+    gi = g.gist(odd)
+    assert gi["lines"][0]["grounded"][0]["amount"] == 0.0 and gi["lines"][0]["spurious"][0]["amount"] == 1.0
+    assert gi["features"][0]["parts"] == {"spurious": 0.5}
+    (card,) = ui_iv.rec_card(odd)
+    assert _by_class(card, "iv-card-head")
+    assert ui_iv.card_headline(None) == ("", "") and ui_iv.card_headline({"recs": 0}) == ("", "")
+    assert ui_iv.card_headline({"recs": 3, "tries": 1, "grounded": [1]}) == (
+        "1 of 3 follow their own cause", "over 1 try")
+    # a try that moved nothing says so
+    still = {"rows": [{"rank": 1, "chips": [{"index": 1, "target": "a", "label": "independent",
+                                             "link": "unlinked", "amount": 0}]}],
+             "columns": [{"index": 1, "target": "a", "chips": [{"label": "independent", "amount": 0}]}]}
+    (card,) = ui_iv.rec_card(still)
+    assert _flat(_by_class(card, "iv-card-said")[0]) == "moved nothing"
+    # the sentence form is still there for other callers
     assert ui_iv.gist_sentence({"judged": 4, "grounded": [1, 2]}) == (
         "2 of 4 recommendations follow their own cause (#1, #2).")
     assert ui_iv.gist_sentence({"judged": 1, "grounded": []}) == (
         "No recommendation follows its own cause.")
-    # a tile with nothing in it is grey, and says 0, not nothing
-    (card,) = ui_iv.rec_card({"rows": [{"rank": 1, "ground": {"of": 1, "action_level": "grounded"},
-                                        "chips": [{"index": 1, "label": "grounded", "link": "named"}]}],
-                              "columns": []})
-    rev = _by_class(card, "iv-gist-reversed")[0]
-    assert _flat(rev) == "reversed 0 of 1 –" and "#94a3b8" in rev.style["border"]
-    assert _flat(_by_class(card, "iv-gist-spurious")[0]) == "spurious not tested yet"
-    assert _flat(_by_class(card, "iv-gist-mover")[0]) == "moves the most recommendations none –"
-    # nothing to say yet, or malformed: no card, never an error
-    for bad in (None, "x", 3, [], {}, {"rows": []}, {"rows": [{"rank": 1}], "columns": []},
-                {"rows": "x", "columns": None}):
-        assert ui_iv.rec_card(bad) == []
     for bad in (None, "x", {}, {"judged": 0}, {"judged": "3"}, {"judged": True}):
         assert ui_iv.gist_sentence(bad) == ""
-    # the real table carries what the card reads
-    tbl, _c, _r = _rescued(after_soon="minutes", after_size="medium")
-    gi = g.gist(tbl)
-    assert gi["grounded"] == [2] and gi["mover"]["target"] == "person_1"
-    assert ui_iv.rec_card(tbl)
 
 
 # ---- the same advice, carried over to another hazard (2026-12-02) -----------
@@ -2028,9 +2111,10 @@ def test_the_screen_says_where_the_advice_went_and_what_to_deal_with_next(monkey
     assert _flat(chip) == "#1 house_1 kept" and "its advice stands under house_2 now" in chip.title
     assert "its advice is not" in chip.title
     (card,) = ui_iv.rec_card(t)
-    assert _flat(_by_class(card, "iv-gist-kept")[0]) == "kept under another hazard 1 of 1 #1"
-    assert _flat(_by_class(card, "iv-gist-held")[0]) == "still held by house_2 house_2: #1"
-    assert _flat(_by_class(card, "iv-gist-line")[0]) == (
+    assert _flat(_by_class(card, "iv-card-head")[0]) == "0 of 1 follow their own cause"
+    assert _flat(_by_class(card, "iv-card-under")[0]) == "over 1 try \u00b7 1 kept"
+    assert _flat(_by_class(card, "iv-card-other")[0]) == "kept \u00b7 house_1 \u2192 house_2"
+    assert ui_iv.gist_sentence(g.gist(t)) == (
         "No recommendation follows its own cause. 1 kept its advice under another hazard (#1): "
         "deal with house_2 next. house_1 moved the most: 1 of 1.")
     assert "kept" in ui_iv.TABLE_KEY
