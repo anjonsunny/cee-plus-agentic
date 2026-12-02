@@ -1300,9 +1300,14 @@ def test_the_summary_cell_is_bars_and_one_word_chips():
              {"index": 4, "target": "tree_1", "kind": "removed", "label": "independent"},
              {"index": 5, "target": "car_1", "kind": "removed", "label": "masquerade"}]
     (block,) = ui_iv.causal_block(sm, chips, levels="action: grounded · 2 of 2")
-    lines = _by_class(block, "iv-sum-line")
-    assert [(getattr(x, "data-type"), getattr(x, "data-group")) for x in lines] == [
-        ("action", "named"), ("action", "unlinked"), ("urgency", "named"), ("urgency", "unlinked")]
+    every = _by_class(block, "iv-sum-line")
+    # a row with LINKED tries has a third bar under each type (2026-12-02)
+    assert [(getattr(x, "data-type"), getattr(x, "data-group")) for x in every] == [
+        ("action", "named"), ("action", "unlinked"), ("action", "linked"),
+        ("urgency", "named"), ("urgency", "unlinked"), ("urgency", "linked")]
+    assert [_flat(x) for x in every if getattr(x, "data-group") == "linked"] == [
+        "linked changed 0.30", "linked no change"]
+    lines = [x for x in every if getattr(x, "data-group") != "linked"]
     # every bar says WHAT HAPPENED beside it, and the action has a direction like the urgency
     # ("we need labels beside those bars... no sense of action moving, or escalating or easing")
     assert [_flat(x) for x in lines] == [
@@ -2112,3 +2117,37 @@ def test_a_try_on_a_hazard_is_also_about_the_recommendations_that_protect_it(mon
     assert [c["link"] for c in t["columns"][0]["chips"]] == ["named", "unlinked", "named"]
     # no longer counted as an unrelated recommendation that moved
     assert t["rows"][0]["stability"]["of"] == 0
+
+
+def test_a_row_with_only_linked_tries_still_has_a_reading():
+    """Sunny, 2026-12-02: "rec 2, 3 have no verdict at all in row summary".
+    A: both tries were on a house; the smoke recommendations name neither
+    house and the model's graph links both to the smoke. No try about them,
+    no unrelated one: the words were empty."""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    sm = {"named": {"of": 0}, "unlinked": {"of": 0},
+          "linked": {"of": 2, "action": 0.9, "action_eased": 0.5, "action_escalated": 0.4,
+                     "eased": 0.5, "escalated": 0.12, "urgency_of": 2}}
+    chips = [{"index": 1, "target": "house_1", "label": "indirect", "link": "linked"},
+             {"index": 2, "target": "house_2", "label": "indirect", "link": "linked"}]
+    (block,) = ui_iv.causal_block(sm, chips, ground={"of": 0}, stability={"of": 0})
+    words = _by_class(block, "iv-levels")[0]
+    assert _flat(words) == "about it: no try yet linked: indirect \u00b7 moved in 2 of 2"
+    assert getattr(_by_class(words, "iv-linked-level")[0], "data-level") == "indirect"
+    assert "neither as grounded nor as spurious" in _by_class(words, "iv-linked-level")[0].title
+    assert [_flat(x) for x in _by_class(block, "iv-sum-line")] == [
+        "action about it no try yet", "unrelated no try yet", "linked eased 0.50 escalated 0.40",
+        "urgency about it no try yet", "unrelated no try yet", "linked eased 0.50 escalated 0.12"]
+    # linked tries that moved nothing: said too
+    still = [{"index": 1, "target": "a", "label": "independent", "link": "linked"}]
+    (b2,) = ui_iv.causal_block({"linked": {"of": 1}}, still)
+    assert _flat(_by_class(b2, "iv-levels")[0]) == "about it: no try yet linked: independent \u00b7 moved in 0 of 1"
+    # a row with no linked try has no third line and no third bar, as before
+    (b3,) = ui_iv.causal_block({"named": {"of": 1, "action": 0.0}}, [
+        {"index": 1, "target": "a", "label": "masquerade", "link": "named"}],
+        ground={"of": 1, "action": 0, "urgency": 0, "action_level": "non-grounded",
+                "urgency_level": "non-grounded"})
+    assert not _by_class(b3, "iv-levels-linked") and len(_by_class(b3, "iv-sum-line")) == 4
+    for bad in (None, "x", (1,), (True, 2), ("1", "2"), (0, 0)):
+        assert ui_iv.levels_line(None, None, bad) == []

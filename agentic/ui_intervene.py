@@ -1450,7 +1450,13 @@ URGENCY_UNMEASURED_TIP = ("the recommendation of the before run says neither how
                           "against the recommendation")
 
 
-def levels_line(g: Any, st: Any) -> list:
+LINKED_TIP = ("tries on a thing the recommendation does not name, but which the model's own "
+              "graph links to it (an arrow to its hazard or to what it protects). A move after "
+              "such a try is a cause one step back: it counts neither as grounded nor as "
+              "spurious, and it is said here so the row is never left without a reading")
+
+
+def levels_line(g: Any, st: Any, linked: Any = None) -> list:
     """The reading of the recommendation (or of the feature, in a column)
     IN WORDS, above its bars (Sunny, 2026-12-01: "I don't see any labeling
     text: grounded, minimally grounded... spurious... about the rec itself"),
@@ -1518,8 +1524,29 @@ def levels_line(g: Any, st: Any) -> list:
         return [html.Div([html.Span(name + ": ", style={"display": "inline-block",
                                                         "width": "56px", "color": "#64748b"})]
                          + line, className=cls, style={"whiteSpace": "nowrap"})]
+    # THE LINKED TRIES (Sunny, 2026-12-02: "rec 2, 3 have no verdict at all in
+    # row summary"). A, ui_fd80b4f9: both tries were on a house; the smoke
+    # recommendations name neither house, the model's graph links both to
+    # the smoke, so they had no try about them and no unrelated one, and the
+    # row said nothing.
+    link: list = []
+    k, n = (linked if isinstance(linked, (tuple, list)) and len(linked) == 2 else (0, 0))
+    if isinstance(k, int) and isinstance(n, int) and not isinstance(k, bool) \
+            and not isinstance(n, bool) and n > 0:
+        word = "indirect" if k else "independent"
+        bg, fg, _edge = CAUSAL_COL[word]
+        link.append(html.Span(
+            [html.Span(word, className="iv-linked-level", **{"data-level": word},
+                       title=LINKED_TIP, style={"fontWeight": "800", "color": fg}),
+             html.Span(f" \u00b7 moved in {k} of {n}",
+                       style={"fontSize": "10px", "fontWeight": "600", "color": "#64748b"})],
+            style={"whiteSpace": "nowrap"}))
+        if not about:                          # and say that nothing was about it, in so many words
+            about.append(html.Span("no try yet", className="iv-no-try",
+                                   style={"color": "#94a3b8"}))
     rows = (row(GROUP_WORDS["named"], about, "iv-levels-about")
-            + row(GROUP_WORDS["unlinked"], other, "iv-levels-unrelated"))
+            + row(GROUP_WORDS["unlinked"], other, "iv-levels-unrelated")
+            + row("linked", link, "iv-levels-linked"))
     if not rows:
         return []
     return [html.Div(rows, className="iv-levels",
@@ -1628,7 +1655,15 @@ def causal_block(summary: Any, chips: Any, column: bool = False, levels: str = "
         kind = "urgency" if urgency else "action"
         lines.append(_summary_line(kind, grounding4.NAMED, named, urgency, tip))
         lines.append(_summary_line("", grounding4.UNLINKED, unlinked, urgency, tip))
-    return [html.Div(levels_line(ground, stability) + lines + causal_chips(chips, column),
+    items = [c for c in (chips if isinstance(chips, list) else []) if isinstance(c, dict)]
+    n_linked = sum(1 for c in items if c.get("link") == grounding4.LINKED)
+    k_linked = sum(1 for c in items if c.get("label") == grounding4.INDIRECT)
+    if of(linked):
+        # its own pair of bars, only when the row has linked tries
+        for at, urgency in ((2, False), (5, True)):
+            lines.insert(at, _summary_line("", grounding4.LINKED, linked, urgency, tip))
+    return [html.Div(levels_line(ground, stability, (k_linked, n_linked)) + lines
+                     + causal_chips(chips, column),
                      className="iv-causal",
                      **{"data-levels": levels})]
 
