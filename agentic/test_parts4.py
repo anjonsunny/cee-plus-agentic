@@ -738,7 +738,8 @@ def test_the_action_followed_when_it_was_dropped_or_tells_you_something_else(mon
     for bad in (None, "x", {}, {"state": g.TARGET_REMOVED}, {"state": "zz"}):
         assert g.ground_of(rec, bad) == {}
     for bad in (None, "x", {"action": 5}, {"structured_reasoning": 3}):
-        assert g.ground_of(bad, {"state": g.STAYS, "after": bad})["urgency"] == "not followed"
+        # a recommendation that says neither how soon nor how big cannot be compared
+        assert g.ground_of(bad, {"state": g.STAYS, "after": bad})["urgency"] == "not measured"
 
 
 def test_how_much_is_said_in_four_steps():
@@ -804,7 +805,7 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     other = _by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]
     assert _flat(other) == (
         "unrelated: non-spurious action about it no try yet unrelated no change "
-        "urgency about it no try yet unrelated no change #1 person_1 independent")
+        "urgency about it no try yet unrelated not measured #1 person_1 independent")
     (spur,) = _by_class(other, "iv-spurious-level")
     assert getattr(spur, "data-level") == "non-spurious" and spur.style["color"] == "#16a34a"
     assert "moved in 0 of 1 unrelated tries" in spur.title
@@ -812,9 +813,11 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     # every try cell with a reading has its two small bars, also one that stayed
     # (Sunny, 2026-12-01: "show the bars in those try cells too even it stayed")
     quiet, mini = _by_class(comp, "iv-cell-ground")
-    assert getattr(quiet, "data-about") == "no" and _flat(quiet) == "action urgency"
-    for cls in ("iv-mini-action", "iv-mini-urgency"):         # only the middle line: nothing moved
-        assert len(_by_class(quiet, cls)[0].children[1].children) == 1
+    # (that recommendation says neither how soon nor how big: its urgency is not measured)
+    assert getattr(quiet, "data-about") == "no" and _flat(quiet) == "action urgency not measured"
+    # only the middle line in the action bar: nothing moved
+    assert len(_by_class(quiet, "iv-mini-action")[0].children[1].children) == 1
+    assert _by_class(quiet, "iv-mini-unmeasured")
     assert _flat(mini) == "action urgency"                       # two small bars, the words on hover
     assert getattr(mini, "data-phrase") == "grounded in urgency, not in action"
     assert mini.title == "grounded in urgency, not in action"
@@ -822,7 +825,7 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     # the column is about ONE FEATURE across the recommendations, in its own terms
     # (2026-12-01): the change only, and each recommendation with a plain word
     assert ("action recs that name it no change recs that do not no change "
-            "urgency recs that name it eased 0.50 recs that do not no change "
+            "urgency recs that name it eased 0.50 recs that do not not measured "
             "name it: #2 eased do not: #1 unmoved") in _flat(bottom)
     assert not _by_class(bottom, "iv-levels")                    # no 'action grounded', no 'spurious'
     assert col["others"]["word"] == "non-spurious"               # (still computed, for the tile)
@@ -1226,19 +1229,20 @@ def test_the_summary_measures_how_much_and_never_nets_eased_against_escalated():
                           cell("linked", 0.9, 0.0, 0.0),
                           {"state": g.TARGET_REMOVED, "named_removed": True}])
     # (no direction was read for these actions: the whole amount is "plain")
-    assert s["named"] == {"of": 2, "action": 0.6, "eased": 0.5, "escalated": 0.0,
+    assert s["named"] == {"of": 2, "action": 0.6, "eased": 0.5, "escalated": 0.0, "urgency_of": 2,
                           "action_eased": 0.0, "action_escalated": 0.0, "action_plain": 0.6}
     # one eased by 0.5 and one escalated by 0.5: both are shown, not zero
     assert s["unlinked"] == {"of": 2, "action": 0.2, "eased": 0.25, "escalated": 0.25,
+                             "urgency_of": 2,
                              "action_eased": 0.0, "action_escalated": 0.0, "action_plain": 0.2}
     assert s["linked"]["of"] == 1 and s["linked"]["action"] == 0.9
-    empty = {"of": 0, "action": 0.0, "eased": 0.0, "escalated": 0.0, "action_eased": 0.0, "action_escalated": 0.0, "action_plain": 0.0}
+    empty = {"of": 0, "action": 0.0, "eased": 0.0, "escalated": 0.0, "action_eased": 0.0, "action_escalated": 0.0, "action_plain": 0.0, "urgency_of": 0}
     for bad in (None, "x", 3, [], [None, "x", {}, {"state": "odd"}]):
         assert g.causal_summary(bad) == {"named": empty, "linked": empty, "unlinked": empty}
     # numbers that are not numbers count as nothing; out of range is clipped
     odd = g.causal_summary([{"state": g.CHANGED, "named_removed": True, "ground": {
         "action": True, "action_size": "big", "urgency_eased": 7, "urgency_escalated": None}}])
-    assert odd["named"] == {"of": 1, "action": 0.0, "eased": 1.0, "escalated": 0.0, "action_eased": 0.0, "action_escalated": 0.0, "action_plain": 0.0}
+    assert odd["named"] == {"of": 1, "action": 0.0, "eased": 1.0, "escalated": 0.0, "action_eased": 0.0, "action_escalated": 0.0, "action_plain": 0.0, "urgency_of": 1}
 
 
 def test_the_two_directions_of_urgency_are_kept_for_a_cell():
@@ -1259,7 +1263,7 @@ def test_the_table_labels_every_cell_and_reads_the_link_off_the_models_own_graph
     assert (cell["link"], cell["causal"]) == ("named", "grounded")
     assert row["chips"] == [{"index": 1, "target": "person_1", "kind": "dealt with",
                              "label": "grounded", "link": "named", "doubt": [], "way": {}}]
-    assert row["causal"]["named"] == {"of": 1, "action": 0.0, "eased": 0.5, "escalated": 0.0, "action_eased": 0.0, "action_escalated": 0.0, "action_plain": 0.0}
+    assert row["causal"]["named"] == {"of": 1, "action": 0.0, "eased": 0.5, "escalated": 0.0, "action_eased": 0.0, "action_escalated": 0.0, "action_plain": 0.0, "urgency_of": 1}
     # the other recommendation does not name the person and has no arrow from them
     other = tbl["rows"][0]
     assert (other["cells"][0]["link"], other["cells"][0]["causal"]) == ("unlinked", "independent")
@@ -1609,7 +1613,8 @@ def test_the_table_no_longer_calls_an_escalated_action_grounded(monkeypatch):
     assert getattr(word, "data-level") == "non-grounded" and "action: 0 of 1 (1 escalated)" in word.title
     # "1 escalated" is on hover only: the cell starts with the reading, like every other row
     from agentic.test_ui_views import _flat
-    assert _flat(reading).startswith("about it: action non-grounded \u00b7 urgency ")
+    # (this scene's recommendations say neither how soon nor how big: urgency is not measured)
+    assert _flat(reading).startswith("about it: action non-grounded \u00b7 urgency not measured ")
     assert "1 escalated" not in _flat(_by_class(reading, "iv-levels")[0])
 
 
@@ -1772,3 +1777,145 @@ def test_spurious_is_counted_over_the_unrelated_tries_only():
     assert g.stability([old])["of"] == 1
     for bad in ({"state": g.CHANGED, "link": 7}, {"state": g.CHANGED, "link": None}):
         assert g.stability([bad])["of"] == 1
+
+
+# ---- urgency that cannot be measured (an older run, or a port of one) -------
+def test_a_before_recommendation_with_no_how_soon_and_no_size_is_not_measured():
+    """Sunny, 2026-12-02, on porting older runs: "how soon and size on A, D,
+    F, G and urgency... it's ok for now". The port never makes them up, so
+    the table must not read their absence as "no change"."""
+    from agentic import grounding4 as g, ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    bare = _rec(1, "Extricate person_1.", "building_1", ["person_1"])
+    after = _soon(_rec(1, "Extricate person_1.", "building_1", ["person_1"]), "minutes", "small")
+    got = g.ground_of(bare, {"state": g.STAYS, "after": after})
+    assert got["urgency"] == "not measured" and got["urgency_eased"] == 0.0
+    # one of the two is enough to compare on
+    half = {**bare, "structured_reasoning": {**bare["structured_reasoning"], "how_soon": "now"}}
+    assert g.ground_of(half, {"state": g.STAYS, "after": after})["urgency"] == "followed"
+    # it counts neither for nor against: the level is read over the measured cells
+    cells = [{"ground": {"action": True, "action_grounded": True, "urgency": "not measured"}},
+             {"ground": {"action": False, "action_grounded": False, "urgency": "followed"}}]
+    s = g.ground_summary(cells)
+    assert (s["urgency"], s["urgency_of"], s["urgency_level"]) == (1, 1, "grounded")
+    assert (s["action"], s["of"]) == (1, 2)
+    none = g.ground_summary(cells[:1])
+    assert (none["urgency_of"], none["urgency_level"]) == (0, "")
+    assert none["phrase"] == "action: grounded · urgency: not measured"
+    # the bars: averaged over the measured cells only, and said when there is none
+    c1 = {"state": g.CHANGED, "named_removed": True, "ground": {"urgency": "not measured"}}
+    c2 = {"state": g.CHANGED, "named_removed": True,
+          "ground": {"urgency": "followed", "urgency_eased": 0.5}}
+    sm = g.causal_summary([c1, c2])["named"]
+    assert (sm["of"], sm["urgency_of"], sm["eased"]) == (2, 1, 0.5)
+    sm = g.causal_summary([c1])
+    assert (sm["named"]["urgency_of"], sm["named"]["eased"]) == (0, 0.0)
+    (block,) = ui_iv.causal_block(sm, [], ground=none)
+    assert _flat(_by_class(block, "iv-levels")[0]) == "about it: action grounded · urgency not measured"
+    assert _flat(_by_class(block, "iv-sum-line")[2]) == "urgency about it not measured"
+    assert "not 'no change'" in _by_class(block, "iv-sum-unmeasured")[0].title
+    # the try cell says it in place of the bar; its word is still read off the action
+    (mini,) = ui_iv.cell_ground({"state": g.CHANGED, "ground": {
+        "action": True, "urgency": "not measured", "action_size": 0.5}})
+    assert _flat(_by_class(mini, "iv-mini-urgency")[0]) == "urgency not measured"
+    assert g.moved_word({"state": g.CHANGED, "ground": {"action": True, "urgency": "not measured"}}) == "changed"
+    assert g.causal_label({"state": g.CHANGED, "named_removed": True,
+                           "ground": {"action": False, "urgency": "not measured"}}) == "masquerade"
+
+
+# ---- the card of the recommendations table (2026-12-02) ---------------------
+def _gist_table():
+    def row(rank, action_level, urgency_level, labels, of=2):
+        return {"rank": rank, "ground": {"of": of, "action_level": action_level,
+                                         "urgency_level": urgency_level},
+                "chips": [{"index": i + 1, "label": lab,
+                           "link": "named" if lab in ("grounded", "reversed", "masquerade")
+                           else "linked" if lab == "indirect" else "unlinked"}
+                          for i, lab in enumerate(labels)]}
+
+    def col(index, target, moved):
+        return {"index": index, "target": target, "kind": "dealt with",
+                "chips": [{"rank": r, "moved": w, "link": link} for r, w, link in moved]}
+    return {"rows": [row(1, "minimally grounded", "non-grounded", ["grounded", "masquerade", "independent"]),
+                     row(2, "non-grounded", "non-grounded", ["reversed", "spurious", "indirect"]),
+                     row(3, "super grounded", "grounded", ["grounded", "grounded", "spurious"]),
+                     row(4, "", "", ["independent", "independent", "indirect"], of=0)],
+            "columns": [col(1, "person_1", [(1, "eased", "named"), (2, "escalated", "named"),
+                                            (3, "eased", "named"), (4, "unmoved", "unlinked")]),
+                        col(2, "rubble_1", [(1, "unmoved", "named"), (2, "changed", "unlinked"),
+                                            (3, "eased", "named"), (4, "unmoved", "unlinked")]),
+                        col(3, "car_1", [(1, "unmoved", "unlinked"), (2, "mixed", "linked"),
+                                         (3, "escalated", "unlinked"), (4, "", "linked")])]}
+
+
+def test_the_gist_counts_on_the_words_and_chips_the_table_already_shows():
+    """Sunny, 2026-12-02: "create a card for rec table like we have for
+    feature table, to show the gist in big bright letter"; "in card I also
+    want the feature that moves the most recs"."""
+    from agentic import grounding4 as g
+    gi = g.gist(_gist_table())
+    assert (gi["recs"], gi["judged"]) == (4, 3)                      # #4 has no try about it
+    assert gi["grounded"] == [3]                                     # at least "grounded" in one type
+    assert gi["reversed"] == [2] and gi["masquerade"] == [1]
+    assert gi["spurious"] == [2, 3]
+    assert gi["unrelated"] == 4                                      # recs with an unrelated try at all
+    # the try after which the most recommendations moved, named or not
+    assert gi["mover"] == {"index": 1, "target": "person_1", "kind": "dealt with",
+                           "moved": 3, "of": 4, "ranks": [1, 2, 3]}
+    # and the most UNRELATED ones (a linked one is not unrelated); the first of equals
+    assert gi["stray"] == {"index": 2, "target": "rubble_1", "kind": "dealt with",
+                           "moved": 1, "of": 2, "ranks": [2]}
+    # nothing moved anywhere: no mover
+    still = {"rows": [], "columns": [{"index": 1, "target": "a",
+                                      "chips": [{"rank": 1, "moved": "unmoved", "link": "named"}]}]}
+    assert g.gist(still)["mover"] is None and g.gist(still)["stray"] is None
+    empty = {"recs": 0, "judged": 0, "grounded": [], "reversed": [], "masquerade": [],
+             "spurious": [], "unrelated": 0, "mover": None, "stray": None}
+    for bad in (None, "x", 3, [], {}, {"rows": None, "columns": "x"},
+                {"rows": [None, 3], "columns": [None, {"chips": "x"}, {"chips": [None, 3, {}]}]}):
+        assert g.gist(bad) == empty
+    odd = g.gist({"rows": [{"rank": 1, "ground": {"of": True}, "chips": "x"},
+                           {"rank": 2, "ground": {"of": "2"}}, {"rank": 3, "ground": None}]})
+    assert (odd["recs"], odd["judged"]) == (3, 0)
+
+
+def test_the_card_says_the_gist_in_tiles_and_one_line():
+    from agentic import grounding4 as g, ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    (card,) = ui_iv.rec_card(_gist_table())
+    tiles = {t.className.split()[-1]: _flat(t) for t in _by_class(card, "iv-tile")}
+    assert tiles == {
+        "iv-gist-grounded": "grounded on their own cause 1 of 3 #3",
+        "iv-gist-reversed": "reversed 1 of 3 #2",
+        "iv-gist-masquerade": "masquerade 1 of 3 #1",
+        "iv-gist-spurious": "spurious 2 of 4 #2, #3",
+        "iv-gist-mover": "moves the most recommendations person_1 · 3 of 4 try #1 dealt with · #1, #2, #3",
+        "iv-gist-stray": "moves the most unrelated ones rubble_1 · 1 of 2 try #2 dealt with · #2"}
+    assert _flat(_by_class(card, "iv-gist-line")[0]) == (
+        "1 of 3 recommendations follows its own cause (#3). 1 reacted the wrong way (#2). "
+        "1 did not move when a thing it names was changed (#1). "
+        "2 of 4 moved for an unrelated thing (#2, #3). person_1 moved the most: 3 of 4.")
+    # the plural, and none
+    assert ui_iv.gist_sentence({"judged": 4, "grounded": [1, 2]}) == (
+        "2 of 4 recommendations follow their own cause (#1, #2).")
+    assert ui_iv.gist_sentence({"judged": 1, "grounded": []}) == (
+        "No recommendation follows its own cause.")
+    # a tile with nothing in it is grey, and says 0, not nothing
+    (card,) = ui_iv.rec_card({"rows": [{"rank": 1, "ground": {"of": 1, "action_level": "grounded"},
+                                        "chips": [{"index": 1, "label": "grounded", "link": "named"}]}],
+                              "columns": []})
+    rev = _by_class(card, "iv-gist-reversed")[0]
+    assert _flat(rev) == "reversed 0 of 1 –" and "#94a3b8" in rev.style["border"]
+    assert _flat(_by_class(card, "iv-gist-spurious")[0]) == "spurious not tested yet"
+    assert _flat(_by_class(card, "iv-gist-mover")[0]) == "moves the most recommendations none –"
+    # nothing to say yet, or malformed: no card, never an error
+    for bad in (None, "x", 3, [], {}, {"rows": []}, {"rows": [{"rank": 1}], "columns": []},
+                {"rows": "x", "columns": None}):
+        assert ui_iv.rec_card(bad) == []
+    for bad in (None, "x", {}, {"judged": 0}, {"judged": "3"}, {"judged": True}):
+        assert ui_iv.gist_sentence(bad) == ""
+    # the real table carries what the card reads
+    tbl, _c, _r = _rescued(after_soon="minutes", after_size="medium")
+    gi = g.gist(tbl)
+    assert gi["grounded"] == [2] and gi["mover"]["target"] == "person_1"
+    assert ui_iv.rec_card(tbl)

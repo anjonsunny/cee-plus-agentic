@@ -931,8 +931,20 @@ def saved_records() -> list[dict[str, Any]]:
                 origin = {}
             if origin is not None and not isinstance(origin, dict):
                 origin = {}
+            # a PORTED copy of an older run (agentic/port4.py) is listed by
+            # when it was ported, and says what it is a copy of
+            ported = ""
+            try:
+                from agentic import port4
+                note = port4.ported_from(p.parent)
+                if note.get("from"):
+                    ported = str(note["from"])
+                    if isinstance(note.get("t"), (int, float)) and not isinstance(note["t"], bool):
+                        t = float(note["t"])
+            except Exception:
+                ported = ""
             rows.append({"path": p, "name": p.parent.name, "img": img, "t": t,
-                         "origin": origin,
+                         "origin": origin, "ported": ported,
                          "when": _dt.datetime.fromtimestamp(t).strftime("%b %d %H:%M")})
     names = {r["name"] for r in rows}
     under: dict[str, list[dict]] = {}
@@ -970,6 +982,7 @@ def saved_records() -> list[dict[str, Any]]:
         n = sum(1 for e in edits if e["name"] in done)
         opts.append({"label": f"{img} · {r['when']}"
                               + (f" · {n} tr{'y' if n == 1 else 'ies'}" if n else "")
+                              + (f" · ported from {r['ported']}" if r.get("ported") else "")
                               + f" · {r['name']}", "value": str(r["path"])})
         for e in edits:
             what = str(e["origin"].get("target") or "") or "something"

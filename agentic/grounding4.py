@@ -800,6 +800,11 @@ ACTION_CHANGED = 0.33      # the meaning distance above which two actions are "a
 #                            A prior: on E and H the same action reworded read 0.25 to 0.30
 #                            and a different one 0.36 and more. Too close to trust at the line.
 FOLLOWED, NOT_FOLLOWED, WRONG_WAY, MIXED_URGENCY = "followed", "not followed", "wrong way", "mixed"
+# The recommendation of the BEFORE run says neither how soon nor how big (a
+# run from before the quads had those two fields, or a ported copy of one:
+# agentic/port4.py). Its urgency cannot be compared with anything. That is
+# not "no change", and it is never counted for or against the recommendation.
+NOT_MEASURED = "not measured"
 
 
 def ground_of(rec: Any, cell: Any) -> dict:
@@ -844,6 +849,8 @@ def ground_of(rec: Any, cell: Any) -> dict:
                 down += amount
     urgency = (MIXED_URGENCY if len(ways) > 1 else FOLLOWED if ways == {EASED}
                else WRONG_WAY if ways == {ESCALATED} else NOT_FOLLOWED)
+    if not _field(rec, "how_soon", _SOON) and not _field(rec, "size", _SIZE):
+        urgency = NOT_MEASURED
     return {"action": bool(changed), "urgency": urgency, "action_by": by,
             # for the two small bars of the cell: how far the action is from
             # what it was, and how far the urgency moved and which way
@@ -914,6 +921,7 @@ def ground_summary(cells: Any) -> dict:
     n = len(gs)
     if not n:
         return {"of": 0, "action": 0, "urgency": 0, "wrong": 0, "mixed": 0, "phrase": "",
+                "urgency_of": 0,
                 "action_wrong": 0, "action_sideways": 0,
                 "action_level": "", "urgency_level": ""}
     # grounded in ACTION = the action went the way the change calls for
@@ -922,14 +930,16 @@ def ground_summary(cells: Any) -> dict:
     act = sum(1 for g in gs if (g.get("action_grounded") if "action_grounded" in g
                                 else g.get("action") is True) is True)
     urg = sum(1 for g in gs if g.get("urgency") == FOLLOWED)
-    al, ul = level(act, n), level(urg, n)
+    # urgency is judged over the cells where it could be measured
+    un = sum(1 for g in gs if g.get("urgency") != NOT_MEASURED)
+    al, ul = level(act, n), level(urg, un)
     return {"of": n, "action": act, "urgency": urg,
             "wrong": sum(1 for g in gs if g.get("urgency") == WRONG_WAY),
             "mixed": sum(1 for g in gs if g.get("urgency") == MIXED_URGENCY),
             "action_wrong": sum(1 for g in gs if g.get("action_reading") == AGAINST),
             "action_sideways": sum(1 for g in gs if g.get("action_reading") == SIDEWAYS),
-            "action_level": al, "urgency_level": ul,
-            "phrase": f"action: {al} \u00b7 urgency: {ul}"}
+            "action_level": al, "urgency_level": ul, "urgency_of": un,
+            "phrase": f"action: {al} \u00b7 urgency: {ul or NOT_MEASURED}"}
 
 
 def cell_moved(c: Any) -> bool:
@@ -1233,7 +1243,7 @@ def causal_summary(cells: Any) -> dict:
     "action_escalated", "action_plain"}} with of = 0 and zeros for a group
     with no cell. Never raises."""
     out = {k: {"of": 0, "action": 0.0, "eased": 0.0, "escalated": 0.0, "action_eased": 0.0,
-               "action_escalated": 0.0, "action_plain": 0.0} for k in LINKS}
+               "action_escalated": 0.0, "action_plain": 0.0, "urgency_of": 0} for k in LINKS}
     for c in (cells if isinstance(cells, list) else []):
         if not isinstance(c, dict) or not causal_label(c):
             continue
@@ -1246,14 +1256,75 @@ def causal_summary(cells: Any) -> dict:
         way = action_bar_way(c)
         o["action_eased" if way == parts4.EASED else
           "action_escalated" if way == parts4.ESCALATED else "action_plain"] += amount
-        o["eased"] += max(0.0, min(1.0, _num(g.get("urgency_eased"))))
-        o["escalated"] += max(0.0, min(1.0, _num(g.get("urgency_escalated"))))
+        if g.get("urgency") != NOT_MEASURED:          # averaged over the measured cells only
+            o["urgency_of"] += 1
+            o["eased"] += max(0.0, min(1.0, _num(g.get("urgency_eased"))))
+            o["escalated"] += max(0.0, min(1.0, _num(g.get("urgency_escalated"))))
     for o in out.values():
         if o["of"]:
-            for k in ("action", "eased", "escalated", "action_eased", "action_escalated",
-                      "action_plain"):
+            for k in ("action", "action_eased", "action_escalated", "action_plain"):
                 o[k] = round(o[k] / o["of"], 3)
+        for k in ("eased", "escalated"):
+            o[k] = round(o[k] / o["urgency_of"], 3) if o["urgency_of"] else 0.0
     return out
+
+
+# THE GIST OF THE RECOMMENDATIONS TABLE, for its card (Sunny, 2026-12-02: "we
+# might have to create a card for rec table like we have for feature table,
+# to show the gist in big bright letter"; "in card I also want the feature
+# that moves the most recs"). Counted on what the table already shows: the
+# scale words of the rows and the chips, nothing new.
+_MOVED_WORDS = (parts4.EASED, parts4.ESCALATED, MIXED_WORD, CHANGED_WORD)
+
+
+def gist(table: Any) -> dict:
+    """{"recs": all recommendations, "judged": those with a try about them,
+     "grounded": [ranks at least "grounded" in action or urgency],
+     "reversed" / "masquerade": [ranks with such a chip in some try],
+     "spurious": [ranks that moved for an unrelated thing], "unrelated":
+     how many recommendations have an unrelated try at all,
+     "mover": the try that moved the most recommendations {index, target,
+     kind, moved, of, ranks}, "stray": the try that moved the most
+     recommendations UNRELATED to it (same shape), each None when no try
+     moved any}. Empty counts for a table that cannot be read."""
+    t = table if isinstance(table, dict) else {}
+    rows = [r for r in (t.get("rows") if isinstance(t.get("rows"), list) else [])
+            if isinstance(r, dict)]
+    cols = [c for c in (t.get("columns") if isinstance(t.get("columns"), list) else [])
+            if isinstance(c, dict)]
+
+    def chips(x: dict) -> list[dict]:
+        return [c for c in (x.get("chips") if isinstance(x.get("chips"), list) else [])
+                if isinstance(c, dict)]
+
+    def having(word: str) -> list:
+        return [r.get("rank") for r in rows if any(c.get("label") == word for c in chips(r))]
+    judged, grounded = [], []
+    for r in rows:
+        g = r.get("ground") if isinstance(r.get("ground"), dict) else {}
+        if isinstance(g.get("of"), int) and not isinstance(g.get("of"), bool) and g["of"] > 0:
+            judged.append(r.get("rank"))
+            if max(level_rank(g.get("action_level")), level_rank(g.get("urgency_level"))) >= 2:
+                grounded.append(r.get("rank"))
+    unrelated = sum(1 for r in rows
+                    if any(c.get("label") in (SPURIOUS, INDEPENDENT) and c.get("link") != LINKED
+                           for c in chips(r)))
+
+    def best(only_unrelated: bool) -> Any:
+        top = None
+        for c in cols:
+            mine = [x for x in chips(c) if x.get("moved")
+                    and (not only_unrelated or x.get("link") == UNLINKED)]
+            moved = [x for x in mine if x.get("moved") in _MOVED_WORDS]
+            if moved and (top is None or len(moved) > top["moved"]):
+                top = {"index": c.get("index"), "target": c.get("target"), "kind": c.get("kind"),
+                       "moved": len(moved), "of": len(mine),
+                       "ranks": [x.get("rank") for x in moved]}
+        return top
+    return {"recs": len(rows), "judged": len(judged), "grounded": grounded,
+            "reversed": having(REVERSED), "masquerade": having(MASQUERADE),
+            "spurious": having(SPURIOUS), "unrelated": unrelated,
+            "mover": best(False), "stray": best(True)}
 
 
 def _verdict(cells: list[dict]) -> str:

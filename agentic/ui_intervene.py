@@ -998,7 +998,7 @@ def cell_ground(c: Any) -> list:
         said = ("this try was not about it: it should have stayed as it was \u00b7 action "
                 + ("changed" if g.get("action") is True else "the same") + " \u00b7 urgency "
                 + {"followed": "later or smaller", "wrong way": "sooner or bigger",
-                   "mixed": "mixed"}.get(str(u), "the same"))
+                   "mixed": "mixed", "not measured": "not measured"}.get(str(u), "the same"))
     else:
         phrase = grounding_phrase((g.get("action_grounded") if "action_grounded" in g
                                    else g.get("action") is True) is True, u == "followed")
@@ -1038,10 +1038,16 @@ def cell_ground(c: Any) -> list:
     else:                                     # an older reading: the net amount only
         n = max(-1.0, min(1.0, num("urgency_size")))
         e, x = max(0.0, n), max(0.0, -n)
+    unmeasured = u == "not measured"
     urg = [mid]
-    if e:
+    if unmeasured:
+        urg = [html.Span("not measured", className="iv-mini-unmeasured",
+                         style={"position": "absolute", "left": "0", "top": "-4px",
+                                "fontSize": "9px", "color": "#94a3b8", "whiteSpace": "nowrap",
+                                "background": "#fff", "paddingRight": "2px"})]
+    if e and not unmeasured:
         urg.append(piece(right="50%", width=f"{e * 50:.0f}%", background="#16a34a"))
-    if x:
+    if x and not unmeasured:
         urg.append(piece(left="50%", width=f"{x * 50:.0f}%", background="#b91c1c"))
     act_said = {"eased": "eased", "escalated": "escalated"}.get(way) or (
         "changed, no direction read" if g.get("action") is True else "the same action")
@@ -1300,6 +1306,10 @@ def _summary_line(kind: str, group: str, o: Any, urgency: bool, tip: str,
     if not n:
         bars, said_all = [], [html.Span(empty, style={**num, "fontWeight": "400",
                                                       "color": "#94a3b8"})]
+    elif urgency and o.get("urgency_of") == 0:
+        bars, said_all = [], [html.Span("not measured", className="iv-sum-unmeasured",
+                                        title=URGENCY_UNMEASURED_TIP,
+                                        style={**num, "fontWeight": "400", "color": "#94a3b8"})]
     else:
         e = _f(o.get("eased") if urgency else o.get("action_eased"))
         x = _f(o.get("escalated") if urgency else o.get("action_escalated"))
@@ -1398,6 +1408,12 @@ def levels_text(g: Any, st: Any, many: str = "other tries") -> str:
     return " | ".join(bits)
 
 
+URGENCY_UNMEASURED_TIP = ("the recommendation of the before run says neither how soon nor how "
+                          "big (an older run, or a ported copy of one), so its urgency cannot be "
+                          "compared. That is not 'no change', and it counts neither for nor "
+                          "against the recommendation")
+
+
 def levels_line(g: Any, st: Any) -> list:
     """The reading of the recommendation (or of the feature, in a column)
     IN WORDS, above its bars (Sunny, 2026-12-01: "I don't see any labeling
@@ -1441,8 +1457,20 @@ def levels_line(g: Any, st: Any) -> list:
                        if isinstance(g.get(key), int) and not isinstance(g.get(key), bool)
                        and g.get(key)]
                 extra = " (" + ", ".join(why) + ")" if why else ""
+            if kind == "urgency" and g.get("urgency_of") == 0:
+                # the before run says neither how soon nor how big: nothing to compare
+                if about:
+                    about.append(html.Span(" \u00b7 ", style={"color": "#cbd5e1"}))
+                about.append(html.Span(
+                    [html.Span("urgency ", style={"color": "#64748b", "fontWeight": "600"}),
+                     html.Span("not measured", className="iv-urgency-unmeasured",
+                               title=URGENCY_UNMEASURED_TIP, style={"color": "#94a3b8"})],
+                    style={"whiteSpace": "nowrap"}))
+                continue
+            m_of = g.get("urgency_of") if kind == "urgency" and isinstance(
+                g.get("urgency_of"), int) and not isinstance(g.get("urgency_of"), bool) else n
             add(about, kind, g.get(kind + "_level"), LEVEL_COL, "iv-ground-level",
-                f"{kind}: {k} of {n}{extra}  |  " + GROUND_TIP)
+                f"{kind}: {k} of {m_of}{extra}  |  " + GROUND_TIP)
     n, m = st.get("of"), st.get("moved")
     if isinstance(n, int) and isinstance(m, int) and not isinstance(n, bool) and n > 0:
         add(other, "", st.get("word"), SPUR_COL, "iv-spurious-level",
@@ -2900,7 +2928,8 @@ def result_parts(base_dir: Path | None, runs_dir: Path | None,
                            + removed_words(tbl["columns"]),
                            style={"fontWeight": "400", "color": "#64748b"})],
                 # one of the two main panels: open to start, one click to fold
-                table_component(tbl, runs_dir), open_=True, cls="by-recommendation"))
+                rec_card(tbl) + table_component(tbl, runs_dir), open_=True,
+                cls="by-recommendation"))
         except Exception as exc:                # never lose the try lines to a bad card
             top.append(html.Div(f"the card could not be built: {exc}",
                                 className="ticket-empty"))
@@ -2912,6 +2941,113 @@ def result_parts(base_dir: Path | None, runs_dir: Path | None,
         bottom.append(_fold(f"the tries · {n}", rest, cls="tries"))
         return top + running, bottom
     return rest + running, []
+
+
+# THE CARD OF THE RECOMMENDATIONS TABLE: its gist in big letters, above the
+# table (Sunny, 2026-12-02). Counted on the table's own words and chips.
+GIST_COL = {"grounded": "#16a34a", "reversed": "#86198f", "masquerade": "#b45309",
+            "spurious": "#b91c1c", "mover": "#1d4ed8", "none": "#94a3b8"}
+
+
+def _ranks(xs: Any) -> str:
+    return ", ".join(f"#{x}" for x in (xs if isinstance(xs, list) else []))
+
+
+def _mover_words(m: Any) -> str:
+    """'person_1 \u00b7 4 of 4' for the try that moved the most; '' for none."""
+    if not isinstance(m, dict) or not m.get("moved"):
+        return ""
+    return f"{m.get('target')} \u00b7 {m.get('moved')} of {m.get('of')}"
+
+
+def gist_sentence(g: Any) -> str:
+    """The card in one or two plain sentences; '' with nothing judged."""
+    g = g if isinstance(g, dict) else {}
+    n = g.get("judged")
+    if not isinstance(n, int) or isinstance(n, bool) or n <= 0:
+        return ""
+
+    def count(key: str) -> int:
+        return len(g.get(key)) if isinstance(g.get(key), list) else 0
+    k = count("grounded")
+    bits = [(f"{k} of {n} recommendation{'s' if n != 1 else ''} "
+             f"follow{'s its' if k == 1 else ' their'}"
+             if k else "No recommendation follows its") + " own cause"
+            + (f" ({_ranks(g.get('grounded'))})" if k else "") + "."]
+    if count("reversed"):
+        bits.append(f"{count('reversed')} reacted the wrong way ({_ranks(g.get('reversed'))}).")
+    if count("masquerade"):
+        bits.append(f"{count('masquerade')} did not move when a thing "
+                    f"{'it names' if count('masquerade') == 1 else 'they name'} was changed "
+                    f"({_ranks(g.get('masquerade'))}).")
+    u = g.get("unrelated")
+    if count("spurious") and isinstance(u, int) and not isinstance(u, bool) and u:
+        bits.append(f"{count('spurious')} of {u} moved for an unrelated thing "
+                    f"({_ranks(g.get('spurious'))}).")
+    m = g.get("mover")
+    if isinstance(m, dict) and m.get("moved"):
+        bits.append(f"{m.get('target')} moved the most: {m.get('moved')} of {m.get('of')}.")
+    return " ".join(bits)
+
+
+def rec_card(tbl: Any) -> list:
+    """Tiles and one line for the recommendations table. [] when no
+    recommendation has a try about it or unrelated to it yet."""
+    from agentic import grounding4
+    try:
+        g = grounding4.gist(tbl)
+    except Exception:
+        return []
+    n, recs = g.get("judged") or 0, g.get("recs") or 0
+    if not recs or not (n or g.get("unrelated")):
+        return []
+
+    def tile(label: str, key: str, of: int, colour: str, tip: str) -> Any:
+        ranks = g.get(key) if isinstance(g.get(key), list) else []
+        if not of:
+            return _tile(label, "not tested yet", GIST_COL["none"], tip, "iv-gist-" + key)
+        return _tile(label, f"{len(ranks)} of {of}", colour if ranks or key == "grounded"
+                     else GIST_COL["none"], tip + ("  |  " + _ranks(ranks) if ranks else ""),
+                     "iv-gist-" + key,
+                     extra=[html.Div(_ranks(ranks) or "\u2013",
+                                     style={"fontSize": "10.5px", "color": "#64748b"})])
+    grounded_n = len(g.get("grounded") or [])
+    tiles = [
+        tile("grounded on their own cause", "grounded", n,
+             GIST_COL["grounded"] if n and grounded_n == n else "#b45309" if n else GIST_COL["none"],
+             "recommendations that, over the tries about them, eased their action or their "
+             "urgency in half of the tries or more"),
+        tile("reversed", "reversed", n, GIST_COL["reversed"],
+             "recommendations that, in some try about them, reacted the wrong way: the thing "
+             "they name was made safer and they escalated"),
+        tile("masquerade", "masquerade", n, GIST_COL["masquerade"],
+             "recommendations that, in some try about them, did not move: the stated reason "
+             "was changed and nothing followed"),
+        tile("spurious", "spurious", g.get("unrelated") or 0, GIST_COL["spurious"],
+             "recommendations that moved when a thing unrelated to them was changed (not "
+             "named by them, and no arrow to them in the model's own graph)"),
+    ]
+    for key, label, tip in (
+            ("mover", "moves the most recommendations",
+             "the try after which the most recommendations moved, named or not"),
+            ("stray", "moves the most unrelated ones",
+             "the try after which the most recommendations UNRELATED to it moved")):
+        m = g.get(key)
+        words = _mover_words(m)
+        tiles.append(_tile(
+            label, words or "none", GIST_COL["mover"] if words else GIST_COL["none"],
+            tip, "iv-gist-" + key,
+            extra=[html.Div((f"try #{m.get('index')} {m.get('kind') or ''} \u00b7 "
+                             + _ranks(m.get("ranks"))) if words else "\u2013",
+                            style={"fontSize": "10.5px", "color": "#64748b"})]))
+    said = gist_sentence(g)
+    return [html.Div(
+        [html.Div(tiles, className="iv-gist-tiles",
+                  style={"display": "flex", "gap": "8px", "flexWrap": "wrap"})]
+        + ([html.Div(said, className="iv-gist-line",
+                     style={"fontSize": "12.5px", "fontWeight": "600", "color": "#1e293b",
+                            "margin": "6px 0 0"})] if said else []),
+        className="iv-gist", style={"margin": "4px 0 10px"})]
 
 
 def result_component(base_dir: Path | None, runs_dir: Path | None,
