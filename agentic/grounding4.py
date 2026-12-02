@@ -529,6 +529,44 @@ def _match_column(base: list[dict], after_recs: list[dict], removed: set[str],
             cells[i] = {"state": STAYS, "named_removed": False,
                         "after": after_recs[j]["rec"], "after_quad": after_recs[j]["quad"],
                         "hazard_renamed": True}
+    # THE SAME ADVICE, RE-FILED UNDER ANOTHER HAZARD IN A TRY THAT WAS NOT
+    # ABOUT IT (A, ui_fd80b4f9, the person_1 try; Sunny, 2026-12-02: "person 1
+    # try on rec 2 still shows dropped, though its hazard and victim are
+    # still there"). "Carry dog_1 away from the smoke" (smoke -> dog) came
+    # back as "move dog_1 ... away from house_1 and the smoke" (house_1 ->
+    # dog): the same dog, the same advice, another reason written down. The
+    # pairing follows the hazard, the smoke's only advice went to another
+    # row, and this one read DROPPED and its counterpart NEW. The carry-over
+    # rule above only looks when the recommendation's OWN hazard was dealt
+    # with; the model can re-file advice in any try. So, before a
+    # recommendation is called dropped: is a FREE recommendation left that
+    # protects one of its targets under another hazard and does the same
+    # thing (the same two lines as the carry-over: under CARRIED_OVER, and
+    # between the lines both actions name that target)? The closest first.
+    refiled = []
+    for i in range(len(base)):
+        if cells[i] is not None or about(i):
+            continue
+        left = quads[i][2] - removed_all
+        if not left:
+            continue
+        for j, a in enumerate(after_recs):
+            if j in used or not (left & a["quad"][2]):
+                continue
+            if a.get("hazard", a["quad"][0]) == raw[i] or a["quad"][0] == quads[i][0]:
+                continue                        # the same hazard: the pairing above had its say
+            apart = same_action(i, j)
+            if apart is None:
+                continue
+            if apart >= ACTION_CHANGED and not any(
+                    _names(base[i].get("action"), t) and _names(a["rec"].get("action"), t)
+                    for t in left & a["quad"][2]):
+                continue
+            refiled.append((round(apart, 2), i, j))
+    for _apart, i, j in sorted(refiled):
+        if cells[i] is None and j not in used:
+            take(i, j, CHANGED)
+            cells[i]["hazard_changed"] = str(after_recs[j].get("hazard", after_recs[j]["quad"][0]))
     for i, rec in enumerate(base):
         if cells[i] is not None:
             continue
@@ -990,7 +1028,11 @@ def cell_moved(c: Any) -> bool:
         return True
     r = c.get("response") if isinstance(c.get("response"), dict) else {}
     shift = c.get("target_shift")
+    # ... or the REASON it gives is another one: the same advice under
+    # another hazard, in a try that had nothing to do with it (2026-12-02)
+    refiled = isinstance(c.get("hazard_changed"), str) and bool(c.get("hazard_changed"))
     return bool(r.get("action") is True or r.get("urgency") in (FOLLOWED, WRONG_WAY, MIXED_URGENCY)
+                or refiled
                 or (isinstance(shift, (int, float)) and not isinstance(shift, bool) and shift > 0))
 
 

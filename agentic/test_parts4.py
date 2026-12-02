@@ -519,9 +519,15 @@ def test_the_closest_pair_is_given_out_first():
     a = _pair_scene([_rec(1, "Close road_1.", "building_1", ["road_1"])])
     cell = grounding4.table(b, [({"target": "officer_1"}, a)])["rows"][0]["cells"][0]
     assert cell["state"] == "changed" and cell["target_shift"] == 1.0
-    # another hazard is never a counterpart
+    # ANOTHER HAZARD. Until 2026-12-02 it was never a counterpart. The same advice for the
+    # same target, re-filed under another hazard, is this recommendation with another
+    # reason written down (see the tests of re-filed advice below) ...
     a = _pair_scene([_rec(1, "Extricate person_1.", "rubble_1", ["person_1"])])
-    assert _paired(grounding4.table(b, [({"target": "officer_1"}, a)]))[1] == (None, "gone")
+    t = grounding4.table(b, [({"target": "officer_1"}, a)])
+    assert _paired(t)[1] == (1, "changed") and t["rows"][0]["cells"][0]["hazard_changed"] == "rubble_1"
+    # ... but advice for ANOTHER target under another hazard still is not
+    a = _pair_scene([_rec(1, "Extricate person_1.", "rubble_1", ["officer_1"])])
+    assert _paired(grounding4.table(b, [({"target": "road_1"}, a)]))[1] == (None, "gone")
 
 
 def test_the_very_same_hazard_is_closer_than_one_the_model_called_the_same():
@@ -2264,3 +2270,70 @@ def test_a_cell_that_moved_for_an_unrelated_try_says_so_in_two_words():
     tbl, _c, _r = _rescued(after_soon="minutes", after_size="medium")
     comp = ui_iv.table_component(tbl)
     assert not _by_class(_by_class(comp, "iv-cell")[1], "iv-unrelated-note")     # the try was about it
+
+
+# ---- advice re-filed under another hazard in a try that was not about it ----
+def _refiled(after_action, apart, monkeypatch, after_target="dog_1"):
+    """A, ui_fd80b4f9, the person_1 try: "carry dog_1 away from the smoke"
+    (smoke -> dog) came back as "move dog_1 ... away from house_1" (house_1
+    -> dog). The smoke's only advice in the edited run went to the perimeter
+    recommendation, so the dog's read DROPPED and its counterpart NEW."""
+    from agentic import grounding4 as g
+    objs = [{"object_id": x, "label": x.rsplit("_", 1)[0], "state": "s"}
+            for x in ("smoke_1", "house_1", "dog_1", "person_1")]
+    threats = [{"object_id": "smoke_1"}, {"object_id": "house_1"}]
+    b = {"detected_objects": objs, "threats": threats,
+         "at_risk": [{"object_id": "dog_1"}, {"object_id": "person_1"}],
+         "recommendations": [
+             _rec(1, "Carry dog_1 to a safe location away from the smoke.", "smoke_1", ["dog_1"]),
+             _rec(2, "Set a perimeter for person_1.", "smoke_1", ["dog_1", "person_1"])]}
+    a = {"detected_objects": objs, "threats": threats, "at_risk": [{"object_id": "dog_1"}],
+         "recommendations": [
+             _rec(1, "Tell person_1 to stay clear of smoke_1.", "smoke_1", ["person_1"]),
+             _rec(2, after_action, "house_1", [after_target])]}
+    monkeypatch.setattr(g, "action_shift", lambda x, y: 0.0 if x == y else apart)
+    return g, g.table(b, [({**_one("person_1"), "index": 1}, a)])
+
+
+def test_advice_refiled_under_another_hazard_is_not_dropped_and_not_new(monkeypatch):
+    """Sunny, 2026-12-02: "person 1 try on rec 2 still shows dropped, though
+    its hazard and victim are still there"; "it should be kept or
+    adjusted"."""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    now = "Move dog_1 to a safe area away from house_1 and the smoke."
+    g, t = _refiled(now, 0.24, monkeypatch)
+    cell = t["rows"][0]["cells"][0]
+    assert cell["state"] == g.CHANGED and cell["after"]["action"] == now
+    assert cell["hazard_changed"] == "house_1" and cell["named_removed"] is False
+    assert t["columns"][0]["new"] == []                              # no longer listed as new
+    # the try had nothing to do with it, and its REASON changed: that is a move
+    assert g.cell_moved(cell) is True and cell["causal"] == "spurious"
+    assert t["rows"][0]["chips"][0]["held_by"] == "house_1"
+    # the cell: "moved", the note, and where its advice went
+    comp = ui_iv.table_component(t)
+    td = _by_class(_by_class(comp, "iv-row")[0], "iv-cell")[0]
+    assert _flat(_by_class(td, "iv-cell-word")[0]) == "moved"
+    assert _flat(_by_class(td, "iv-unrelated-note")[0]) == "unrelated try"
+    assert _flat(_by_class(td, "iv-held")[0]) == "now because of house_1"
+
+
+def test_refiled_advice_needs_the_same_target_and_a_close_action(monkeypatch):
+    for apart, action, target, found in (
+            (0.24, "Move dog_1 to a safe area.", "dog_1", True),
+            (0.40, "Move dog_1 to a safe area.", "dog_1", True),       # between the lines: both name the dog
+            (0.40, "Move the animal to a safe area.", "dog_1", False),  # ... only one does
+            (0.45, "Move dog_1 to a safe area.", "dog_1", False),       # too far
+            (0.62, "Check dog_1 for burns.", "dog_1", False),           # another kind of help
+            (0.10, "Move person_1 to a safe area.", "person_1", False)):  # another target
+        g, t = _refiled(action, apart, monkeypatch, target)
+        cell = t["rows"][0]["cells"][0]
+        assert (cell["state"] != g.GONE) is found, (apart, action)
+        assert (len(t["columns"][0]["new"]) == 0) is found, (apart, action)
+    # a recommendation with a counterpart under its own hazard is left alone
+    g, t = _refiled("Move dog_1 to a safe area.", 0.24, monkeypatch)
+    assert "hazard_changed" not in t["rows"][1]["cells"][0]
+    # the reason alone, on a cell: a move, also when it is malformed elsewhere
+    assert g.cell_moved({"state": g.CHANGED, "hazard_changed": "house_1"}) is True
+    for bad in (None, "", 3, []):
+        assert g.cell_moved({"state": g.CHANGED, "hazard_changed": bad}) is False
