@@ -1316,6 +1316,47 @@ def link_of(named: Any, hazard: Any, changed: Any, edges: Any, hazards: Any = No
     return UNLINKED
 
 
+def quad_arrows(recs: Any) -> list[tuple]:
+    """The arrows the model's own RECOMMENDATIONS declare: (hazard, rank,
+    what it protects) for every recommendation. Never raises."""
+    out = []
+    for r in (recs if isinstance(recs, list) else []):
+        try:
+            t, _e, aff = _quad(r)
+            out += [(str(t), r.get("rank"), str(a)) for a in aff if t and a]
+        except Exception:
+            continue
+    return out
+
+
+def quad_link(hazard: Any, changed: Any, arrows: Any, hazards: Any = None) -> Any:
+    """The rank of a recommendation whose own quad is an arrow between what
+    the try changed and this recommendation's hazard (the same reading as
+    `link_of`), else None.
+
+    The model's recommendations are its declared view as much as its graph
+    is, and the two are written apart and can disagree (Sunny, 2026-12-03,
+    C ui_a485e566: "it's strange because brush fire can reach the tanker
+    truck"). Rec #4 says "attack brush_1 ... to stop it spreading toward
+    tanker_truck_1" (brush -> tanker); the graph has no such arrow, and the
+    advice on the tanker read SPURIOUS for moving when the brush fire was
+    dealt with. An arrow in EITHER is a link. Quads mostly point at victims,
+    and those link nothing: only one that lands on a hazard does."""
+    try:
+        got = link_of(False, hazard, changed,
+                      [(a, "quad", b) for a, _r, b in (arrows or ())], hazards)
+        if got != LINKED:
+            return None
+        hz = {str(x) for x in (hazard or ()) if x}
+        ch = {str(x) for x in (changed or ()) if x}
+        for a, rank, b in arrows:
+            if (a in ch and b in hz) or (a in hz and b in ch):
+                return rank
+    except Exception:
+        pass
+    return None
+
+
 def reading_of(c: Any) -> dict:
     """The action / urgency reading of a cell, whichever side it is on
     (`ground` when the try was about it, `response` when it was not)."""
@@ -1790,6 +1831,9 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None,
         edges = chain4._edges(before.get("graph_b"))      # the model's own graph
     except Exception:
         edges = []
+    rec_arrows = quad_arrows(base)                        # ... and its own recommendations
+    all_hazards = {str(t.get("object_id") or "") for t in before.get("threats") or []
+                   if isinstance(t, dict)}
     columns: list[dict] = []
     steps: list[tuple] = []        # (column, edited run, try): for what a kept state rests on
     cells_by_row: list[list[dict]] = [[] for _ in base]
@@ -1918,9 +1962,13 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None,
             c["link"] = link_of(c.get("named_removed"),
                                 {t_i} | set(grp.get(t_i) or ()),
                                 set(rset) | set(tried) | set(also), edges,
-                                hazards={str(t.get("object_id") or "")
-                                         for t in before.get("threats") or []
-                                         if isinstance(t, dict)})
+                                hazards=all_hazards)
+            if c["link"] == UNLINKED:
+                # not in the graph: is it in one of the model's own quads?
+                via = quad_link({t_i} | set(grp.get(t_i) or ()),
+                                set(rset) | set(tried) | set(also), rec_arrows, all_hazards)
+                if via is not None:
+                    c["link"], c["link_from"] = LINKED, via
             # WHICH WAY THE ACTION WENT (agentic/action4.py): the "not" rule,
             # the judge (read from its stored answers, never asked here),
             # the word clusters. It is read by the cell's one word (REVERSED).

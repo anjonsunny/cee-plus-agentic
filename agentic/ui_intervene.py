@@ -1273,8 +1273,13 @@ def unrelated_note(c: Any) -> list:
     if other_word(c) == STAYED and c.get("state") != "gone":
         return []
     text, colour, tip = UNRELATED_NOTE["linked" if c.get("link") == "linked" else "unlinked"]
+    if c.get("link") == "linked" and c.get("link_from") is not None:
+        # the arrow is in one of the model's recommendations, not in its graph
+        tip = (f"linked by the model's own recommendation #{c.get('link_from')} "
+               f"(its quad is the arrow); the model's graph does not have it.  |  " + tip)
     return [html.Div(text, className="iv-unrelated-note", title=tip,
-                     **{"data-link": str(c.get("link") or "unlinked")},
+                     **{"data-link": str(c.get("link") or "unlinked"),
+                        "data-from": ("rec" if c.get("link_from") is not None else "")},
                      style={"fontSize": "10px", "fontWeight": "700", "color": colour})]
 
 

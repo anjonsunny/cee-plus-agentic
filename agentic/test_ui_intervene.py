@@ -965,7 +965,7 @@ def test_a_cell_says_what_happened_to_the_advice_then_the_label():
     assert by["#2"] == "kept action no change urgency not measured"              # the word, then the two small bars
     # it now protects one thing more: a small change, by how much (not a flat 0.40)
     # (every cell is tight, 2026-11-30: the small reasons are in its hover picture)
-    assert by["#3"] == "0.17 moved unrelated try action no change urgency not measured"                       # it matches what the row counts
+    assert by["#3"] == "0.17 moved linked try action no change urgency not measured"                       # it matches what the row counts
     three = _by_class(next(r for r in rows if _flat(r).startswith("#3")), "iv-cell")[0]
     assert "1 of 1 targets kept, 1 new" in getattr(three, "data-reasons")
     assert by["#4"] == "1.00 dropped, though its hazard and victim are still there unrelated try action eased 1.00 urgency eased 1.00"

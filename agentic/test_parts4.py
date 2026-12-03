@@ -2242,7 +2242,7 @@ def test_a_try_on_a_hazard_is_also_about_the_recommendations_that_protect_it(mon
     assert six["named_removed"] is True and "named_as" not in six and six["causal"] == "grounded"
     # the one that names it at neither end is still not about it
     assert four["named_removed"] is False and four["causal"] == "independent"
-    assert [c["link"] for c in t["columns"][0]["chips"]] == ["named", "unlinked", "named"]
+    assert [c["link"] for c in t["columns"][0]["chips"]] == ["named", "linked", "named"]   # #1's own quad: house_1 -> house_2 (2026-12-03)
     # no longer counted as an unrelated recommendation that moved
     assert t["rows"][0]["stability"]["of"] == 0
 
@@ -2547,3 +2547,37 @@ def test_the_model_saw_line_and_the_also_pick_take_anything():
     assert ui_iv.also_picked(None, None, ["spill_1"]) == []
     assert ui_iv.kind_phrase({"kind": "removed", "also": ["spill_1"]}, "tanker_1") == "removed tanker_1 + spill_1"
     assert ui_iv.kind_phrase({"kind": "removed"}, "fire_1") == "removed fire_1"
+
+
+def test_an_arrow_in_one_of_the_models_own_recommendations_links_too():
+    """Sunny, 2026-12-03, C: "it's strange because brush fire can reach the
+    tanker truck". Rec #4's quad is brush -> tanker; the model's graph has no
+    such arrow. An arrow in either is a link, and the cell says which."""
+    from agentic import grounding4 as g, ui_intervene as ui_iv
+    recs = [_rec(4, "Attack brush_1.", "brush_1", ["tanker_1"]),
+            _rec(5, "Shut off the leak on tanker_1.", "tanker_1", ["person_1"]),
+            _rec(2, "Fit person_1 with a mask.", "smoke_1", ["person_1"])]
+    arrows = g.quad_arrows(recs)
+    assert ("brush_1", 4, "tanker_1") in arrows and ("tanker_1", 5, "person_1") in arrows
+    hz = {"brush_1", "tanker_1", "smoke_1"}
+    assert g.quad_link({"tanker_1"}, {"brush_1"}, arrows, hz) == 4
+    # quads that point at the same victim link nothing
+    assert g.quad_link({"smoke_1"}, {"tanker_1"}, arrows, hz) is None
+    for bad in (None, "x", 3, [None], [("a",)], [3]):
+        assert g.quad_link({"tanker_1"}, {"brush_1"}, bad, hz) is None
+        assert g.quad_arrows(bad) == []
+    assert g.quad_arrows([None, 3, {"rank": 1}, {"structured_reasoning": "x"}]) == []
+    # in the table: not in the graph, in a quad -> linked, and it says from where
+    objs = [{"object_id": x, "label": x.rsplit("_", 1)[0], "state": "s"}
+            for x in ("brush_1", "tanker_1", "smoke_1", "person_1")]
+    b = {"detected_objects": objs, "threats": [{"object_id": x} for x in sorted(hz)],
+         "at_risk": [{"object_id": "person_1"}], "recommendations": recs,
+         "graph_b": {"nodes": [], "edges": []}}
+    a = {"detected_objects": [o for o in objs if o["object_id"] != "brush_1"],
+         "threats": [{"object_id": "tanker_1"}, {"object_id": "smoke_1"}],
+         "at_risk": [{"object_id": "person_1"}], "recommendations": [recs[2]]}
+    rows = {r["rank"]: r["cells"][0] for r in g.table(b, [({**_one("brush_1"), "index": 1}, a)])["rows"]}
+    assert (rows[5]["link"], rows[5]["link_from"]) == ("linked", 4)
+    assert rows[2]["link"] == "unlinked" and "link_from" not in rows[2]
+    note = ui_iv.unrelated_note(rows[5])[0]
+    assert note.children == "linked try" and "recommendation #4" in note.title
