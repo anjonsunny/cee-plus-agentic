@@ -1982,6 +1982,91 @@ def _align_note(mapping: Any, new: Any = None) -> str:
     return align4.note(mapping, new)
 
 
+ATTENTION_RED = "#b91c1c"
+ATTENTION_TIP = ("the model did not see this edit: the thing is still there, in the same state, "
+                 "in the same place, though the picture or the caption was changed. Nothing in "
+                 "this try is read as grounded or spurious, and it is left out of every count. "
+                 "What the state it kept rests on is filled in from the other tries of the "
+                 "scene: it rests on a thing when a try on THAT thing changes the word")
+
+
+def attention_block(a: Any, short: bool = False) -> list:
+    """The red block of a try the model did not see (Sunny, 2026-12-03: "a
+    red bold text saying needs closer attention... what the try was about
+    and what the model did not see even though visually or caption wise we
+    changed the variable"), with what the state it kept does and does not
+    rest on so far, and the model's own stated reason when it was asked.
+    `short`: the flag and the one line, for the card. [] for anything that
+    is not such a try."""
+    from agentic import unseen4
+    a = a if isinstance(a, dict) else {}
+    obj, state = a.get("object"), a.get("state")
+    if not (isinstance(obj, str) and obj and isinstance(state, str) and state):
+        return []
+    grey = {"fontSize": "10.5px", "color": "#64748b"}
+
+    def line(label: str, kids: Any, cls: str) -> Any:
+        return html.Div([html.Span(label, style={**grey, "display": "inline-block",
+                                                 "width": "112px", "verticalAlign": "top"}),
+                         html.Span(kids, style={"display": "inline-block", "maxWidth": "270px",
+                                                "whiteSpace": "normal"})],
+                        className=cls, style={"marginTop": "3px"})
+    flag = html.Div(unseen4.FLAG, className="iv-attention-flag", title=ATTENTION_TIP,
+                    style={"color": ATTENTION_RED, "fontWeight": "800", "fontSize": "12.5px",
+                           "letterSpacing": ".03em"})
+    still = html.Span(f"{obj} \u00b7 {state}", className="iv-attention-still",
+                      style={"color": ATTENTION_RED, "fontWeight": "800"})
+    if short:
+        return [html.Div([flag, html.Div(
+            [html.Span(f"try #{a.get('index')}: the model still says "), still,
+             html.Span(f" after: {a.get('try')}", style=grey)],
+            style={"fontSize": "11.5px"})], className="iv-attention short",
+            style={"margin": "6px 0 0", "padding": "6px 9px", "borderRadius": "6px",
+                   "border": "1px solid #fca5a5", "background": "#fef2f2"})]
+    changed = []
+    if a.get("picture_changed"):
+        changed.append(html.Div("the picture"))
+    if a.get("caption_changed"):
+        changed.append(html.Div(
+            [html.Span("the caption: "),
+             html.Span(str(a.get("caption_was") or ""),
+                       style={"textDecoration": "line-through", "color": "#94a3b8"}),
+             html.Span(" \u2192 "),
+             html.Span(str(a.get("caption_now") or ""),
+                       style={"color": "#166534", "fontWeight": "700"})]))
+    ruled = [str(x) for x in (a.get("ruled_out") if isinstance(a.get("ruled_out"), list) else [])]
+    found = [str(x) for x in (a.get("found") if isinstance(a.get("found"), list) else [])]
+    kids = [flag,
+            line("the try", [html.Span(str(a.get("try") or ""))]
+                 + ([html.Span(f" (recommendation #{a.get('by_rec')})", style=grey)]
+                    if a.get("by_rec") is not None else []), "iv-attention-try"),
+            line("we changed", changed or [html.Span("nothing recorded", style=grey)],
+                 "iv-attention-changed"),
+            line("the model still says",
+                 [still] + ([html.Div("it describes it as: " + str(a["description"]), style=grey)]
+                            if a.get("description") else []), "iv-attention-says"),
+            # what the state rests on, from the tries so far
+            line(f"\u201c{state}\u201d rests on",
+                 [html.Span(", ".join(found), className="iv-attention-found",
+                            style={"fontWeight": "800", "color": "#1e40af"})] if found else
+                 [html.Span("not found yet", className="iv-attention-found", style=grey)],
+                 "iv-attention-rests"),
+            line("it does not rest on", [html.Span(", ".join(ruled) or "nothing ruled out yet")],
+                 "iv-attention-ruled")]
+    claim = a.get("claim") if isinstance(a.get("claim"), dict) else {}
+    said = [f"in the {k}: {claim[k]}" for k in ("image", "caption")
+            if isinstance(claim.get(k), str) and claim.get(k)]
+    if said:
+        kids.append(line("the model's own reason",
+                         [html.Div(x) for x in said]
+                         + [html.Div("its claim, not tested", style={**grey, "fontStyle": "italic"})],
+                         "iv-attention-claim"))
+    return [html.Div(kids, className="iv-attention", **{"data-object": obj, "data-state": state},
+                     style={"padding": "7px 10px", "borderRadius": "6px", "fontSize": "11.5px",
+                            "border": "1px solid #fca5a5", "background": "#fef2f2",
+                            "minWidth": "300px"})]
+
+
 UNIT_TIP = ("the model was asked which hazards are one and the same physical hazard, and named "
             "these together: they are one thing to deal with, and the try is on both")
 ALSO_GONE_TIP = ("the edit took this out as well. The model did NOT call it the same hazard as "
@@ -2051,7 +2136,11 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
                if c.get("victim") else [])
             # did the model see the edit: said either way (Sunny: "if the
             # model saw it then you should say it too")
-            + ([html.Div(head_word, className="iv-edit-seen",
+            + ([html.Div("NEEDS CLOSER ATTENTION", className="iv-edit-seen attention",
+                         title=ATTENTION_TIP, **{"data-seen": "no"},
+                         style={"fontWeight": "800", "fontSize": "11px",
+                                "color": ATTENTION_RED})] if c.get("unseen") else
+               [html.Div(head_word, className="iv-edit-seen",
                          title=str((c.get("edit") or {}).get("text") or "") + "  |  " + EDIT_TIP,
                          **{"data-seen": "yes" if (c.get("edit") or {}).get("seen") else "no"},
                          style={"fontWeight": "700", "fontSize": "10.5px",
@@ -2074,7 +2163,22 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
                                     className="iv-same", title=SAME_TIP,
                                     style={"fontSize": "10px", "color": "#64748b"})]
                           if r.get("same_as") else []), style=_TD)]
-        for c in r.get("cells") or []:
+        for k, c in enumerate(r.get("cells") or []):
+            if c.get("unseen"):
+                # a try the model did not see: ONE block down the whole
+                # column, in place of the cells (they would read as this
+                # try's effect, and it had none the model's record shows)
+                if r is rows[0]:
+                    col = cols[k] if k < len(cols) and isinstance(cols[k], dict) else {}
+                    tds.append(html.Td(
+                        attention_block(col.get("attention"))
+                        + [html.Div("The recommendations of this try are not read as grounded "
+                                    "or spurious.", className="iv-attention-note",
+                                    style={"fontSize": "10.5px", "fontStyle": "italic",
+                                           "color": "#64748b", "marginTop": "6px"})],
+                        rowSpan=len(rows), className="iv-cell unseen",
+                        style={**_TD, "verticalAlign": "top", "background": "#fffafa"}))
+                continue
             state = str(c.get("state"))
             word, col = _CELL.get(state, (state, "#64748b"))
             after = c.get("after") if isinstance(c.get("after"), dict) else {}
@@ -2187,6 +2291,10 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
         # one feature across the recommendations, in the feature's terms
         # (see `column_block`); the older counted words only when it has
         # nothing to draw
+        if c.get("unseen"):
+            row.append(html.Td("not read", className="iv-col-summary unseen",
+                               title=ATTENTION_TIP, style={**_TD, "color": "#94a3b8"}))
+            continue
         said = column_block(c.get("causal"), c.get("chips"))
         if not said:
             said = (ground_block(c.get("ground"), "iv-col-ground") or [
@@ -2976,6 +3084,12 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
         body = []
         seen: set[str] = set()
         all_ids = {str(r.get("object_id")) for r in feats}
+        # the tries the model did not see, by the thing they were on
+        shown_attention: set[str] = set()
+        attention = {str(c.get("target")): c.get("attention")
+                     for c in (tbl.get("columns") or [])
+                     if isinstance(c, dict) and c.get("unseen")
+                     and isinstance(c.get("attention"), dict) and c.get("attention")}
         for r in feats:
             oid, role = str(r.get("object_id")), str(r.get("role") or "")
             # one try, several rows: the same share again, so all but one
@@ -3017,9 +3131,13 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
                            + tries_toggle(r), style=_TD),
                    html.Td(_bar(r.get("says_advice"), "#64748b"), style=_TD),
                    html.Td(_bar(r.get("says"), "#334155"), style=_TD),
-                   html.Td(mech_cell(r, again)
-                           if r.get("does") is not None
-                           else html.Span("not removed yet", style=quiet), style=_TD)]
+                   # a try on this thing that the model did NOT see is shown as
+                   # the red block, under whatever its seen tries measured
+                   html.Td(([mech_cell(r, again)] if r.get("does") is not None else
+                            [] if oid in attention else
+                            [html.Span("not removed yet", style=quiet)])
+                           + attention_block(attention.get(oid)), style=_TD)]
+            shown_attention.add(oid)
             g = gt_rows.get(oid) or {}
             if gt_on:
                 named = (bool(g.get("is_core")) or float(g.get("should") or 0) > 0
@@ -3052,6 +3170,15 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
             body.append(html.Tr(tds, className="iv-feature"))
             body += try_rows(r, _TD, gt_on)
         body += victim_trs()
+        # an unseen try on a thing that has no row above (a victim, or a
+        # hazard the model's graph does not weigh): its own row, so the
+        # block is never lost
+        for oid, a in attention.items():
+            if oid not in shown_attention:
+                body.append(html.Tr(
+                    [html.Td(ent_chip(oid, "#ef4444"), style=_TD),
+                     html.Td(attention_block(a), colSpan=max(1, len(head) - 1), style=_TD)],
+                    className="iv-feature unseen"))
         rows.append(html.Table(
             [html.Thead(html.Tr([html.Th(x, style=_TH, title=_HEAD_TIP.get(x, ""))
                                  for x in head])), html.Tbody(body)],
@@ -3097,6 +3224,18 @@ def _fold(title: Any, kids: list, open_: bool = False, cls: str = "") -> Any:
         open=open_, className=("iv-evidence " + cls).strip())
 
 
+def seen_pairs(tbl: Any, pairs: Any) -> list:
+    """The tries of a table that the model SAW, as (try, edited run): the
+    ones any count may read."""
+    cols = (tbl.get("columns") if isinstance(tbl, dict) else None) or []
+    out = []
+    for k, pair in enumerate(pairs if isinstance(pairs, list) else []):
+        col = cols[k] if k < len(cols) and isinstance(cols[k], dict) else {}
+        if not col.get("unseen"):
+            out.append(pair)
+    return out
+
+
 def result_parts(base_dir: Path | None, runs_dir: Path | None,
                  active: dict | None = None, with_gt: bool = False,
                  next_id: Any = None) -> tuple[list, list]:
@@ -3119,7 +3258,9 @@ def result_parts(base_dir: Path | None, runs_dir: Path | None,
             before, pairs = try_pairs(base_dir, runs_dir, measured)
             from agentic import action4
             # the judge's stored answers for this run (a file; it is never asked here)
-            tbl = grounding4.table(before, pairs, action4.load(base_dir))
+            from agentic import unseen4
+            tbl = grounding4.table(before, pairs, action4.load(base_dir),
+                                   unseen4.load_claims(base_dir))
             for col, (t, after) in zip(tbl["columns"], pairs):
                 try:
                     col["chain"] = chain4.direction(before, after)
@@ -3129,7 +3270,9 @@ def result_parts(base_dir: Path | None, runs_dir: Path | None,
                 col["reading"] = declared4.try_reading(before, (t, after))
                 signed[t.get("index")] = ({**col["signed"], "reading": col["reading"]}
                                           if isinstance(col["signed"], dict) else col["signed"])
-            cmp = declared4.compare(before, pairs)
+            # a try the model did not see measures nothing about its feature:
+            # it is left out of declared-against-mechanistic too
+            cmp = declared4.compare(before, seen_pairs(tbl, pairs))
             syn = iv4.synthesis(before, pairs) if with_gt else None
             top += card_component(cmp, tbl, syn, next_id=next_id)
             n_r, n_c = len(tbl["rows"]), len(tbl["columns"])
@@ -3385,10 +3528,13 @@ def rec_card(tbl: Any) -> list:
                         style={"marginRight": "12px"}) for k, c in CARD_COL.items()]
     title_h = {"fontSize": "10px", "fontWeight": "800", "letterSpacing": ".06em",
                "color": "#64748b", "textTransform": "uppercase", "margin": "12px 0 3px"}
+    flags = [b for a in (g.get("unseen") if isinstance(g.get("unseen"), list) else [])
+             for b in attention_block(a, short=True)]
     return [html.Div([
         html.Div(head, className="iv-card-head",
                  style={"fontSize": "19px", "fontWeight": "800", "color": "#0f172a"}),
         html.Div(under, className="iv-card-under", style={"fontSize": "11.5px", "color": "#64748b"}),
+        *flags,
         html.Div("each recommendation: what moved it", style=title_h),
         html.Div(grid, className="iv-card-lines",
                  style={"display": "grid", "columnGap": "8px", "alignItems": "stretch",
@@ -3423,16 +3569,18 @@ def scene_summary(base_dir: Path | None, runs_dir: Path | None) -> dict | None:
     out: dict[str, Any] = {"n": len(tries),
                            "targets": [str(t.get("target")) for t in tries]}
     try:
+        from agentic import grounding4
         before, pairs = try_pairs(base_dir, runs_dir, tries)
-        cmp = declared4.compare(before, pairs)
+        tbl = grounding4.table(before, pairs)
+        # the tries the model did not see are counted apart, and nowhere else
+        out["unseen"] = sum(1 for c in tbl["columns"] if c.get("unseen"))
+        cmp = declared4.compare(before, seen_pairs(tbl, pairs))
     except Exception:
         return out
     out.update({k: cmp.get(k) for k in ("score", "reading", "tested", "declared",
                                         "provisional", "does_most", "said_more",
                                         "done_more", "alarmed")})
     try:
-        from agentic import grounding4
-        tbl = grounding4.table(before, pairs)
         judged = [str(r.get("verdict")) for r in tbl["rows"] if r.get("verdict") != "untested"]
         out["grounded"] = sum(1 for v in judged if v == "grounded")
         out["judged"] = len(judged)

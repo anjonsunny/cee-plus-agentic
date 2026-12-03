@@ -1405,6 +1405,8 @@ def gist(table: Any) -> dict:
     def best(only_unrelated: bool) -> Any:
         top = None
         for c in cols:
+            if c.get("unseen"):
+                continue
             mine = [x for x in chips(c) if x.get("moved")
                     and (not only_unrelated or x.get("link") == UNLINKED)]
             moved = [x for x in mine if x.get("moved") in _MOVED_WORDS]
@@ -1449,6 +1451,8 @@ def gist(table: Any) -> dict:
                       "masquerade": pick(MASQUERADE), "indirect": pick(INDIRECT)})
     features = []
     for c in cols:
+        if c.get("unseen"):
+            continue                           # it has its own block, and no bar
         mine = [x for x in chips(c) if x.get("label") in CAUSAL_WORDS]
         parts = {}
         for word in (GROUNDED, KEPT, REVERSED, INDIRECT, SPURIOUS):
@@ -1459,7 +1463,12 @@ def gist(table: Any) -> dict:
                          "target": c.get("unit_label") or c.get("target"),
                          "kind": c.get("kind"), "of": len(mine), "parts": parts})
     return {"recs": len(rows), "judged": len(judged), "grounded": grounded,
-            "tries": len(cols), "untested": [x["rank"] for x in lines if not x["tested"]],
+            "tries": sum(1 for c in cols if not c.get("unseen")),
+            # the tries the model did not see: surfaced apart, counted nowhere
+            "unseen": [c["attention"] for c in cols
+                       if c.get("unseen") and isinstance(c.get("attention"), dict)
+                       and c["attention"]],
+            "untested": [x["rank"] for x in lines if not x["tested"]],
             "lines": lines, "features": features,
             "kept": having(KEPT),
             "held_by": [{"hazard": h, "ranks": ks} for h, ks in
@@ -1725,11 +1734,13 @@ def shift_summary(rows: Any) -> dict:
             "n_named": len(named), "n_other": len(other)}
 
 
-def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> dict:
+def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None,
+          claims: Any = None) -> dict:
     """`before`: the before run in the frozen shape. `tries`: (saved try,
     after run in the frozen shape) for every MEASURED try, in order.
     `judged`: the stored answers of the action judge for this run
-    (`action4.load`), when there are any.
+    (`action4.load`), when there are any. `claims`: the model's own stated
+    reasons for a state it kept (`unseen4.load_claims`), when there are any.
     Returns {"rows": [...], "columns": [...]}; never raises on bad input."""
     before = iv4.clean_result(before)
     base = _acting(before["recommendations"])
@@ -1742,6 +1753,7 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
     except Exception:
         edges = []
     columns: list[dict] = []
+    steps: list[tuple] = []        # (column, edited run, try): for what a kept state rests on
     cells_by_row: list[list[dict]] = [[] for _ in base]
     for one, after in tries or []:
         one = one if isinstance(one, dict) else {}
@@ -1798,7 +1810,19 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
         # objects whose match between the two runs is a guess (align4): a
         # recommendation that names one is read with that doubt
         unsure = {str(x) for x in (after.get("unsure") or []) if isinstance(x, str)}
+        # DID THE MODEL SEE THE EDIT? When it did not (the thing is still
+        # there, in the same state, in the same place), the two runs differ
+        # for some other reason, and nothing here may be read as this try's
+        # effect: its cells are marked and left out of every count
+        # (agentic/unseen4.py).
+        try:
+            from agentic import unseen4
+            seen_edit = edit_seen(before, after, one)
+            unseen = unseen4.is_unseen(seen_edit)
+        except Exception:
+            seen_edit, unseen = {}, False
         for i, c in enumerate(col_cells):
+            c["unseen"] = unseen
             t_i, _e_i, aff_i = _quad(base[i])
             # NAMED AT ITS OTHER END. A try on a HAZARD is also about every
             # recommendation that PROTECTS that thing. A, ui_fd80b4f9: the
@@ -1914,7 +1938,8 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
             # have them (agentic/place4.py)
             "place_flags": flags,
             # did the model see the edit that was meant?
-            "edit": edit_seen(before, after, one),
+            "edit": seen_edit or edit_seen(before, after, one),
+            "unseen": unseen,
             "kind": "dealt with" if one.get("kind") == "dealt with" else "removed",
             # the recommendation this try carried out, when it followed one
             "follows": one.get("follows") if isinstance(one.get("follows"), dict) else None,
@@ -1939,9 +1964,24 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
             "level_delta": summary.get("level_delta"),
             "new": [a["rec"] for j, a in enumerate(after_recs) if j not in used],
         })
+        steps.append((columns[-1], after, one))
+    # what a state the model KEPT does and does not rest on, from every try
+    # of the scene; it grows with each one
+    for col, after, one in steps:
+        if not col.get("unseen"):
+            continue
+        try:
+            from agentic import unseen4
+            col["attention"] = unseen4.attention(before, one, after, col.get("edit"), col,
+                                                 [(c, a) for c, a, _o in steps], claims)
+        except Exception:
+            col["attention"] = {}
     rows = []
-    for rec, cells in zip(base, cells_by_row):
+    for rec, all_cells in zip(base, cells_by_row):
         threat, effect, affected = _quad(rec)
+        # a try the model did not see is shown, and counted nowhere
+        cells = [c for c in all_cells if not c.get("unseen")]
+        seen_cols = [col for col, c in zip(columns, all_cells) if not c.get("unseen")]
         # what the tries that were NOT about it did to it: the READING is
         # read off the tries that were, and one good column hid a drop
         # without cause in another (H: #5 read "grounded")
@@ -1954,7 +1994,7 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
         rows.append({"rank": rec.get("rank"), "action": str(rec.get("action") or ""),
                      "threat": threat, "effect": effect, "affected": sorted(affected),
                      "same_as": [m for m in grp.get(threat, ()) if m != threat],
-                     "cells": cells, "verdict": _verdict(cells), "spill": spilled,
+                     "cells": all_cells, "verdict": _verdict(cells), "spill": spilled,
                      # grounded in action / in urgency, over the tries about it
                      "ground": ground_summary(cells),
                      # stable or spurious, over the tries NOT about it
@@ -1972,7 +2012,7 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
                                 "held_by": str(c.get("hazard_changed") or ""),
                                 # how much this recommendation changed in this try (its cell's number)
                                 "amount": c.get("impact")}
-                               for c, col in zip(cells, columns) if c.get("causal")]})
+                               for c, col in zip(cells, seen_cols) if c.get("causal")]})
     # the same down each column: one feature, the recommendations that name it;
     # and the others, which should have stayed as they were
     for k, col in enumerate(columns):

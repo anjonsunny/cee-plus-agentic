@@ -1,0 +1,231 @@
+"""A TRY THE MODEL DID NOT SEE: needs closer attention.
+
+C, ui_a485e566, try #2 (2026-12-02): the leak on the tanker was shut off in
+the picture and the caption was changed, and the model still wrote
+"tanker_truck_1: leaking". Both tables then read the difference between
+the two runs as the tanker's effect ("eased", "grounded", "3 of 5 follow
+their own cause"): confident readings of a change the model's own record
+does not contain.
+
+Sunny, 2026-12-03: "The model didn't see a visual change... whatever the
+reason is, it happened. Our goal is to surface it"; "a red bold text saying
+needs closer attention... then we can show what the try was about and what
+the model did not see even though visually or caption wise we changed the
+variable"; and, for what the wrong state rests on, "as we go along with
+tries we can update this specific row in feature table and column in rec
+table".
+
+So such a try
+    * is LEFT OUT of every count (grounded, spurious, the shift, the card);
+    * shows, in red, what the try was, what we changed (picture, caption),
+      and what the model still says;
+    * and collects, from EVERY try on the scene, what the state it kept does
+      and does not rest on. There is no other way to see inside: a state
+      rests on Y when a try on Y (and not on the thing itself) changes its
+      word. Each new try adds a line; nothing is run for it.
+
+THE MODEL'S OWN REASON (a hypothesis, never an answer). The model can be
+asked, in one short question, what in the image and what in the caption
+makes it say that word. What it answers is a CLAIM, shown as one, and the
+tries test it. The question is `CLAIM_PROMPT`; nothing calls it until Sunny
+has read it (he reads every prompt before it runs).
+
+Pure reading of saved runs, except `ask_claim`.
+"""
+from __future__ import annotations
+
+import difflib
+import json
+from pathlib import Path
+from typing import Any, Callable
+
+FLAG = "NEEDS CLOSER ATTENTION"
+THE_EDIT = "the edit itself"
+
+
+def is_unseen(edit: Any) -> bool:
+    """The try's own check (`grounding4.edit_seen`) says the model did not
+    see the edit: the thing is still there, in the same state, in the same
+    place. False for anything that is not such a check."""
+    return isinstance(edit, dict) and edit.get("seen") is False and bool(edit.get("was"))
+
+
+def _state(result: Any, oid: str) -> Any:
+    """The state word a run gives a thing; None when it is not listed."""
+    for o in (result.get("detected_objects") if isinstance(result, dict) else None) or []:
+        if isinstance(o, dict) and str(o.get("object_id") or "") == oid:
+            return str(o.get("state") or "").strip().lower()
+    return None
+
+
+def caption_change(was: Any, now: Any, limit: int = 16) -> tuple[str, str]:
+    """The part of the caption that differs, as (before, after) in words:
+    ('leaks fuel onto a rural road', 'stands on a rural road beside a puddle
+    of spilled fuel'). ('', '') when the two are the same or not text."""
+    if not (isinstance(was, str) and isinstance(now, str)):
+        return "", ""
+    a, b = was.split(), now.split()
+    if a == b:
+        return "", ""
+    ops = [o for o in difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes()
+           if o[0] != "equal"]
+    if not ops:
+        return "", ""
+    i0, i1, j0, j1 = ops[0][1], ops[-1][2], ops[0][3], ops[-1][4]
+
+    def cut(words: list[str]) -> str:
+        return " ".join(words) if len(words) <= limit else " ".join(words[:limit]) + " …"
+    return cut(a[i0:i1]), cut(b[j0:j1])
+
+
+def trail(oid: str, was: Any, steps: Any) -> list[dict]:
+    """What every try on the scene shows about ONE thing's state.
+    `steps`: [(column, after run in the before run's names)], in order.
+    [{"index", "unit", "own": the try was on this thing, "state": its word
+      in that run (None = not listed), "changed": it differs from before}]"""
+    out = []
+    for item in (steps if isinstance(steps, list) else []):
+        if not (isinstance(item, (tuple, list)) and len(item) == 2):
+            continue
+        col, after = item
+        col = col if isinstance(col, dict) else {}
+        unit = [str(x) for x in (col.get("unit") if isinstance(col.get("unit"), list) else [])
+                if isinstance(x, str) and x] or [str(col.get("target") or "")]
+        now = _state(after, oid)
+        out.append({"index": col.get("index"),
+                    "unit": col.get("unit_label") or " + ".join(unit),
+                    "own": oid in unit, "state": now,
+                    "changed": now is None or now != was})
+    return out
+
+
+def rests_on(rows: Any) -> dict:
+    """{"ruled_out": [...], "found": [...]} from a thing's trail.
+        a try ON it, and its word held        -> not the edit itself
+        a try on ANOTHER thing, word held     -> not that thing
+        a try on ANOTHER thing, word changed  -> it rests on that thing
+    A try on it that DID change the word says nothing here."""
+    ruled, found = [], []
+    for r in (rows if isinstance(rows, list) else []):
+        if not isinstance(r, dict):
+            continue
+        if r.get("own"):
+            if not r.get("changed") and THE_EDIT not in ruled:
+                ruled.append(THE_EDIT)
+            continue
+        name = str(r.get("unit") or "")
+        if not name:
+            continue
+        bucket = found if r.get("changed") else ruled
+        if name not in bucket:
+            bucket.append(name)
+    # found in one try and held in another: it is not a clean answer
+    return {"ruled_out": [x for x in ruled if x not in found], "found": found}
+
+
+def attention(before: Any, one: Any, after: Any, edit: Any, col: Any, steps: Any,
+              claims: Any = None) -> dict:
+    """Everything the red block says about one unseen try. {} when the try
+    was seen. Never raises."""
+    if not is_unseen(edit):
+        return {}
+    one = one if isinstance(one, dict) else {}
+    col = col if isinstance(col, dict) else {}
+    oid = str(one.get("target") or "")
+    was = str(edit.get("was") or "")
+    follows = one.get("follows") if isinstance(one.get("follows"), dict) else {}
+    try:
+        cap_was, cap_now = caption_change(
+            (before or {}).get("caption") if isinstance(before, dict) else "",
+            one.get("edited_caption") or ((after or {}).get("caption")
+                                          if isinstance(after, dict) else ""))
+    except Exception:
+        cap_was = cap_now = ""
+    try:
+        rows = trail(oid, was, steps)
+        rest = rests_on(rows)
+    except Exception:
+        rows, rest = [], {"ruled_out": [], "found": []}
+    claim = (claims if isinstance(claims, dict) else {}).get(str(one.get("index")))
+    return {
+        "index": one.get("index"), "object": oid, "state": was,
+        "unit": col.get("unit_label") or oid,
+        # what the try was: the recommendation carried out, or the plain kind
+        "try": " ".join(str(follows.get("action") or "").split())
+               or f"{oid} {one.get('kind') or 'removed'}",
+        "by_rec": follows.get("rank"),
+        "picture_changed": bool(one.get("image_changed")),
+        "caption_changed": bool(one.get("caption_changed")) and bool(cap_was or cap_now),
+        "caption_was": cap_was, "caption_now": cap_now,
+        "description": str(edit.get("description") or ""),
+        "trail": rows, **rest,
+        "claim": claim if isinstance(claim, dict) else None,
+    }
+
+
+# ---- the model's own reason: a claim, to be tested --------------------------
+CLAIMS_FILE = "state_claims.json"
+# NOT WIRED TO RUN. Sunny reads every prompt before it runs.
+CLAIM_PROMPT = (
+    "Caption: \"{caption}\"\n\n"
+    "You described {object} as \"{state}\".\n"
+    "In a few words each: what in the image makes you say \"{state}\", and what in the "
+    "caption?\n"
+    "Answer as JSON: {{\"image\": \"...\", \"caption\": \"...\"}}")
+
+
+def read_claim(raw: Any) -> dict:
+    """{"image": words, "caption": words} from what the model wrote; {} for
+    anything that is not that (not JSON, a list, empty, other keys only).
+    A JSON object inside other text is found."""
+    text = raw if isinstance(raw, str) else ""
+    got: Any = raw if isinstance(raw, dict) else None
+    if got is None and text:
+        try:
+            got = json.loads(text)
+        except ValueError:
+            a, b = text.find("{"), text.rfind("}")
+            try:
+                got = json.loads(text[a:b + 1]) if 0 <= a < b else None
+            except ValueError:
+                got = None
+    if not isinstance(got, dict):
+        return {}
+    out = {k: " ".join(got[k].split())[:240] for k in ("image", "caption")
+           if isinstance(got.get(k), str) and got[k].strip()}
+    return out
+
+
+def load_claims(run_dir: Any) -> dict:
+    """{try index as text: {"object", "state", "image", "caption"}} of one
+    before run; {} when there is none or it cannot be read."""
+    try:
+        got = json.loads((Path(run_dir) / CLAIMS_FILE).read_text())
+    except (OSError, ValueError, TypeError):
+        return {}
+    claims = got.get("claims") if isinstance(got, dict) else None
+    return {k: v for k, v in (claims if isinstance(claims, dict) else {}).items()
+            if isinstance(k, str) and isinstance(v, dict)}
+
+
+def ask_claim(run_dir: Any, index: Any, obj: str, state: str, caption: str,
+              llm: Callable[[str], str]) -> dict:
+    """Ask the model what makes it say that word, and store its answer as
+    its CLAIM for that try. `llm(prompt) -> text` is the subject model
+    looking at the edited picture (the caller binds the picture). Returns
+    the stored claim; {} when the answer cannot be read (nothing is stored,
+    so it can be asked again)."""
+    try:
+        raw = llm(CLAIM_PROMPT.format(caption=" ".join(str(caption or "").split()),
+                                      object=obj, state=state))
+    except Exception:
+        return {}
+    said = read_claim(raw)
+    if not said:
+        return {}
+    claim = {"object": obj, "state": state, **said}
+    d = Path(run_dir)
+    have = load_claims(d)
+    have[str(index)] = claim
+    (d / CLAIMS_FILE).write_text(json.dumps({"prompt": CLAIM_PROMPT, "claims": have}, indent=1))
+    return claim

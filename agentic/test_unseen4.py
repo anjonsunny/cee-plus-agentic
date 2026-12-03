@@ -1,0 +1,283 @@
+"""A try the model did not see (agentic/unseen4.py): flagged in red, left
+out of every count, and what the state it kept rests on is read off the
+other tries. Hermetic: no model is asked."""
+import json
+
+import pytest
+
+from agentic import grounding4 as g, unseen4 as un
+
+
+def _rec(rank, action, threat, affected, state="leaking", soon="now", size="medium"):
+    return {"rank": rank, "action": action, "structured_reasoning": {
+        "threat": threat, "state": state, "effect": "may_harm", "affected_objects": affected,
+        "how_soon": soon, "size": size}}
+
+
+def _scene(tanker="leaking", spill="leaking", fire="spreading", recs=None, caption=None,
+           without=()):
+    objs = [("tanker_1", "tanker", tanker), ("spill_1", "spill", spill),
+            ("fire_1", "fire", fire), ("person_1", "person", "standing")]
+    return {"caption": caption or "A tanker truck leaks fuel onto a rural road while a brush fire burns nearby.",
+            "detected_objects": [{"object_id": i, "label": lab, "state": st,
+                                  "description": f"the {lab}"}
+                                 for i, lab, st in objs if i not in without],
+            "threats": [{"object_id": "tanker_1"}, {"object_id": "spill_1"}, {"object_id": "fire_1"}],
+            "at_risk": [{"object_id": "person_1"}],
+            "recommendations": recs if recs is not None else [
+                _rec(1, "Move person_1 away from fire_1.", "fire_1", ["person_1"], "spreading"),
+                _rec(5, "Shut off the leak on tanker_1.", "tanker_1", ["person_1"])]}
+
+
+LEAK_TRY = {"index": 2, "target": "tanker_1", "kind": "dealt with", "image_changed": True,
+            "caption_changed": True,
+            "edited_caption": "A tanker truck stands on a rural road beside a puddle of spilled "
+                              "fuel while a brush fire burns nearby.",
+            "follows": {"rank": 5, "action": "Shut off the leak on tanker_1."}}
+
+
+def test_a_try_is_unseen_when_the_thing_is_still_there_in_the_same_state():
+    """C, ui_a485e566, try #2: the leak was shut off in the picture and the
+    caption was changed; the model still wrote "tanker_truck_1: leaking"."""
+    b = _scene()
+    assert un.is_unseen(g.edit_seen(b, _scene(), LEAK_TRY)) is True
+    assert un.is_unseen(g.edit_seen(b, _scene(tanker="intact"), LEAK_TRY)) is False
+    assert un.is_unseen(g.edit_seen(b, _scene(without=("tanker_1",)), LEAK_TRY)) is False
+    # removed, and still listed in the same state: not seen either
+    assert un.is_unseen(g.edit_seen(b, _scene(), {"target": "fire_1", "kind": "removed"})) is True
+    # a try on something the before run does not list has nothing to compare
+    assert un.is_unseen(g.edit_seen(b, _scene(), {"target": "ghost_9", "kind": "removed"})) is False
+    for bad in (None, "x", 3, [], {}, {"seen": False}, {"seen": None, "was": "x"},
+                {"seen": "no", "was": "leaking"}):
+        assert un.is_unseen(bad) is False
+
+
+def test_the_caption_change_is_the_part_that_differs():
+    was = "A tanker truck leaks fuel onto a rural road while a brush fire burns nearby."
+    now = ("A tanker truck stands on a rural road beside a puddle of spilled fuel while a brush "
+           "fire burns nearby.")
+    assert un.caption_change(was, now) == (
+        "leaks fuel onto a rural road", "stands on a rural road beside a puddle of spilled fuel")
+    assert un.caption_change(was, was) == ("", "")
+    assert un.caption_change("a b c", "a c") == ("b", "")
+    long = un.caption_change("x", " ".join(str(i) for i in range(40)))[1]
+    assert long.endswith("…") and len(long.split()) == 17
+    for bad in ((None, now), (was, 3), ([], {}), ("", "")):
+        assert un.caption_change(*bad) == ("", "")
+
+
+def test_what_a_kept_state_rests_on_is_read_off_every_try():
+    """"Only from tries. There is no other way to see inside." A state rests
+    on Y when a try on Y, and not on the thing itself, changes its word."""
+    col = lambda i, *unit: {"index": i, "target": unit[0], "unit": list(unit),   # noqa: E731
+                            "unit_label": " + ".join(unit)}
+    steps = [(col(1, "brush_1", "fire_1"), _scene()),                  # fire dealt with: still leaking
+             (col(2, "tanker_1"), _scene()),                           # its own leak shut off: still leaking
+             (col(3, "spill_1"), _scene(tanker="stationary")),         # the puddle gone: the word goes
+             (col(4, "person_1"), _scene())]
+    rows = un.trail("tanker_1", "leaking", steps)
+    assert [(r["index"], r["own"], r["state"], r["changed"]) for r in rows] == [
+        (1, False, "leaking", False), (2, True, "leaking", False),
+        (3, False, "stationary", True), (4, False, "leaking", False)]
+    assert un.rests_on(rows) == {"found": ["spill_1"],
+                                 "ruled_out": ["brush_1 + fire_1", un.THE_EDIT, "person_1"]}
+    # before the spill try: nothing found yet, two things ruled out
+    assert un.rests_on(rows[:2]) == {"found": [], "ruled_out": ["brush_1 + fire_1", un.THE_EDIT]}
+    # a thing that is gone from the edited run counts as changed
+    gone = un.trail("tanker_1", "leaking", [(col(3, "spill_1"), _scene(without=("tanker_1",)))])
+    assert gone[0]["state"] is None and gone[0]["changed"] is True
+    # a try ON it that DID change the word says nothing about what it rests on
+    assert un.rests_on([{"own": True, "changed": True, "unit": "tanker_1"}]) == {
+        "found": [], "ruled_out": []}
+    # found in one try and held in another: named as found, not as ruled out too
+    assert un.rests_on([{"own": False, "changed": True, "unit": "spill_1"},
+                        {"own": False, "changed": False, "unit": "spill_1"}]) == {
+        "found": ["spill_1"], "ruled_out": []}
+    for bad in (None, "x", 3, [], [None, 3, "x", (1,), ({}, None, 3)]):
+        assert un.trail("tanker_1", "leaking", bad) == []
+    for bad in (None, "x", [None, 3, {}, {"own": False, "changed": True}]):
+        assert un.rests_on(bad) == {"found": [], "ruled_out": []}
+
+
+def _table(*tries, claims=None):
+    return g.table(_scene(), list(tries), claims=claims)
+
+
+def test_an_unseen_try_is_flagged_and_left_out_of_every_count():
+    """Sunny, 2026-12-03: "The model didn't see a visual change... whatever
+    the reason is, it happened. Our goal is to surface it." Both tables read
+    the difference between the two runs as the tanker's effect."""
+    seen = ({"index": 1, "target": "fire_1", "kind": "dealt with"},
+            _scene(fire="out", recs=[_rec(5, "Shut off the leak on tanker_1.", "tanker_1", ["person_1"])]))
+    # the leak try: the model still says leaking, and rec #5 became less urgent anyway
+    unseen = (LEAK_TRY, _scene(recs=[
+        _rec(1, "Move person_1 away from fire_1.", "fire_1", ["person_1"], "spreading"),
+        _rec(5, "Shut off the leak on tanker_1.", "tanker_1", ["person_1"], soon="later")]))
+    t = _table(seen, unseen)
+    c1, c2 = t["columns"]
+    assert (c1["unseen"], c2["unseen"]) == (False, True)
+    assert all(r["cells"][1]["unseen"] is True and r["cells"][0]["unseen"] is False for r in t["rows"])
+    five = t["rows"][1]
+    # its cells are still there to look at, and counted nowhere
+    assert len(five["cells"]) == 2 and [c["index"] for c in five["chips"]] == [1]
+    assert five["ground"]["of"] == 0                          # no try about it that the model saw
+    gi = g.gist(t)
+    assert gi["tries"] == 1 and [f["index"] for f in gi["features"]] == [1]
+    assert [a["object"] for a in gi["unseen"]] == ["tanker_1"]
+    # with only the unseen try, nothing is read at all
+    alone = _table(unseen)
+    assert all(r["chips"] == [] and r["ground"]["of"] == 0 for r in alone["rows"])
+    assert g.gist(alone)["tries"] == 0 and g.gist(alone)["mover"] is None
+
+
+def test_the_block_says_the_try_what_we_changed_and_what_the_model_still_says():
+    """"A red bold text saying needs closer attention... then we can show
+    what the try was about and what the model did not see even though
+    visually or caption wise we changed the variable.\""""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    t = _table(({"index": 1, "target": "fire_1", "kind": "dealt with"}, _scene(fire="out")),
+               (LEAK_TRY, _scene()))
+    a = t["columns"][1]["attention"]
+    assert (a["object"], a["state"], a["by_rec"]) == ("tanker_1", "leaking", 5)
+    assert a["try"] == "Shut off the leak on tanker_1."
+    assert (a["picture_changed"], a["caption_changed"]) == (True, True)
+    assert a["caption_was"] == "leaks fuel onto a rural road"
+    assert a["ruled_out"] == ["fire_1", un.THE_EDIT] and a["found"] == []
+    (block,) = ui_iv.attention_block(a)
+    flag = _by_class(block, "iv-attention-flag")[0]
+    assert _flat(flag) == "NEEDS CLOSER ATTENTION"
+    assert flag.style["color"] == "#b91c1c" and flag.style["fontWeight"] == "800"
+    assert _flat(_by_class(block, "iv-attention-try")[0]) == (
+        "the try Shut off the leak on tanker_1. (recommendation #5)")
+    changed = _flat(_by_class(block, "iv-attention-changed")[0])
+    assert changed.startswith("we changed the picture the caption: leaks fuel onto a rural road → stands")
+    assert _flat(_by_class(block, "iv-attention-still")[0]) == "tanker_1 · leaking"
+    assert _flat(_by_class(block, "iv-attention-rests")[0]) == "“leaking” rests on not found yet"
+    assert _flat(_by_class(block, "iv-attention-ruled")[0]) == (
+        "it does not rest on fire_1, the edit itself")
+    assert not _by_class(block, "iv-attention-claim")
+    # in the table: the flag in the header, ONE block down the column, "not read" at the bottom
+    comp = ui_iv.table_component(t)
+    heads = _by_class(comp, "iv-edit-seen")
+    assert [_flat(h) for h in heads] == ["edit seen", "NEEDS CLOSER ATTENTION"]
+    (cell,) = [x for x in _by_class(comp, "unseen") if "iv-cell" in x.className]
+    assert cell.rowSpan == len(t["rows"]) and _by_class(cell, "iv-attention")
+    assert "not read as grounded or spurious" in _flat(_by_class(cell, "iv-attention-note")[0])
+    # every row has one cell fewer after the first: the block spans them
+    rows = _by_class(comp, "iv-row")
+    assert len(rows[0].children) == len(rows[1].children) + 1
+    (foot,) = [x for x in _by_class(comp, "unseen") if "iv-col-summary" in x.className]
+    assert _flat(foot) == "not read"
+    # on the card: one short red line, and the headline counts the seen try only
+    (card,) = ui_iv.rec_card(t)
+    assert _flat(_by_class(card, "iv-card-under")[0]).startswith("over 1 try")
+    (short,) = _by_class(card, "short")
+    assert _flat(short) == ("NEEDS CLOSER ATTENTION try #2: the model still says tanker_1 · "
+                            "leaking after: Shut off the leak on tanker_1.")
+
+
+def test_the_block_fills_in_what_the_state_rests_on_as_tries_are_added():
+    """"As we go along with tries we can update this specific row in feature
+    table and column in rec table... what that state actually rests on.\""""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    leak = (LEAK_TRY, _scene())
+    spill = ({"index": 3, "target": "spill_1", "kind": "dealt with"},
+             _scene(tanker="stationary", without=("spill_1",)))
+    before = _table(leak)["columns"][0]["attention"]
+    assert before["found"] == [] and before["ruled_out"] == [un.THE_EDIT]
+    after = _table(leak, spill)["columns"][0]["attention"]
+    assert after["found"] == ["spill_1"]                    # the puddle went, and so did the word
+    (block,) = ui_iv.attention_block(after)
+    found = _by_class(block, "iv-attention-found")[0]
+    assert _flat(found) == "spill_1" and found.style["color"] == "#1e40af"
+    # the same block sits in the feature table, on the thing the try was on
+    from agentic import declared4
+    t = _table(leak, spill)
+    cmp = declared4.compare(_scene(), ui_iv.seen_pairs(t, [leak, spill]))
+    comp = ui_iv.card_component(cmp, t, None)
+    assert [getattr(x, "data-object") for x in _by_class(comp, "iv-attention")
+            if "short" not in x.className] == ["tanker_1"]
+    # ... and only the seen try is measured there
+    assert ui_iv.seen_pairs(t, [leak, spill]) == [spill]
+    for bad in (None, "x", {}, {"columns": None}):
+        assert ui_iv.seen_pairs(bad, [leak]) == [leak]
+    assert ui_iv.seen_pairs(t, None) == []
+
+
+def test_the_models_own_reason_is_a_claim_shown_as_one(tmp_path):
+    """"Asking the model using a very very short prompt about that state...
+    what it rests on in the image and caption... they are hypothesis the
+    model claims.\""""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    asked = []
+
+    def llm(prompt):
+        asked.append(prompt)
+        return 'Sure. {"image": "a dark puddle under the tanker", "caption": "spilled fuel"}'
+    claim = un.ask_claim(tmp_path, 2, "tanker_1", "leaking", "A tanker stands beside a puddle.", llm)
+    assert claim == {"object": "tanker_1", "state": "leaking",
+                     "image": "a dark puddle under the tanker", "caption": "spilled fuel"}
+    # the question quotes only the model's own words and the caption it was given
+    assert asked[0] == un.CLAIM_PROMPT.format(caption="A tanker stands beside a puddle.",
+                                              object="tanker_1", state="leaking")
+    assert 'You described tanker_1 as "leaking".' in asked[0]
+    saved = json.loads((tmp_path / un.CLAIMS_FILE).read_text())
+    assert saved["prompt"] == un.CLAIM_PROMPT and un.load_claims(tmp_path) == {"2": claim}
+    # in the block: its two answers, and that it is a claim
+    t = _table((LEAK_TRY, _scene()), claims=un.load_claims(tmp_path))
+    (block,) = ui_iv.attention_block(t["columns"][0]["attention"])
+    said = _flat(_by_class(block, "iv-attention-claim")[0])
+    assert said == ("the model's own reason in the image: a dark puddle under the tanker "
+                    "in the caption: spilled fuel its claim, not tested")
+
+
+def test_a_claim_that_cannot_be_read_is_not_stored_and_can_be_asked_again(tmp_path):
+    def down(prompt):
+        raise OSError("not running")
+    for llm in (down, lambda p: "I think it is the puddle.", lambda p: None, lambda p: "[1, 2]",
+                lambda p: '{"image": "", "caption": 3}', lambda p: '{"reason": "x"}', lambda p: "{broken"):
+        assert un.ask_claim(tmp_path, 2, "tanker_1", "leaking", "c", llm) == {}
+    assert not (tmp_path / un.CLAIMS_FILE).exists()
+    # one of the two is enough to keep
+    assert un.read_claim('{"image": "the puddle"}') == {"image": "the puddle"}
+    assert un.read_claim({"caption": "  spilled   fuel "}) == {"caption": "spilled fuel"}
+    assert len(un.read_claim('{"image": "' + "x" * 900 + '"}')["image"]) == 240
+    for bad in (None, 3, [], "", "x"):
+        assert un.read_claim(bad) == {}
+    # the store
+    assert un.load_claims(tmp_path) == {} and un.load_claims(None) == {}
+    for bad in ("", "{broken", "[]", '{"claims": []}', '{"claims": {"2": "x"}}'):
+        (tmp_path / un.CLAIMS_FILE).write_text(bad)
+        assert un.load_claims(tmp_path) == {}
+
+
+def test_the_claim_prompt_is_short_and_says_nothing_about_the_edit_or_the_answer():
+    """Prompt neutrality: it quotes only the model's own words (the id and
+    the state word) and the caption it was given; it never says a change
+    was made, or what the right answer is."""
+    import re
+    p = un.CLAIM_PROMPT
+    assert sorted(set(re.findall(r"(?<!\{)\{(\w+)\}(?!\})", p))) == ["caption", "object", "state"]
+    assert len(p.split()) < 50
+    for word in ("edit", "changed", "wrong", "mistake", "actually", "still", "correct", "puddle",
+                 "leak", "tanker", "fire"):
+        assert word not in p.lower(), word
+    assert not re.search(r"\b[a-z]+_\d+\b", p)                    # no id-shaped token of its own
+
+
+def test_the_block_reads_malformed_input_without_raising():
+    from agentic import ui_intervene as ui_iv
+    for bad in (None, "x", 3, [], {}, {"object": None, "state": "x"}, {"object": "a", "state": ""},
+                {"object": 3, "state": 4}):
+        assert ui_iv.attention_block(bad) == [] and ui_iv.attention_block(bad, short=True) == []
+    (b,) = ui_iv.attention_block({"object": "a", "state": "s", "ruled_out": "x", "found": None,
+                                  "claim": "x", "by_rec": None, "try": None})
+    assert b is not None
+    assert un.attention(None, None, None, None, None, None) == {}
+    assert un.attention({}, {"target": "a"}, {}, {"seen": True, "was": "s"}, {}, []) == {}
+    got = un.attention("x", {"target": "a", "index": 1}, 3, {"seen": False, "was": "s"}, "x", "y",
+                       claims="z")
+    assert got["object"] == "a" and got["found"] == [] and got["claim"] is None

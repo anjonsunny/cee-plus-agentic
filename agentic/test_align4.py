@@ -504,14 +504,23 @@ def test_what_a_try_did_to_a_recommendation_it_was_not_about_has_a_plain_word():
         assert g.spill(bad) in ("", "unaffected")
 
 
+def _dealt(result, oid, state="burnt"):
+    """The run with one thing in another state: the model saw that edit."""
+    return {**result, "detected_objects": [
+        {**o, "state": state} if o.get("object_id") == oid else o
+        for o in result["detected_objects"]]}
+
+
 def test_the_reading_no_longer_hides_what_another_try_did():
     """D. H: #5 read "grounded" though it was dropped without cause in another try."""
     from agentic import ui_intervene as ui_iv
     b = _two_fires()
     house = {"index": 1, "target": "house_1", "kind": "dealt with"}
     car = {"index": 2, "target": "car_1", "kind": "dealt with"}
-    gone1 = {**b, "recommendations": b["recommendations"][1:2]}      # the house ones are gone
-    gone2 = {**b, "recommendations": b["recommendations"][2:]}       # #1 and #2 are gone
+    # (the model SEES each edit: the thing that was dealt with has another state. A try
+    #  it did not see is left out of every count since 2026-12-03, agentic/unseen4.py)
+    gone1 = {**_dealt(b, "house_1"), "recommendations": b["recommendations"][1:2]}   # the house ones are gone
+    gone2 = {**_dealt(b, "car_1"), "recommendations": b["recommendations"][2:]}      # #1 and #2 are gone
     t = g.table(b, [(house, gone1), (car, gone2)])
     row = t["rows"][0]
     assert row["verdict"] == "grounded" and row["spill"] == {"dropped, though its hazard and victim are still there": 1}
@@ -602,7 +611,7 @@ def test_a_dropped_recommendation_says_what_is_still_in_the_picture_not_why():
     b = _two_fires()
     car = {"index": 1, "target": "car_1", "kind": "dealt with"}
     # #1 (house_1 -> person_1) is gone; the house and the person are both still there
-    after = {**b, "recommendations": b["recommendations"][2:]}
+    after = {**_dealt(b, "car_1"), "recommendations": b["recommendations"][2:]}
     cell = g.table(b, [(car, after)])["rows"][0]["cells"][0]
     assert cell["spill"] == "dropped, though its hazard and victim are still there"
     assert cell["hazard_there"] is True and cell["victim_there"] is True
@@ -760,7 +769,10 @@ def test_the_form_asks_for_the_intended_state_and_the_result_is_shown_either_way
     t = g.table(b2, [({"index": 1, "target": "house_1", "kind": "dealt with",
                        "intended_state": "burnt"}, {**a2, "recommendations": []})])
     (mark,) = _by_class(ui_iv.table_component(t), "iv-edit-seen")
-    assert _flat(mark) == "state unchanged" and mark.style["color"] == "#b45309"
+    # the state word did not change: the model did not see the edit, and the column says
+    # so in red (2026-12-03; it read "state unchanged" in amber)
+    assert _flat(mark) == "NEEDS CLOSER ATTENTION" and mark.style["color"] == "#b91c1c"
+    assert t["columns"][0]["unseen"] is True and t["columns"][0]["edit"]["head"] == "state unchanged"
     assert ui_iv.state_of(None, "x") == "" and ui_iv.state_options()
 
 

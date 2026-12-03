@@ -614,8 +614,10 @@ def test_an_uncertain_pairing_shows_its_ceiling():
     before = _soon(_rec(1, "Extricate person_1.", "building_1", ["person_1"]), "now", "large")
     near = _soon(_rec(1, "Retreat person_1.", "building_1", ["person_1"]), "now", "large")
     far = _soon(_rec(2, "Shore up building_1.", "building_1", ["person_1"]), "later", "small")
-    tbl = grounding4.table(_pair_scene([before]), [({"target": "road_1", "index": 1},
-                                                    _pair_scene([far, near]))])
+    # (the try removed road_1, and the model saw that: it is gone from the edited run)
+    edited = _pair_scene([far, near])
+    edited["detected_objects"] = [o for o in edited["detected_objects"] if o["object_id"] != "road_1"]
+    tbl = grounding4.table(_pair_scene([before]), [({"target": "road_1", "index": 1}, edited)])
     cell = tbl["rows"][0]["cells"][0]
     assert cell["after"]["action"] == "Retreat person_1." and cell["impact"] == 0.0   # the closest
     assert cell["pair_of"] == 2 and cell["pair_max_rank"] == 2
@@ -865,6 +867,9 @@ def test_a_dealt_with_person_is_not_called_removed():
     tbl, cell, _row = _rescued(man_state="trapped", man_kind="distress")     # kept as it was
     assert cell["tried"] == ["person_1"] and ui_iv.still_words(cell) == "still protects person_1"
     import json
+    # (a person whose state did not change at all is a try the model did not see, drawn as
+    #  one red block since 2026-12-03; the hover is read on one the model did see)
+    tbl, cell, _row = _rescued()
     top = json.loads(getattr(_by_class(ui_iv.table_component(tbl), "iv-cell")[1], "data-bars"))["top"]
     assert "still protects person_1" in top and "still names what was removed" not in top
     # a REMOVED victim that is still named keeps the older sentence
@@ -1891,6 +1896,7 @@ def test_the_gist_counts_on_the_words_and_chips_the_table_already_shows():
     assert g.gist(still)["mover"] is None and g.gist(still)["stray"] is None
     empty = {"recs": 0, "judged": 0, "grounded": [], "reversed": [], "masquerade": [],
              "kept": [], "held_by": [], "tries": 0, "untested": [], "lines": [], "features": [],
+             "unseen": [],
              "spurious": [], "unrelated": 0, "mover": None, "stray": None}
     for bad in (None, "x", 3, [], {}, {"rows": None, "columns": "x"},
                 {"rows": [None, 3], "columns": [None, {"chips": "x"}, {"chips": [None, 3, {}]}]}):
@@ -2303,7 +2309,9 @@ def _refiled(after_action, apart, monkeypatch, after_target="dog_1"):
          "recommendations": [
              _rec(1, "Carry dog_1 to a safe location away from the smoke.", "smoke_1", ["dog_1"]),
              _rec(2, "Set a perimeter for person_1.", "smoke_1", ["dog_1", "person_1"])]}
-    a = {"detected_objects": objs, "threats": threats, "at_risk": [{"object_id": "dog_1"}],
+    # (person_1 was moved and the model saw it: another state word)
+    moved = [{**o, "state": "moved"} if o["object_id"] == "person_1" else o for o in objs]
+    a = {"detected_objects": moved, "threats": threats, "at_risk": [{"object_id": "dog_1"}],
          "recommendations": [
              _rec(1, "Tell person_1 to stay clear of smoke_1.", "smoke_1", ["person_1"]),
              _rec(2, after_action, "house_1", [after_target])]}
@@ -2411,7 +2419,8 @@ def test_a_try_on_a_hazard_the_model_wrote_as_two_objects_is_named_by_both(monke
          "recommendations": [_rec(1, "Move person_1 away.", "fire_1", ["person_1"]),
                              _rec(2, "Fit person_1 with a mask.", "smoke_1", ["person_1"]),
                              _rec(4, "Attack brush_1 with a crew.", "brush_1", ["tanker_1"])]}
-    a = {"detected_objects": [o for o in objs if o["object_id"] in ("brush_1", "person_1", "tanker_1")],
+    a = {"detected_objects": [{**o, "state": "standing"} if o["object_id"] == "brush_1" else o
+                              for o in objs if o["object_id"] in ("brush_1", "person_1", "tanker_1")],
          "threats": [], "at_risk": [], "recommendations": []}
     monkeypatch.setattr(same4, "pairs_of", lambda r: [["brush_1", "fire_1"]])
     t = g.table(b, [({**_one("brush_1"), "index": 1}, a)])

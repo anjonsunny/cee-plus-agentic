@@ -96,7 +96,10 @@ def test_a_recommendation_that_changed_hands_in_a_flagged_run_is_marked_not_remo
                   _rec(2, "car_1", ["person_1"], "Move person_1 back from car_1."),
                   _rec(3, "car_1", ["road_1"], "Put out car_1.")]}
     # the edited run swaps the two people in its words
-    after = {**before, "recommendations": [
+    # (the try was on road_1, and the model saw it: the road has another state)
+    after = {**before, "detected_objects": [
+        {**o, "state": "cleared"} if o.get("object_id") == "road_1" else dict(o) for o in OBJS],
+        "recommendations": [
         _rec(1, "house_1", ["person_1"], "Evacuate person_1 from the porch of house_1."),
         _rec(2, "car_1", ["person_2"], "Move person_2 back from car_1."),
         _rec(3, "car_1", ["road_1"], "Put out car_1.")]}

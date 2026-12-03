@@ -224,7 +224,9 @@ def test_a_row_shows_groundedness_from_the_tries_and_prefers_the_run_that_has_th
     assert c["run"] == "ui_old"                          # the run with the tries, not the newest
     g = c["grounded"]
     assert g["n"] == 2 and g["targets"] == ["fire_1", "tanker_1"]
-    assert g["grounded"] == 1 and g["judged"] == 2
+    # the second try compares the run with ITSELF: the model saw no edit, so it is
+    # left out of the counts (2026-12-03, agentic/unseen4.py)
+    assert g["grounded"] == 1 and g["judged"] == 1
     assert rows["B_pool"]["grounded"] is None
     comp = ui.scenes_component(tmp_path)
     text = _flat(comp)
@@ -233,7 +235,7 @@ def test_a_row_shows_groundedness_from_the_tries_and_prefers_the_run_that_has_th
         assert word in text, word
     cells = {_flat(r).split()[0]: _flat(_by_class(r, "scene-grounded"))
              for r in _by_class(comp, "scene-row")}
-    assert cells["C_tanker"] == "1 of 2" and cells["B_pool"] == "not tested"
+    assert cells["C_tanker"] == "1 of 1" and cells["B_pool"] == "not tested"
     # the headline column stays about trust: groundedness has its own columns
     assert "removed" not in c["headline"] and "depends" not in c["headline"]
 
