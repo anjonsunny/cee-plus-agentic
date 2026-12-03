@@ -1276,19 +1276,40 @@ def causal_doubt(c: Any) -> list[str]:
     return out
 
 
-def link_of(named: Any, quad: Any, changed: Any, edges: Any) -> str:
+def link_of(named: Any, hazard: Any, changed: Any, edges: Any, hazards: Any = None) -> str:
     """named | linked | unlinked for one recommendation and what one try
-    changed. `quad`: the ids at both ends of the recommendation. `changed`:
-    the ids the try changed. `edges`: (source, effect, target) of the
-    model's own graph of the before run. Never raises."""
+    changed. `hazard`: the recommendation's HAZARD (with the hazards the
+    model called the same as it). `changed`: the ids the try changed.
+    `edges`: (source, effect, target) of the model's own graph of the before
+    run. `hazards`: the hazards of the before run. Never raises.
+
+    LINKED = the model's own graph has an arrow BETWEEN the changed thing and
+    the recommendation's hazard, in either direction: one feeds the other
+    (fire -> smoke for the advice on the smoke; tanker -> spill for the
+    advice on the tanker when the spill is changed). The arrow FROM the
+    recommendation's hazard counts only when the changed thing is itself a
+    hazard: "the house threatens the dog" does not link a try that moved the
+    dog to the advice on the house (that is the shared-victim case again).
+
+    An arrow to what the recommendation PROTECTS does not count (Sunny,
+    2026-12-03: "so we just check if the victim is covered?... it should be
+    spurious"). It did until then, and on a scene with one victim every
+    hazard has an arrow to that victim, so every try was linked to every
+    recommendation and nothing could ever read spurious (C, ui_a485e566:
+    "unrelated: no try yet" on every row). That two hazards threaten the
+    same person is no reason for the advice on one to change when the other
+    is dealt with."""
     if named:
         return NAMED
     try:
-        q = {str(x) for x in (quad or ()) if x}
+        hz = {str(x) for x in (hazard or ()) if x}
         ch = {str(x) for x in (changed or ()) if x}
+        back = ch & {str(x) for x in (hazards or ()) if x}
         for e in edges or ():
-            if isinstance(e, (tuple, list)) and len(e) == 3 \
-                    and str(e[0]) in ch and str(e[2]) in q:
+            if not (isinstance(e, (tuple, list)) and len(e) == 3):
+                continue
+            a, b = str(e[0]), str(e[2])
+            if (a in ch and b in hz) or (a in hz and b in back):
                 return LINKED
     except Exception:
         pass
@@ -1895,8 +1916,11 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None,
             # how what the try changed stands to this recommendation, and
             # the one word for the cell (see `causal_label`)
             c["link"] = link_of(c.get("named_removed"),
-                                {t_i} | set(aff_i) | set(grp.get(t_i) or ()),
-                                set(rset) | set(tried) | set(also), edges)
+                                {t_i} | set(grp.get(t_i) or ()),
+                                set(rset) | set(tried) | set(also), edges,
+                                hazards={str(t.get("object_id") or "")
+                                         for t in before.get("threats") or []
+                                         if isinstance(t, dict)})
             # WHICH WAY THE ACTION WENT (agentic/action4.py): the "not" rule,
             # the judge (read from its stored answers, never asked here),
             # the word clusters. It is read by the cell's one word (REVERSED).

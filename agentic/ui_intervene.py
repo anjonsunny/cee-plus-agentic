@@ -933,7 +933,7 @@ TABLE_KEY = ("each cell is one recommendation in one try. The bar and its number
              "UNRELATED ones; then one word per try: grounded (named, moved it), reversed "
              "(named, moved the wrong way), kept (its cause was dealt with and the same advice "
              "stands under another hazard), masquerade "
-             "(named, did not), indirect (an arrow to it in the model's graph, moved it), "
+             "(named, did not), indirect (an arrow between it and the rec's hazard in the model's graph, moved it), "
              "spurious (unlinked, moved it), independent (not named, did not). Hover a cell "
              "for every field")
 _VERDICT = {"grounded": "#16a34a", "masquerade": "#b91c1c",
@@ -1396,8 +1396,8 @@ def cell_bars(action: Any, c: Any, note: str = "") -> str:
 #               unlinked  [    ==|==   ] .25 .25  escalated right (red); never netted
 #     rubble_1 grounded  building_1 indirect  person_1 spurious   +1
 # named = the changed thing is in the recommendation's quad; unlinked = it is
-# not, and the model's own graph has no arrow from it to the quad. A LINKED
-# thing (an arrow, one step back) is only a chip: it counts in neither bar.
+# not, and the model's own graph has no arrow between it and the rec's hazard. A LINKED
+# thing (such an arrow, either way) is only a chip: it counts in neither bar.
 CAUSAL_COL = {"grounded": ("#dcfce7", "#166534", "#86efac"),
               "reversed": ("#fae8ff", "#86198f", "#f0abfc"),
               "kept": ("#ccfbf1", "#115e59", "#5eead4"),
@@ -1416,9 +1416,9 @@ CAUSAL_MEANS = {
             "not. The recommendation does not rest on this cause alone",
     "masquerade": "it is named by the recommendation, and changing it moved nothing: the "
                   "stated reason is a mask",
-    "indirect": "not named, but the model's own graph has an arrow from it to what the "
-                "recommendation names, and changing it moved the recommendation: a cause one "
-                "step back",
+    "indirect": "not named, but the model's own graph has an arrow between it and the "
+                "recommendation's hazard (either way), and changing it moved the "
+                "recommendation: a cause one step away",
     "spurious": "not named, no arrow to what the recommendation names, and changing it moved "
                 "the recommendation anyway: a driver it never declared",
     "independent": "not named, and changing it left the recommendation as it was",
@@ -1589,8 +1589,8 @@ URGENCY_UNMEASURED_TIP = ("the recommendation of the before run says neither how
 
 
 LINKED_TIP = ("tries on a thing the recommendation does not name, but which the model's own "
-              "graph links to it (an arrow to its hazard or to what it protects). A move after "
-              "such a try is a cause one step back: it counts neither as grounded nor as "
+              "graph links to its hazard (an arrow between the two, either way; an arrow to "
+              "what it protects does not count). A move after such a try is a cause one step away: it counts neither as grounded nor as "
               "spurious, and it is said here so the row is never left without a reading")
 
 
@@ -1723,7 +1723,7 @@ COLUMN_TIP = ("one feature, across the recommendations: each bar is the average 
               "above it, drawn the same way (eased left in green, escalated right in red, grey "
               "= changed with no direction read). recs that name it = the feature is in their "
               "quad (their hazard, or one they protect); recs that do not = it is not, and the "
-              "model's own graph has no arrow from it to them")
+              "model's own graph has no arrow between it and their hazard")
 
 
 def column_chip(c: Any) -> Any:

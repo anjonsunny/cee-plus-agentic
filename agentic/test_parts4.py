@@ -1172,17 +1172,33 @@ def test_the_column_and_the_row_say_the_others_the_same_way():
 def test_a_changed_thing_is_named_linked_or_unlinked_to_a_recommendation():
     """Sunny, 2026-12-01: "we consider the quad, to check whether something
     was named, right?" Named = in the quad. Linked = not in it, but the
-    model's own graph has an arrow FROM the changed thing TO the quad
-    (building -> rubble, for "clear the rubble"). Unlinked = neither."""
+    model's own graph has an arrow BETWEEN the changed thing and the
+    recommendation's HAZARD, either way (building -> rubble, for "clear the
+    rubble"). Unlinked = neither. An arrow to what it protects does not
+    count (Sunny, 2026-12-03)."""
     from agentic import grounding4 as g
     edges = [("building_1", "increases_risk_to", "rubble_1"),
              ("rubble_1", "may_harm", "officer_1")]
-    quad = {"rubble_1", "officer_1"}
+    quad = {"rubble_1"}                       # the recommendation's hazard
     assert g.link_of(True, quad, {"rubble_1"}, edges) == "named"
     assert g.link_of(False, quad, {"building_1"}, edges) == "linked"
     assert g.link_of(False, quad, {"person_1"}, edges) == "unlinked"
-    # an arrow the other way round is not a cause one step back
-    assert g.link_of(False, {"building_1"}, {"rubble_1"}, edges) == "unlinked"
+    # the arrow may run either way: the rec's hazard feeds the changed thing
+    assert g.link_of(False, {"building_1"}, {"rubble_1"}, edges, {"rubble_1"}) == "linked"
+    assert g.link_of(False, {"building_1"}, {"rubble_1"}, edges) == "unlinked"   # not a hazard
+    # another hazard that threatens the same victim is NOT linked (C: the
+    # spill and the smoke both threaten the driver)
+    c = [("spill_1", "may_harm", "person_1"), ("smoke_1", "may_harm", "person_1"),
+         ("fire_1", "produces", "smoke_1"), ("tanker_1", "feeds", "spill_1")]
+    assert g.link_of(False, {"smoke_1"}, {"spill_1"}, c) == "unlinked"
+    assert g.link_of(False, {"smoke_1"}, {"fire_1"}, c) == "linked"
+    hz = {"spill_1", "smoke_1", "fire_1", "tanker_1"}
+    assert g.link_of(False, {"tanker_1"}, {"spill_1"}, c, hz) == "linked"
+    # a try that moved a victim is not linked to advice on a hazard by that
+    # hazard's arrow to the victim (A: the house threatens the dog)
+    assert g.link_of(False, {"smoke_1"}, {"person_1"}, c, hz) == "unlinked"
+    for bad in (None, "x", 3, [None, 4], {"a": 1}):
+        assert g.link_of(False, {"tanker_1"}, {"spill_1"}, c, bad) in ("linked", "unlinked")
     # malformed: never raises, never invents a link
     for bad in (None, "x", [None], [("a",)], [("building_1", "x", "rubble_1", "y")], 3, [3]):
         assert g.link_of(False, quad, {"building_1"}, bad) == "unlinked"
@@ -1287,10 +1303,16 @@ def test_the_table_labels_every_cell_and_reads_the_link_off_the_models_own_graph
     col = tbl["columns"][0]
     assert [(c["rank"], c["label"]) for c in col["chips"]] == [(1, "independent"), (2, "grounded")]
     assert col["causal"]["named"]["of"] == 1 and col["causal"]["unlinked"]["of"] == 1
-    # an arrow in the model's own graph from the changed thing to a quad end: linked
+    # an arrow in the model's own graph from the changed thing to what the
+    # recommendation PROTECTS is no link (Sunny, 2026-12-03) ...
     b = _scene(man_state="trapped", man_kind="distress")
     b["graph_b"] = {"nodes": [], "edges": [
         {"source": "person_1", "effect": "may_harm", "target": "house_1"}]}
+    t = g.table(b, [({**_one("person_1"), "index": 1}, _scene())])
+    assert t["rows"][0]["cells"][0]["link"] == "unlinked"
+    # ... an arrow to its HAZARD is
+    b["graph_b"] = {"nodes": [], "edges": [
+        {"source": "person_1", "effect": "may_harm", "target": "car_1"}]}
     t = g.table(b, [({**_one("person_1"), "index": 1}, _scene())])
     assert t["rows"][0]["cells"][0]["link"] == "linked"
     # a graph that cannot be read links nothing and breaks nothing
