@@ -386,7 +386,7 @@ def test_the_older_renaming_does_not_undo_the_tracking():
     al = align4.aligned(b, a)
     assert g.renames(b, al) == {}
     t = g.table(b, [({"index": 1, "target": "house_1", "kind": "dealt with"}, al)])
-    assert t["columns"][0]["also_removed"] == ["smoke_1"]              # went with the house fire
+    assert t["columns"][0]["not_listed"] == ["smoke_1"]     # the model's record, not our edit
     # the recommendation about the house's smoke is not "dropped": the same
     # action for the same car is still there, now naming the car's smoke
     # (2026-11-30: the same action kept under another hazard)
@@ -648,7 +648,7 @@ def test_nothing_but_the_try_is_under_a_column_picture_and_the_notes_are_folded_
     comp = ui_iv.table_component(t)
     ths = _by_class(comp, "iv-table")[0].children[0].children.children
     # the try, and whether the model saw the edit: nothing else
-    assert _flat(ths[2]) == "#1 child_1 dealt with \u00b7 victim edit seen"
+    assert _flat(ths[2]) == "#1 child_1 dealt with \u00b7 victim model saw: struggling \u2192 unconscious"
     (notes,) = _by_class(comp, "iv-notes")
     assert notes.open is False and "matched by its place in the picture" in _flat(notes)
     assert _flat(_by_class(notes, "iv-renamed")).startswith("#1 child_1: matched by")
@@ -762,7 +762,7 @@ def test_the_form_asks_for_the_intended_state_and_the_result_is_shown_either_way
     t = g.table(b, [({"index": 1, "target": "house_1", "kind": "dealt with",
                       "intended_state": "burnt"}, {**a, "recommendations": []})])
     (mark,) = _by_class(ui_iv.table_component(t), "iv-edit-seen")
-    assert _flat(mark) == "edit seen" and mark.style["color"] == "#16a34a"
+    assert _flat(mark) == "model saw: burning \u2192 burnt" and mark.style["color"] == "#16a34a"
     assert "intended: burnt" in mark.title
     b2, a2 = _seen_pair("burning")
     b2["recommendations"] = b["recommendations"]

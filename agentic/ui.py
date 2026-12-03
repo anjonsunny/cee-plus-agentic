@@ -6712,6 +6712,17 @@ app.layout = html.Div([
                                                    style={"flex": "1", "fontSize": "11.5px",
                                                           "color": "#111"}),
                                   ], className="iv-row-form"),
+                                  # what ELSE the same edit changed (optional): the
+                                  # try is then about all of it, and none of it is
+                                  # left to "the model no longer lists it"
+                                  html.Div([
+                                      html.Span("also", className="iv-lbl"),
+                                      dcc.Dropdown(id="iv-also", options=[], value=[], multi=True,
+                                                   placeholder="changed in the same edit "
+                                                               "(optional)",
+                                                   style={"flex": "1", "fontSize": "11.5px",
+                                                          "color": "#111"}),
+                                  ], className="iv-row-form"),
                                   html.Div([
                                       html.Span("how", className="iv-lbl"),
                                       # realistic by default: a crew cannot make a
@@ -6975,6 +6986,15 @@ def iv_setup(run_id, _n, current, value):
     return opts, keep, {"display": "block"}, note
 
 
+@app.callback(Output("iv-also", "options"), Output("iv-also", "value"),
+              Input("iv-target", "options"), Input("iv-target", "value"))
+def iv_also(options, target):
+    """The "also" list is every pick but the main one; it starts empty with
+    each new pick."""
+    from agentic import ui_intervene
+    return ui_intervene.also_options(options, target), []
+
+
 @app.callback(Output("iv-intended-from", "children"), Output("iv-intended", "value"),
               Output("iv-intended", "disabled"),
               Input("iv-target", "value"), Input("iv-kind", "value"),
@@ -7121,7 +7141,7 @@ def iv_show_channel(modality):
 def iv_start(run_id: str | None, target: str | None, modality: str | None,
              caption: str | None, upload: str | None, filename: str | None,
              kind: str | None = None, intended: str | None = None,
-             follow: Any = None) -> str:
+             follow: Any = None, also: Any = None) -> str:
     """Start the after run for one try. Returns "" on success or a plain
     reason. No model is called when the try is not valid."""
     from agentic import ui_intervene
@@ -7170,6 +7190,11 @@ def iv_start(run_id: str | None, target: str | None, modality: str | None,
     # a try that follows a recommendation keeps which one and what else it
     # acted on; the model is told nothing of it
     origin.update(rec)
+    # what else the same edit changed, as said in the form
+    more = [x for x in ui_intervene.also_picked(info, target, also)
+            if x not in (origin.get("also") or [])]
+    if more:
+        origin["also"] = list(origin.get("also") or []) + more
     after_id = start_live_run(image_bytes, name, plan["caption"],
                               settings=S, after_of=origin)
     IV_ACTIVE[info["run"]] = {
@@ -7186,13 +7211,14 @@ def iv_start(run_id: str | None, target: str | None, modality: str | None,
               State("iv-modality", "value"), State("iv-caption", "value"),
               State("iv-upload", "contents"), State("iv-upload", "filename"),
               State("iv-kind", "value"), State("iv-intended", "value"),
-              State("iv-follow", "value"),
+              State("iv-follow", "value"), State("iv-also", "value"),
               prevent_initial_call=True)
 def iv_run(n, run_id, target, modality, caption, upload, filename, kind=None, intended=None,
-           follow=None):
+           follow=None, also=None):
     if not n:
         return dash.no_update, dash.no_update
-    why = iv_start(run_id, target, modality, caption, upload, filename, kind, intended, follow)
+    why = iv_start(run_id, target, modality, caption, upload, filename, kind, intended, follow,
+                   also)
     # started: the form folds away and the running line shows on top
     return why, (dash.no_update if why else False)
 

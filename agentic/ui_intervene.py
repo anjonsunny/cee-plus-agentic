@@ -76,11 +76,11 @@ def kind_phrase(kind: Any, what: Any) -> str:
     """'removed fire_1' / 'fire_1 dealt with' / 'person_1 dealt with by
     recommendation #1' (and 'person_1 + person_2 ...' when the followed
     recommendation acted on more than one)."""
-    if kind_of(kind) != DEALT_WITH:
-        return f"removed {what}"
     also = kind.get("also") if isinstance(kind, dict) else None
     names = " + ".join([str(what)] + [str(a) for a in (also if isinstance(also, list) else [])
                                       if isinstance(a, str) and a])
+    if kind_of(kind) != DEALT_WITH:
+        return f"removed {names}"
     r = followed(kind)
     return f"{names} dealt with" + (f" by recommendation #{r}" if r is not None else "")
 TRIES_FILE = "interventions.json"
@@ -239,6 +239,29 @@ def pick_unit(info: Any, target: Any) -> list[str]:
     target = str(target or "")
     return [target] + [m for m in grp.get(target, ()) if m != target and m in cands] \
         if target else []
+
+
+def also_options(options: Any, target: Any) -> list:
+    """The form's "also" list: every thing that can be picked, but the pick."""
+    return [o for o in (options if isinstance(options, list) else [])
+            if isinstance(o, dict) and o.get("value") and o.get("value") != target]
+
+
+def also_picked(info: Any, target: Any, also: Any) -> list[str]:
+    """The ids the "also" picks stand for (a pick may cover two hazards the
+    model called the same), without the main pick's own; anything that is
+    not a thing of this run is dropped. Never raises."""
+    main = set(pick_unit(info, target))
+    cands = {str(c.get("object_id")) for c in ((info or {}).get("candidates") or [])
+             if isinstance(c, dict)} if isinstance(info, dict) else set()
+    out: list[str] = []
+    for a in (also if isinstance(also, (list, tuple)) else []):
+        if not isinstance(a, str):
+            continue
+        for x in pick_unit(info, a):
+            if x in cands and x not in main and x not in out:
+                out.append(x)
+    return out
 
 
 def option_for(info: Any, options: Any, oid: Any) -> str:
@@ -766,11 +789,17 @@ def finish_try(base_dir: Path, after_dir: Path | None, pending: dict,
         "after_run": Path(after_dir).name if after_dir else None,
         "settings": pending.get("settings"),
     }
+    # what ELSE we changed in the same edit (the form's "also"; or the other
+    # things a followed recommendation acted on)
+    also = list(dict.fromkeys(
+        str(x) for x in (pending.get("also") if isinstance(pending.get("also"), list) else [])
+        if isinstance(x, str) and x and x != str(pending.get("target") or "")))
+    if also:
+        one["also"] = also
     # a try made by following a recommendation
     if followed(pending) is not None:
         one["follows"] = pending["follows"]
-        one["also"] = [str(x) for x in (pending.get("also") if isinstance(pending.get("also"), list)
-                                        else []) if isinstance(x, str) and x]
+        one["also"] = also
         if pending.get("end") in ("hazard", "victim"):
             one["end"] = pending["end"]
     if error:
@@ -1960,9 +1989,9 @@ def column_notes(cols: Any) -> list:
                 title="each run names its objects by itself; the same object is recognised "
                       "by where it is in the picture, and the edited run is shown in this "
                       "run's names", style={**small, "color": "#b45309"}))
-        also = [str(x) for x in (c.get("also_removed") or [])]
+        also = [str(x) for x in (c.get("not_listed") or [])]
         if also:
-            out.append(html.Div(who + "also missing from the edited picture: " + ", ".join(also),
+            out.append(html.Div(who + "model no longer lists: " + ", ".join(also),
                                 className="iv-also", style={**small, "color": "#94a3b8"}))
         stay = [str(x) for x in (c.get("left_behind") or [])]
         if stay:
@@ -2092,8 +2121,24 @@ def attention_block(a: Any, short: bool = False) -> list:
 
 UNIT_TIP = ("the model was asked which hazards are one and the same physical hazard, and named "
             "these together: they are one thing to deal with, and the try is on both")
-ALSO_GONE_TIP = ("the edit took this out as well. The model did NOT call it the same hazard as "
-                 "what the try was on, so it is said apart")
+ALSO_GONE_TIP = ("names the model no longer lists after the edit. This is the model's record, "
+                 "not the picture: we did not change these, and a thing may still be there "
+                 "under another name. Advice about them is NOT counted as about this try")
+SAW_TIP = ("what the model's own record says about the thing we changed, before and after. "
+           "'we said' is the state typed in the form")
+
+
+def saw_line(edit: Any) -> str:
+    """'model saw: leaking → stationary' (and ' · we said sealed' when its
+    word is another one than ours); '' when there is nothing to compare."""
+    e = edit if isinstance(edit, dict) else {}
+    was, saw = str(e.get("was") or ""), str(e.get("saw") or "")
+    if not was or not saw:
+        return ""
+    said = str(e.get("intended") or "")
+    return (f"model saw: {was} \u2192 {saw}"
+            + (f" \u00b7 we said {said}" if e.get("as_intended") is False and said
+               and said != "not in the picture" else ""))
 
 
 def unit_chips(c: Any, ent_chip: Any) -> list:
@@ -2112,14 +2157,14 @@ def unit_chips(c: Any, ent_chip: Any) -> list:
 
 
 def also_gone_line(c: Any) -> list:
-    """'also gone: smoke_1' under a column header; [] when the edit took out
-    nothing but what the try was on."""
+    """'model no longer lists: smoke_1' under a column header: the MODEL's
+    record, said as such (Sunny, 2026-12-03); [] when it lists all the rest."""
     c = c if isinstance(c, dict) else {}
     gone = [str(x) for x in (c.get("also_gone") if isinstance(c.get("also_gone"), list) else [])
             if isinstance(x, str) and x]
     if not gone:
         return []
-    return [html.Div("also gone: " + ", ".join(gone), className="iv-also-gone",
+    return [html.Div("model no longer lists: " + ", ".join(gone), className="iv-also-gone",
                      title=ALSO_GONE_TIP,
                      style={"fontSize": "10px", "fontWeight": "600", "color": "#b45309"})]
 
@@ -2163,8 +2208,9 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
                          title=ATTENTION_TIP, **{"data-seen": "no"},
                          style={"fontWeight": "800", "fontSize": "11px",
                                 "color": ATTENTION_RED})] if c.get("unseen") else
-               [html.Div(head_word, className="iv-edit-seen",
-                         title=str((c.get("edit") or {}).get("text") or "") + "  |  " + EDIT_TIP,
+               [html.Div(saw_line(c.get("edit")) or head_word, className="iv-edit-seen",
+                         title=str((c.get("edit") or {}).get("text") or head_word)
+                         + "  |  " + SAW_TIP + "  |  " + EDIT_TIP,
                          **{"data-seen": "yes" if (c.get("edit") or {}).get("seen") else "no"},
                          style={"fontWeight": "700", "fontSize": "10.5px",
                                 "color": EDIT_COL.get(head_word, "#64748b")})]

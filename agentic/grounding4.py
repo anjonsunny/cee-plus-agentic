@@ -231,7 +231,8 @@ def _victim_cells(cells: list[dict], base: list[dict], victims: set[str],
 
 
 def _match_column(base: list[dict], after_recs: list[dict], removed: set[str],
-                  name: Any = None, victims: Any = None, stays: bool = False) -> list[dict]:
+                  name: Any = None, victims: Any = None, stays: bool = False,
+                  missing: Any = None) -> list[dict]:
     """One cell per before-recommendation for one try. HAZARD FIRST (Sunny,
     2026-11-16, on C_tanker ui_63f16495: after the fire was removed the
     model still wrote "isolate the leak at tanker_truck_1", recorded with
@@ -436,9 +437,15 @@ def _match_column(base: list[dict], after_recs: list[dict], removed: set[str],
         advice carried over to another hazard (see CARRIED_OVER), else None."""
         apart = actions_apart(i, j)
         return apart if apart < CARRIED_OVER else None
+    # (`missing`: hazards the model no longer LISTS after the edit, that we
+    #  did not change. Advice on one of them is not about the try, but its
+    #  hazard's name is gone all the same, so it is looked for here too, by
+    #  what it does and for whom: H, the house fire dealt with, the model
+    #  dropped the house's smoke and wrote the same advice under the car's.)
+    missing = {str(x) for x in (missing or ()) if isinstance(x, str)}
     moved_on = []
     for i in range(len(base)):
-        if not about(i) or raw[i] not in removed_all:
+        if not ((about(i) and raw[i] in removed_all) or raw[i] in missing):
             continue
         if any(a.get("hazard", a["quad"][0]) == raw[i] for a in after_recs):
             continue                            # its hazard still has advice: paired by hazard below
@@ -1586,7 +1593,7 @@ def edit_seen(before: Any, after: Any, one: Any) -> dict:
     # of the puddle; Sunny, 2026-12-03: "did the model see that the spill was
     # gone?" It did). That is a seen edit.
     reused = bool(removed and not gone and now == was and moved)
-    saw = ("not in its old place; the name is on another thing" if reused else
+    saw = ("the name is on another thing" if reused else
            "not in the picture" if gone else ("moved" if moved and now == was else now))
     if removed:
         seen = gone or now != was or moved
@@ -1775,7 +1782,17 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None,
             after_recs.append({"rec": r, "hazard": ren.get(t, t),
                                "quad": (name(ren.get(t, t)), e,
                                         frozenset(ren.get(x, x) for x in aff))})
-        removed = removed_set(before, after, str(one.get("target") or ""), ren)
+        # WHAT WE CHANGED and WHAT THE MODEL STOPPED LISTING are two things
+        # (Sunny, 2026-12-03: "do we show what actually happened in the image
+        # or what the model thinks happened"). A try is ABOUT what we changed:
+        # the picked thing, what the model itself called the same hazard, and
+        # what the form says was changed with it. A name that is merely
+        # missing from the model's list after the edit is not ours: C,
+        # ui_a485e566, try #4, the tanker was dealt with, the brush still
+        # burned, the model wrote it as fire_1 only, the header read "also
+        # gone: brush_1" and the advice on the brush counted as about the try.
+        listed_gone = removed_set(before, after, str(one.get("target") or ""), ren)
+        removed = [str(one.get("target"))] if one.get("target") else []
         rset = set(removed)
         # a pair the model called one hazard is removed only when BOTH are
         # gone; when the edit took one and left the other, say so
@@ -1804,7 +1821,8 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None,
                      if h in grp and all(m in rset for m in grp[h])}
         col_cells, used = _match_column(base, after_recs, rset | whole, name,
                                         victims=tried if is_victim else None,
-                                        stays=one.get("kind") == "dealt with")
+                                        stays=one.get("kind") == "dealt with",
+                                        missing=set(listed_gone) - rset)
         if is_victim:
             lab = {str(o.get("label") or "") for o in before["detected_objects"]
                    if str(o.get("object_id") or "") == target}
@@ -1966,7 +1984,10 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None,
             # went along by accident. What else the edit took out, and the
             # model did NOT call the same (the smoke), is "also gone".
             "unit": unit, "unit_label": " + ".join(unit),
-            "also_gone": [x for x in removed if x not in unit],
+            # names the model no longer lists after the edit, that are not
+            # part of what we changed: its view, never said as "gone"
+            "not_listed": [x for x in listed_gone if x not in rset and x not in unit],
+            "also_gone": [x for x in listed_gone if x not in rset and x not in unit],
             "left_behind": left_behind,
             "after_run": one.get("after_run"),
             "moved": moved, "of": len(counted),

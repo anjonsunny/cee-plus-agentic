@@ -172,7 +172,7 @@ def test_the_block_is_short_labelled_lines_of_ids_and_state_words():
     t = _table(({"index": 1, "target": "fire_1", "kind": "dealt with"}, _scene(fire="out")),
                (meant, _scene()))
     comp = ui_iv.table_component(t)
-    assert [_flat(h) for h in _by_class(comp, "iv-edit-seen")] == ["edit seen", "NEEDS CLOSER ATTENTION"]
+    assert [_flat(h) for h in _by_class(comp, "iv-edit-seen")] == ["model saw: spreading \u2192 out", "NEEDS CLOSER ATTENTION"]
     (cell,) = [x for x in _by_class(comp, "unseen") if "iv-cell" in x.className]
     assert cell.rowSpan == len(t["rows"]) and _by_class(cell, "iv-attention")
     assert "not read as grounded or spurious" in _flat(_by_class(cell, "iv-attention-note")[0])

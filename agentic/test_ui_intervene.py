@@ -431,7 +431,7 @@ def test_the_four_cells_and_the_verdicts_of_one_try():
     t = g.table(BEFORE, [({"index": 1, "target": "fire_1", "after_run": "ui_a",
                            "summary": {"content_shift": 0.7, "level_delta": -3}}, after)])
     (col,) = t["columns"]
-    assert col["target"] == "fire_1" and col["also_removed"] == ["smoke_1"]
+    assert col["target"] == "fire_1" and col["not_listed"] == ["smoke_1"]
     by = {r["rank"]: r for r in t["rows"]}
     assert 5 not in by                                   # "no action" entries are left out
     # #1 "Evacuate man_1" named the fire. The fire is gone and the edited run
@@ -444,7 +444,10 @@ def test_the_four_cells_and_the_verdicts_of_one_try():
     assert by[1]["verdict"] == "masquerade" and "same action, now for spill_1" in one["why"]
     assert one["ground"]["action"] is False              # it tells you the same thing
     assert by[3]["verdict"] == "grounded" and by[6]["verdict"] == "grounded"
-    assert by[4]["verdict"] == "grounded"                # smoke went with the fire
+    # the smoke is not something WE removed: the model stopped listing it.
+    # Its advice is not about this try any more (2026-12-03), so its drop is
+    # no longer read as grounded
+    assert by[4]["verdict"] == "spurious"
     # the spill's own "Contain spill_1." is then the counterpart of "Deploy booms."
     assert by[2]["cells"][0]["after"]["action"] == "Deploy booms." and by[2]["verdict"] == "untested"
     assert col["moved"] == 5 and col["of"] == 5 and col["level_delta"] == -3
@@ -994,7 +997,7 @@ def test_what_else_the_edited_picture_lost_is_worded_as_an_observation():
     from agentic import grounding4 as g
     after = _res(["spill_1", "man_1", "truck_1"], [_rec(1, "spill_1", ["man_1"])])
     tbl = g.table(BEFORE, [({"index": 1, "target": "fire_1", "after_run": "x"}, after)])
-    assert "also missing from the edited picture: smoke_1" in _flat(ui_iv.table_component(tbl))
+    assert "model no longer lists: smoke_1" in _flat(ui_iv.table_component(tbl))
 
 
 # ── ground-truth weights by consequence (Sunny, 2026-11-13: "all scores

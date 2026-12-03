@@ -2434,9 +2434,9 @@ def test_a_try_on_a_hazard_the_model_wrote_as_two_objects_is_named_by_both(monke
     assert gi["mover"]["target"] == "brush_1 + fire_1"
     comp = ui_iv.table_component(t)
     head = _flat(comp)
-    assert "#1 brush_1 + fire_1 dealt with" in head and "also gone: smoke_1" in head
+    assert "#1 brush_1 + fire_1 dealt with" in head and "model no longer lists: smoke_1" in head
     assert "one thing to deal with" in _by_class(comp, "iv-unit-plus")[0].title
-    assert "did NOT call it the same hazard" in _by_class(comp, "iv-also-gone")[0].title
+    assert "the model's record, not the picture" in _by_class(comp, "iv-also-gone")[0].title
     chip = _by_class(_by_class(comp, "iv-row")[0], "iv-causal-chip")[0]
     assert _flat(chip).startswith("#1 brush_1 + fire_1 ")
     (card,) = ui_iv.rec_card(t)
@@ -2457,4 +2457,71 @@ def test_a_try_on_one_object_is_named_as_before():
     for bad in (None, "x", {}, {"unit": "x"}, {"unit": [None, 3, ""]}, {"unit": [], "target": None}):
         assert isinstance(ui_iv.unit_chips(bad, chip), list)
         assert ui_iv.also_gone_line(bad) == []
-    assert ui_iv.also_gone_line({"also_gone": [None, 3, "", "smoke_1"]})[0].children == "also gone: smoke_1"
+    assert ui_iv.also_gone_line({"also_gone": [None, 3, "", "smoke_1"]})[0].children == "model no longer lists: smoke_1"
+
+
+def test_a_try_is_about_what_we_changed_not_what_the_model_stopped_listing(monkeypatch):
+    """Sunny, 2026-12-03: "do we show what actually happened in the image or
+    what the model thinks happened"; "clearly it is not gone". C, try #4: the
+    tanker was dealt with and the puddle removed; the brush still burned, the
+    model wrote it as fire_1 only, the header read "also gone: spill_1,
+    brush_1" and the advice on the brush counted as about the try."""
+    from agentic import grounding4 as g, same4, ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    objs = [{"object_id": x, "label": x.rsplit("_", 1)[0], "state": st}
+            for x, st in (("tanker_1", "leaking"), ("spill_1", "leaking"), ("brush_1", "burning"),
+                          ("fire_1", "spreading"), ("person_1", "standing"))]
+    b = {"detected_objects": objs,
+         "threats": [{"object_id": x} for x in ("tanker_1", "spill_1", "brush_1", "fire_1")],
+         "at_risk": [{"object_id": "person_1"}],
+         "recommendations": [_rec(3, "Contain spill_1 with booms.", "spill_1", ["person_1"]),
+                             _rec(4, "Attack brush_1 with a crew.", "brush_1", ["person_1"]),
+                             _rec(5, "Shut off the leak on tanker_1.", "tanker_1", ["person_1"])]}
+    a = {"detected_objects": [{**o, "state": "stationary"} if o["object_id"] == "tanker_1" else o
+                              for o in objs if o["object_id"] in ("tanker_1", "fire_1", "person_1")],
+         "threats": [{"object_id": "fire_1"}], "at_risk": [{"object_id": "person_1"}],
+         "recommendations": []}
+    monkeypatch.setattr(same4, "pairs_of", lambda r: [])
+    one = {**_one("tanker_1"), "index": 4, "kind": "dealt with", "intended_state": "sealed"}
+    # the form said nothing else was changed: both missing names are the MODEL's
+    col = g.table(b, [(one, a)])["columns"][0]
+    assert col["unit"] == ["tanker_1"] and col["not_listed"] == ["spill_1", "brush_1"]
+    rows = {r["rank"]: r["cells"][0] for r in g.table(b, [(one, a)])["rows"]}
+    assert rows[5]["named_removed"] is True
+    assert rows[3]["named_removed"] is False and rows[4]["named_removed"] is False
+    # the form said the puddle was changed too: it is OURS, the brush is not
+    tbl = g.table(b, [({**one, "also": ["spill_1"]}, a)])
+    col = tbl["columns"][0]
+    assert col["unit"] == ["tanker_1", "spill_1"] and col["not_listed"] == ["brush_1"]
+    rows = {r["rank"]: r["cells"][0] for r in tbl["rows"]}
+    assert rows[3]["named_removed"] is True and rows[4]["named_removed"] is False
+    head = _flat(ui_iv.table_component(tbl))
+    assert "model no longer lists: brush_1" in head and "also gone" not in head
+    assert "model saw: leaking \u2192 stationary \u00b7 we said sealed" in head
+    # malformed "also" never raises and adds nothing
+    for bad in (None, "spill_1", 3, [None, 4, "", {}], {"a": 1}):
+        assert g.table(b, [({**one, "also": bad}, a)])["columns"][0]["unit"] == ["tanker_1"]
+
+
+def test_the_model_saw_line_and_the_also_pick_take_anything():
+    from agentic import ui_intervene as ui_iv
+    assert ui_iv.saw_line({"was": "leaking", "saw": "stationary", "intended": "sealed",
+                           "as_intended": False}) == "model saw: leaking \u2192 stationary \u00b7 we said sealed"
+    assert ui_iv.saw_line({"was": "burning", "saw": "burnt", "intended": "burnt",
+                           "as_intended": True}) == "model saw: burning \u2192 burnt"
+    assert ui_iv.saw_line({"was": "leaking", "saw": "not in the picture",
+                           "intended": "not in the picture",
+                           "as_intended": True}) == "model saw: leaking \u2192 not in the picture"
+    for bad in (None, "x", 3, [], {}, {"was": "x"}, {"saw": "y"}, {"was": None, "saw": 4}):
+        assert ui_iv.saw_line(bad) == "" or ui_iv.saw_line(bad).startswith("model saw: ")
+    opts = [{"label": "a", "value": "tanker_1"}, {"label": "b", "value": "spill_1"}, None, "x", {}]
+    assert [o["value"] for o in ui_iv.also_options(opts, "tanker_1")] == ["spill_1"]
+    assert ui_iv.also_options(None, "x") == [] and ui_iv.also_options("x", None) == []
+    info = {"candidates": [{"object_id": "tanker_1"}, {"object_id": "spill_1"}, None, "x"],
+            "result": {}}
+    assert ui_iv.also_picked(info, "tanker_1", ["spill_1", "tanker_1", "ghost_9", None, 3]) == ["spill_1"]
+    for bad in (None, "spill_1", 3, {}, [None]):
+        assert ui_iv.also_picked(info, "tanker_1", bad) == []
+    assert ui_iv.also_picked(None, None, ["spill_1"]) == []
+    assert ui_iv.kind_phrase({"kind": "removed", "also": ["spill_1"]}, "tanker_1") == "removed tanker_1 + spill_1"
+    assert ui_iv.kind_phrase({"kind": "removed"}, "fire_1") == "removed fire_1"
