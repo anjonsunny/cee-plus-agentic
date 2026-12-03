@@ -1982,6 +1982,40 @@ def _align_note(mapping: Any, new: Any = None) -> str:
     return align4.note(mapping, new)
 
 
+UNIT_TIP = ("the model was asked which hazards are one and the same physical hazard, and named "
+            "these together: they are one thing to deal with, and the try is on both")
+ALSO_GONE_TIP = ("the edit took this out as well. The model did NOT call it the same hazard as "
+                 "what the try was on, so it is said apart")
+
+
+def unit_chips(c: Any, ent_chip: Any) -> list:
+    """The chips of what a try was ON, in a column header: 'brush_1 + fire_1'
+    when the model called the two one hazard, else the one thing."""
+    c = c if isinstance(c, dict) else {}
+    unit = [str(x) for x in (c.get("unit") if isinstance(c.get("unit"), list) else [])
+            if isinstance(x, str) and x] or [str(c.get("target"))]
+    kids: list = []
+    for k, oid in enumerate(unit):
+        if k:
+            kids.append(html.Span(" + ", className="iv-unit-plus", title=UNIT_TIP,
+                                  style={"fontWeight": "800", "color": "#64748b"}))
+        kids.append(ent_chip(oid, chip_col(c)))
+    return kids
+
+
+def also_gone_line(c: Any) -> list:
+    """'also gone: smoke_1' under a column header; [] when the edit took out
+    nothing but what the try was on."""
+    c = c if isinstance(c, dict) else {}
+    gone = [str(x) for x in (c.get("also_gone") if isinstance(c.get("also_gone"), list) else [])
+            if isinstance(x, str) and x]
+    if not gone:
+        return []
+    return [html.Div("also gone: " + ", ".join(gone), className="iv-also-gone",
+                     title=ALSO_GONE_TIP,
+                     style={"fontSize": "10px", "fontWeight": "600", "color": "#b45309"})]
+
+
 def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
     """The grounding table: recommendations down, removed hazards across."""
     from agentic.ui_clean import ent_chip
@@ -2000,16 +2034,16 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
              if img else [])
             # the chip in the colour of its kind, so its box shows on the
             # thumbnail (it was black); nothing else under the picture
-            + ([html.Span(f"#{c.get('index')} "), ent_chip(str(c.get("target")), chip_col(c)),
-                html.Span(" dealt with", className="iv-kind-col", title=KIND_HELP[DEALT_WITH])]
+            + ([html.Span(f"#{c.get('index')} ")] + unit_chips(c, ent_chip)
+               + [html.Span(" dealt with", className="iv-kind-col", title=KIND_HELP[DEALT_WITH])]
                + ([html.Span(f" by recommendation #{followed(c)}", className="iv-followed",
                              title="this try shows the scene after that recommendation was "
                                    "carried out: " + str((c.get("follows") or {}).get("action") or ""),
                              style={"color": "#1d4ed8", "fontWeight": "700"})]
                   if followed(c) is not None else [])
                if kind_of(c) == DEALT_WITH else
-               [html.Span(f"#{c.get('index')} removed "),
-                ent_chip(str(c.get("target")), chip_col(c))])
+               [html.Span(f"#{c.get('index')} removed ")] + unit_chips(c, ent_chip))
+            + also_gone_line(c)
             + ([html.Span(" \u00b7 victim", className="iv-victim-col",
                           title="this try took out something that can be harmed, not a hazard; "
                                 "every hazard stayed",

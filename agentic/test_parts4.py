@@ -2391,3 +2391,61 @@ def test_a_try_cell_says_what_happened_beside_each_small_bar():
     # malformed word lists draw nothing and raise nothing
     for bad in (None, "x", 3, [None, 3, ("a",), ("a", "b")]):
         assert not _by_class(ui_iv._mini("action", [], "", "x", bad), "iv-mini-word")
+
+
+# ---- a try is named by its unit (2026-12-02) --------------------------------
+def test_a_try_on_a_hazard_the_model_wrote_as_two_objects_is_named_by_both(monkeypatch):
+    """Sunny, 2026-12-02: "the perception should be consistent... or we
+    should not expect"; "I like it more... because the model said they are
+    together". C: one fire, written as brush_1 (burning) and fire_1
+    (spreading); the model, asked, called the two one hazard. The try read
+    "brush_1" and the fire looked like something that went along by
+    accident. The smoke, which the model did NOT call the same, went too."""
+    from agentic import grounding4 as g, same4, ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    objs = [{"object_id": x, "label": x.rsplit("_", 1)[0], "state": "s"}
+            for x in ("brush_1", "fire_1", "smoke_1", "person_1", "tanker_1")]
+    b = {"detected_objects": objs,
+         "threats": [{"object_id": x} for x in ("brush_1", "fire_1", "smoke_1")],
+         "at_risk": [{"object_id": "person_1"}],
+         "recommendations": [_rec(1, "Move person_1 away.", "fire_1", ["person_1"]),
+                             _rec(2, "Fit person_1 with a mask.", "smoke_1", ["person_1"]),
+                             _rec(4, "Attack brush_1 with a crew.", "brush_1", ["tanker_1"])]}
+    a = {"detected_objects": [o for o in objs if o["object_id"] in ("brush_1", "person_1", "tanker_1")],
+         "threats": [], "at_risk": [], "recommendations": []}
+    monkeypatch.setattr(same4, "pairs_of", lambda r: [["brush_1", "fire_1"]])
+    t = g.table(b, [({**_one("brush_1"), "index": 1}, a)])
+    col = t["columns"][0]
+    assert col["unit"] == ["brush_1", "fire_1"] and col["unit_label"] == "brush_1 + fire_1"
+    assert col["also_gone"] == ["smoke_1"]
+    # every chip of that try carries the unit's name: rec #1 names the FIRE
+    assert {c["target"] for r in t["rows"] for c in r["chips"]} == {"brush_1 + fire_1"}
+    gi = g.gist(t)
+    assert gi["features"][0]["target"] == "brush_1 + fire_1"
+    assert gi["mover"]["target"] == "brush_1 + fire_1"
+    comp = ui_iv.table_component(t)
+    head = _flat(comp)
+    assert "#1 brush_1 + fire_1 dealt with" in head and "also gone: smoke_1" in head
+    assert "one thing to deal with" in _by_class(comp, "iv-unit-plus")[0].title
+    assert "did NOT call it the same hazard" in _by_class(comp, "iv-also-gone")[0].title
+    chip = _by_class(_by_class(comp, "iv-row")[0], "iv-causal-chip")[0]
+    assert _flat(chip).startswith("#1 brush_1 + fire_1 ")
+    (card,) = ui_iv.rec_card(t)
+    assert "brush_1 + fire_1" in _flat(_by_class(card, "iv-card-feature")[0])
+
+
+def test_a_try_on_one_object_is_named_as_before():
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class
+    tbl, _c, row = _rescued()
+    col = tbl["columns"][0]
+    assert (col["unit"], col["unit_label"], col["also_gone"]) == (["person_1"], "person_1", [])
+    assert row["chips"][0]["target"] == "person_1"
+    comp = ui_iv.table_component(tbl)
+    assert not _by_class(comp, "iv-unit-plus") and not _by_class(comp, "iv-also-gone")
+    # malformed columns never raise
+    chip = lambda oid, col: oid                                             # noqa: E731
+    for bad in (None, "x", {}, {"unit": "x"}, {"unit": [None, 3, ""]}, {"unit": [], "target": None}):
+        assert isinstance(ui_iv.unit_chips(bad, chip), list)
+        assert ui_iv.also_gone_line(bad) == []
+    assert ui_iv.also_gone_line({"also_gone": [None, 3, "", "smoke_1"]})[0].children == "also gone: smoke_1"

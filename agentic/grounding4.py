@@ -1409,7 +1409,8 @@ def gist(table: Any) -> dict:
                     and (not only_unrelated or x.get("link") == UNLINKED)]
             moved = [x for x in mine if x.get("moved") in _MOVED_WORDS]
             if moved and (top is None or len(moved) > top["moved"]):
-                top = {"index": c.get("index"), "target": c.get("target"), "kind": c.get("kind"),
+                top = {"index": c.get("index"), "target": c.get("unit_label") or c.get("target"),
+                       "kind": c.get("kind"),
                        "moved": len(moved), "of": len(mine),
                        "ranks": [x.get("rank") for x in moved]}
         return top
@@ -1454,7 +1455,8 @@ def gist(table: Any) -> dict:
             total = sum(amt(x) for x in mine if x.get("label") == word)
             if total and mine:
                 parts[word] = round(total / len(mine), 2)
-        features.append({"index": c.get("index"), "target": c.get("target"),
+        features.append({"index": c.get("index"),
+                         "target": c.get("unit_label") or c.get("target"),
                          "kind": c.get("kind"), "of": len(mine), "parts": parts})
     return {"recs": len(rows), "judged": len(judged), "grounded": grounded,
             "tries": len(cols), "untested": [x["rank"] for x in lines if not x["tested"]],
@@ -1891,6 +1893,12 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
                               and set(_quad(base[i])[2]) != set(now))
         counted = [c for c in col_cells if c["state"] != TARGET_REMOVED]
         moved = sum(1 for c in counted if c["state"] in (GONE, CHANGED))
+        # the picked thing first, then its same-hazard mates that this try changed too
+        unit = [target] + [m for m in sorted(grp.get(target) or ())
+                           if m != target and m in rset] if target else []
+        # ... and whatever else the try was ON by following a recommendation
+        # ("move both officers back": E, try #3)
+        unit += [x for x in also if x not in unit]
         summary = one.get("summary") if isinstance(one.get("summary"), dict) else {}
         columns.append({
             "index": one.get("index"), "target": one.get("target"),
@@ -1912,6 +1920,18 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
             "follows": one.get("follows") if isinstance(one.get("follows"), dict) else None,
             "also": also,
             "also_removed": [x for x in removed if x != str(one.get("target") or "")],
+            # THE UNIT THE TRY WAS ON (Sunny, 2026-12-02: "the perception should
+            # be consistent... or we should not expect"; "I like it more...
+            # because the model said they are together"). The model may write
+            # ONE hazard as two objects (C: brush_1 burning and fire_1
+            # spreading; E: building_1 and rubble_1) and says so itself when
+            # asked which hazards are one and the same. Then the two are one
+            # thing to deal with, and the try is named by both, everywhere:
+            # C's try read "brush_1" and the fire looked like something that
+            # went along by accident. What else the edit took out, and the
+            # model did NOT call the same (the smoke), is "also gone".
+            "unit": unit, "unit_label": " + ".join(unit),
+            "also_gone": [x for x in removed if x not in unit],
             "left_behind": left_behind,
             "after_run": one.get("after_run"),
             "moved": moved, "of": len(counted),
@@ -1942,7 +1962,9 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None) -> d
                      # how much it moved for its own cause and for others,
                      # and one word per try (which feature moved it, and how)
                      "causal": causal_summary(cells),
-                     "chips": [{"index": col.get("index"), "target": col.get("target"),
+                     "chips": [{"index": col.get("index"),
+                                # (named by its unit: 'brush_1 + fire_1')
+                                "target": col.get("unit_label") or col.get("target"),
                                 "kind": col.get("kind"), "label": c.get("causal"),
                                 "link": c.get("link"), "doubt": c.get("causal_doubt") or [],
                                 "way": c.get("action_way") or {},
