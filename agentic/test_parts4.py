@@ -796,8 +796,9 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     reading = _by_class(_by_class(comp, "iv-row")[1], "iv-verdict")[0]
     # as bars since 2026-12-01: how much, named against unlinked; the levels on the element
     assert _flat(reading) == ("about it: action non-grounded \u00b7 urgency grounded "
-                              "action about it no change unrelated no try yet "
-                              "urgency about it eased 0.50 unrelated no try yet "
+                              "unrelated: no try yet linked: no try yet "
+                              "action about it no change unrelated no try yet linked no try yet "
+                              "urgency about it eased 0.50 unrelated no try yet linked no try yet "
                               "#1 person_1 grounded")
     # the words are back on the cell, each in the colour of its step (2026-12-01:
     # "I don't see any labeling text... about the rec itself")
@@ -810,8 +811,10 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     # the row of a recommendation no try was about says so, and how it held in the other try
     other = _by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]
     assert _flat(other) == (
-        "unrelated: non-spurious action about it no try yet unrelated no change "
-        "urgency about it no try yet unrelated not measured #1 person_1 independent")
+        "about it: no try yet unrelated: non-spurious linked: no try yet "
+        "action about it no try yet unrelated no change linked no try yet "
+        "urgency about it no try yet unrelated not measured linked no try yet "
+        "#1 person_1 independent")
     (spur,) = _by_class(other, "iv-spurious-level")
     assert getattr(spur, "data-level") == "non-spurious" and spur.style["color"] == "#16a34a"
     assert "moved in 0 of 1 unrelated tries" in spur.title
@@ -820,11 +823,13 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     # (Sunny, 2026-12-01: "show the bars in those try cells too even it stayed")
     quiet, mini = _by_class(comp, "iv-cell-ground")
     # (that recommendation says neither how soon nor how big: its urgency is not measured)
-    assert getattr(quiet, "data-about") == "no" and _flat(quiet) == "action urgency not measured"
+    assert getattr(quiet, "data-about") == "no" and _flat(quiet) == "action no change urgency not measured"
     # only the middle line in the action bar: nothing moved
     assert len(_by_class(quiet, "iv-mini-action")[0].children[1].children) == 1
-    assert _by_class(quiet, "iv-mini-unmeasured")
-    assert _flat(mini) == "action urgency"                       # two small bars, the words on hover
+    assert [getattr(x, "data-word") for x in _by_class(quiet, "iv-mini-word")] == [
+        "no change", "not measured"]
+    # two small bars, each with what happened and its number beside it (2026-12-02)
+    assert _flat(mini) == "action no change urgency eased 0.50"
     assert getattr(mini, "data-phrase") == "grounded in urgency, not in action"
     assert mini.title == "grounded in urgency, not in action"
     bottom = _by_class(comp, "iv-grounded")[0]
@@ -934,7 +939,7 @@ def test_a_cell_the_try_was_about_shows_two_small_bars_and_little_text():
     # the cell itself: the word, the two bars, nothing more
     tbl, _c, _r = _rescued(before_soon="minutes", after_soon="now")
     text = _flat(_by_class(ui_iv.table_component(tbl), "iv-cell")[1])
-    assert text == "0.10 kept, escalated action urgency"
+    assert text == "0.10 kept, escalated action no change urgency escalated 0.25"
     for bad in (None, "x", {}, {"ground": None}, {"ground": {}}, {"ground": "zz"}):
         assert ui_iv.cell_ground(bad) == []
     ui_iv.cell_ground({"ground": {"action": "x", "urgency": 3, "action_size": "big",
@@ -1355,8 +1360,9 @@ def test_the_summary_cell_is_bars_and_one_word_chips():
         assert ui_iv.causal_chips(bad) == []
     (odd,) = ui_iv.causal_block({"named": {"of": 1, "action": "x", "eased": None,
                                            "escalated": 9}}, "x")
-    assert _flat(_by_class(odd, "iv-sum-line")[2]) == "urgency about it escalated 1.00"
+    assert _flat(_by_class(odd, "iv-sum-line")[3]) == "urgency about it escalated 1.00"
     assert _flat(_by_class(odd, "iv-sum-line")[0]) == "action about it no change"
+    assert _flat(_by_class(odd, "iv-sum-line")[2]) == "linked no try yet"       # always there
     assert ui_iv.levels_text(None, "x") == "" and ui_iv.levels_text({"of": "n"}, {"of": 1}) == ""
 
 
@@ -1514,7 +1520,7 @@ def test_the_reading_in_words_reads_malformed_summaries_without_raising():
                                  "urgency_level": "minimally grounded"},
                                 {"of": 2, "moved": 1, "word": "spurious"})
     assert _flat(line) == ("about it: action super grounded \u00b7 urgency minimally grounded "
-                           "unrelated: spurious")
+                           "unrelated: spurious linked: no try yet")
 
 
 def test_the_summary_splits_the_action_by_the_way_it_went():
@@ -1823,8 +1829,10 @@ def test_a_before_recommendation_with_no_how_soon_and_no_size_is_not_measured():
     sm = g.causal_summary([c1])
     assert (sm["named"]["urgency_of"], sm["named"]["eased"]) == (0, 0.0)
     (block,) = ui_iv.causal_block(sm, [], ground=none)
-    assert _flat(_by_class(block, "iv-levels")[0]) == "about it: action grounded · urgency not measured"
-    assert _flat(_by_class(block, "iv-sum-line")[2]) == "urgency about it not measured"
+    assert _flat(_by_class(block, "iv-levels")[0]) == (
+        "about it: action grounded · urgency not measured unrelated: no try yet "
+        "linked: no try yet")
+    assert _flat(_by_class(block, "iv-sum-line")[3]) == "urgency about it not measured"
     assert "not 'no change'" in _by_class(block, "iv-sum-unmeasured")[0].title
     # the try cell says it in place of the bar; its word is still read off the action
     (mini,) = ui_iv.cell_ground({"state": g.CHANGED, "ground": {
@@ -1963,7 +1971,7 @@ def test_the_card_is_one_picture_a_line_per_recommendation_and_a_bar_per_feature
     unrelated = [_flat(x) for x in _by_class(card, "iv-card-unrelated")]
     assert unrelated == ["none", "house_2 0.36", "none", "none", "none"]
     other = [_flat(x) for x in _by_class(card, "iv-card-other")]
-    assert other == ["kept \u00b7 house_1 \u2192 house_2", "", "",
+    assert other == ["kept \u00b7 house_1", "", "",
                      "indirect \u00b7 house_1 0.10 indirect \u00b7 house_2 0.25",
                      "reversed \u00b7 house_2 0.30"]
     # the bars: as long as the amount, in the colours of the table's chips
@@ -2119,7 +2127,9 @@ def test_the_screen_says_where_the_advice_went_and_what_to_deal_with_next(monkey
     (card,) = ui_iv.rec_card(t)
     assert _flat(_by_class(card, "iv-card-head")[0]) == "0 of 1 follow their own cause"
     assert _flat(_by_class(card, "iv-card-under")[0]) == "over 1 try \u00b7 1 kept"
-    assert _flat(_by_class(card, "iv-card-other")[0]) == "kept \u00b7 house_1 \u2192 house_2"
+    kept = _by_class(card, "iv-card-other")[0]
+    assert _flat(kept) == "kept \u00b7 house_1"                 # the feature only, like every chip there
+    assert "its advice stands under house_2 now" in _by_class(kept, "iv-card-chip")[0].title
     assert ui_iv.gist_sentence(g.gist(t)) == (
         "No recommendation follows its own cause. 1 kept its advice under another hazard (#1): "
         "deal with house_2 next. house_1 moved the most: 1 of 1.")
@@ -2223,7 +2233,8 @@ def test_a_row_with_only_linked_tries_still_has_a_reading():
              {"index": 2, "target": "house_2", "label": "indirect", "link": "linked"}]
     (block,) = ui_iv.causal_block(sm, chips, ground={"of": 0}, stability={"of": 0})
     words = _by_class(block, "iv-levels")[0]
-    assert _flat(words) == "about it: no try yet linked: indirect \u00b7 moved in 2 of 2"
+    assert _flat(words) == ("about it: no try yet unrelated: no try yet "
+                            "linked: indirect \u00b7 moved in 2 of 2")
     assert getattr(_by_class(words, "iv-linked-level")[0], "data-level") == "indirect"
     assert "neither as grounded nor as spurious" in _by_class(words, "iv-linked-level")[0].title
     assert [_flat(x) for x in _by_class(block, "iv-sum-line")] == [
@@ -2232,13 +2243,18 @@ def test_a_row_with_only_linked_tries_still_has_a_reading():
     # linked tries that moved nothing: said too
     still = [{"index": 1, "target": "a", "label": "independent", "link": "linked"}]
     (b2,) = ui_iv.causal_block({"linked": {"of": 1}}, still)
-    assert _flat(_by_class(b2, "iv-levels")[0]) == "about it: no try yet linked: independent \u00b7 moved in 0 of 1"
-    # a row with no linked try has no third line and no third bar, as before
+    assert _flat(_by_class(b2, "iv-levels")[0]) == (
+        "about it: no try yet unrelated: no try yet linked: independent \u00b7 moved in 0 of 1")
+    # a row with NO linked try says so, in the same place: always three lines and three bars
+    # (Sunny, 2026-12-02: "some row summaries don't have all three... linked is missing")
     (b3,) = ui_iv.causal_block({"named": {"of": 1, "action": 0.0}}, [
         {"index": 1, "target": "a", "label": "masquerade", "link": "named"}],
         ground={"of": 1, "action": 0, "urgency": 0, "action_level": "non-grounded",
                 "urgency_level": "non-grounded"})
-    assert not _by_class(b3, "iv-levels-linked") and len(_by_class(b3, "iv-sum-line")) == 4
+    assert _flat(_by_class(b3, "iv-levels-linked")[0]) == "linked: no try yet"
+    assert _flat(_by_class(b3, "iv-levels-unrelated")[0]) == "unrelated: no try yet"
+    assert [getattr(x, "data-group") for x in _by_class(b3, "iv-sum-line")] == [
+        "named", "unlinked", "linked"] * 2
     for bad in (None, "x", (1,), (True, 2), ("1", "2"), (0, 0)):
         assert ui_iv.levels_line(None, None, bad) == []
 
@@ -2337,3 +2353,41 @@ def test_refiled_advice_needs_the_same_target_and_a_close_action(monkeypatch):
     assert g.cell_moved({"state": g.CHANGED, "hazard_changed": "house_1"}) is True
     for bad in (None, "", 3, []):
         assert g.cell_moved({"state": g.CHANGED, "hazard_changed": bad}) is False
+
+
+def test_a_try_cell_says_what_happened_beside_each_small_bar():
+    """Sunny, 2026-12-02: "in individual cell for action and urgency bars we
+    do not have any label and number beside bar"."""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+
+    def said(cell):
+        (m,) = ui_iv.cell_ground(cell)
+        return _flat(_by_class(m, "iv-mini-action")[0]), _flat(_by_class(m, "iv-mini-urgency")[0])
+    judge = lambda way: {"direction": way, "by": "judge"}                 # noqa: E731
+    base = {"state": "changed", "named_removed": True}
+    assert said({**base, "ground": {"action": True, "action_size": 0.6, "urgency": "wrong way",
+                                    "urgency_escalated": 0.25}, "action_way": judge("escalated")}) == (
+        "action escalated 0.60", "urgency escalated 0.25")
+    assert said({**base, "ground": {"action": True, "action_size": 0.4, "urgency": "followed",
+                                    "urgency_eased": 0.5}, "action_way": judge("eased")}) == (
+        "action eased 0.40", "urgency eased 0.50")
+    # another action with no direction read; both ways of urgency, never netted
+    assert said({**base, "ground": {"action": True, "action_size": 0.36, "urgency": "mixed",
+                                    "urgency_eased": 0.25, "urgency_escalated": 0.25}}) == (
+        "action changed 0.36", "urgency eased 0.25 escalated 0.25")
+    # nothing moved; urgency that cannot be compared
+    assert said({**base, "ground": {"action": False, "urgency": "not followed"}}) == (
+        "action no change", "urgency no change")
+    assert said({**base, "ground": {"action": False, "urgency": "not measured"}})[1] == (
+        "urgency not measured")
+    # the colours are the bars' colours
+    (m,) = ui_iv.cell_ground({**base, "ground": {"action": True, "action_size": 0.6,
+                                                 "urgency": "followed", "urgency_eased": 0.5},
+                              "action_way": judge("escalated")})
+    words = _by_class(m, "iv-mini-word")
+    assert [(getattr(w, "data-word"), w.style["color"]) for w in words] == [
+        ("escalated", "#b91c1c"), ("eased", "#16a34a")]
+    # malformed word lists draw nothing and raise nothing
+    for bad in (None, "x", 3, [None, 3, ("a",), ("a", "b")]):
+        assert not _by_class(ui_iv._mini("action", [], "", "x", bad), "iv-mini-word")

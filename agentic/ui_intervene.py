@@ -969,13 +969,28 @@ def ground_block(g: Any, cls: str = "iv-ground") -> list:
     return out
 
 
-def _mini(label: str, kids: list, tip: str, cls: str) -> Any:
+def _mini(label: str, kids: list, tip: str, cls: str, words: Any = None) -> Any:
+    """One small bar of a try cell, and beside it WHAT HAPPENED with its
+    number, as in the summaries (Sunny, 2026-12-02: "in individual cell for
+    action and urgency bars we do not have any label and number beside
+    bar"). `words`: [(word, amount or None, colour)]."""
+    said = []
+    for item in (words if isinstance(words, list) else []):
+        if not (isinstance(item, (tuple, list)) and len(item) == 3):
+            continue
+        word, amount, colour = item
+        said.append(html.Span(
+            f"{word} {amount:.2f}" if isinstance(amount, (int, float))
+            and not isinstance(amount, bool) else str(word),
+            className="iv-mini-word", **{"data-word": str(word)},
+            style={"fontSize": "9.5px", "marginLeft": "4px", "color": colour,
+                   "fontWeight": "700" if amount is not None else "400"}))
     return html.Div([html.Span(label, style={"display": "inline-block", "width": "46px",
                                              "fontSize": "9.5px", "color": "#64748b"}),
                      html.Span(kids, style={"display": "inline-block", "position": "relative",
                                             "width": "64px", "height": "7px",
                                             "background": "#e2e8f0", "borderRadius": "3px",
-                                            "verticalAlign": "middle"})],
+                                            "verticalAlign": "middle"})] + said,
                     className=cls, title=tip, style={"whiteSpace": "nowrap", "lineHeight": "13px"})
 
 
@@ -1053,25 +1068,29 @@ def cell_ground(c: Any) -> list:
         e, x = max(0.0, n), max(0.0, -n)
     unmeasured = u == "not measured"
     urg = [mid]
-    if unmeasured:
-        urg = [html.Span("not measured", className="iv-mini-unmeasured",
-                         style={"position": "absolute", "left": "0", "top": "-4px",
-                                "fontSize": "9px", "color": "#94a3b8", "whiteSpace": "nowrap",
-                                "background": "#fff", "paddingRight": "2px"})]
     if e and not unmeasured:
         urg.append(piece(right="50%", width=f"{e * 50:.0f}%", background="#16a34a"))
     if x and not unmeasured:
         urg.append(piece(left="50%", width=f"{x * 50:.0f}%", background="#b91c1c"))
     act_said = {"eased": "eased", "escalated": "escalated"}.get(way) or (
         "changed, no direction read" if g.get("action") is True else "the same action")
+    # the words beside the two bars, as in the summaries
+    grey = "#94a3b8"
+    act_words = ([("eased", a, "#16a34a")] if a and way == "eased" else
+                 [("escalated", a, "#b91c1c")] if a and way == "escalated" else
+                 [("changed", a, "#64748b")] if a else [("no change", None, grey)])
+    urg_words = ([("not measured", None, grey)] if unmeasured else
+                 ([("eased", e, "#16a34a")] if e else [])
+                 + ([("escalated", x, "#b91c1c")] if x else [])
+                 or [("no change", None, grey)])
     tip = (said + ("" if other else "  |  " + GROUND_TIP)
            + ("  |  action read by: " + str(g.get("action_by")) if g.get("action_by") else ""))
     return [html.Div([
         _mini("action", act,
               f"action change {a:.2f}: {'another action' if g.get('action') is True else 'the same action'}"
               f" ({grounding_line():.2f} or more counts as another action) \u00b7 {act_said}  |  " + tip,
-              "iv-mini-action"),
-        _mini("urgency", urg, f"urgency: {u}  |  " + tip, "iv-mini-urgency")],
+              "iv-mini-action", act_words),
+        _mini("urgency", urg, f"urgency: {u}  |  " + tip, "iv-mini-urgency", urg_words)],
         # (the judge's and the clusters' reading of the action is NOT drawn
         #  here: Sunny, 2026-12-01, "we were talking about summary cells". It
         #  is in the hover of the cell and in the summary cells.)
@@ -1568,14 +1587,16 @@ def levels_line(g: Any, st: Any, linked: Any = None) -> list:
              html.Span(f" \u00b7 moved in {k} of {n}",
                        style={"fontSize": "10px", "fontWeight": "600", "color": "#64748b"})],
             style={"whiteSpace": "nowrap"}))
-        if not about:                          # and say that nothing was about it, in so many words
-            about.append(html.Span("no try yet", className="iv-no-try",
-                                   style={"color": "#94a3b8"}))
-    rows = (row(GROUP_WORDS["named"], about, "iv-levels-about")
-            + row(GROUP_WORDS["unlinked"], other, "iv-levels-unrelated")
-            + row("linked", link, "iv-levels-linked"))
-    if not rows:
-        return []
+    if not (about or other or link):
+        return []                              # no try of any kind: nothing to say
+    # ALWAYS THE SAME THREE LINES, in the same order (Sunny, 2026-12-02: "some
+    # row summaries don't have all three... linked is missing"): a group with
+    # no try says so, it is not left out
+    def none_yet() -> list:
+        return [html.Span("no try yet", className="iv-no-try", style={"color": "#94a3b8"})]
+    rows = (row(GROUP_WORDS["named"], about or none_yet(), "iv-levels-about")
+            + row(GROUP_WORDS["unlinked"], other or none_yet(), "iv-levels-unrelated")
+            + row("linked", link or none_yet(), "iv-levels-linked"))
     return [html.Div(rows, className="iv-levels",
                      style={"fontSize": "10.5px", "lineHeight": "14px", "marginBottom": "2px"})]
 
@@ -1685,10 +1706,10 @@ def causal_block(summary: Any, chips: Any, column: bool = False, levels: str = "
     items = [c for c in (chips if isinstance(chips, list) else []) if isinstance(c, dict)]
     n_linked = sum(1 for c in items if c.get("link") == grounding4.LINKED)
     k_linked = sum(1 for c in items if c.get("label") == grounding4.INDIRECT)
-    if of(linked):
-        # its own pair of bars, only when the row has linked tries
-        for at, urgency in ((2, False), (5, True)):
-            lines.insert(at, _summary_line("", grounding4.LINKED, linked, urgency, tip))
+    # the linked tries have their own bar under each type, always (a row
+    # with none says "no try yet", like the other two)
+    for at, urgency in ((2, False), (5, True)):
+        lines.insert(at, _summary_line("", grounding4.LINKED, linked, urgency, tip))
     return [html.Div(levels_line(ground, stability, (k_linked, n_linked)) + lines
                      + causal_chips(chips, column),
                      className="iv-causal",
@@ -3172,10 +3193,10 @@ def _card_bar(item: Any, colour: str, right: bool) -> Any:
                            "justifyContent": "flex-start" if right else "flex-end"})
 
 
-def _card_chip(text: str, word: str) -> Any:
+def _card_chip(text: str, word: str, tip: str = "") -> Any:
     bg, fg, edge = CAUSAL_COL.get(word, CAUSAL_COL["independent"])
     return html.Span(text, className="iv-card-chip", **{"data-label": word},
-                     title=CAUSAL_MEANS.get(word, ""),
+                     title=(tip + "  |  " if tip else "") + CAUSAL_MEANS.get(word, ""),
                      style={"display": "inline-block", "fontSize": "10.5px", "fontWeight": "700",
                             "padding": "0 6px", "margin": "1px 4px 1px 0", "borderRadius": "8px",
                             "background": bg, "color": fg, "border": f"1px solid {edge}",
@@ -3215,8 +3236,13 @@ def rec_card(tbl: Any) -> list:
                              className="iv-card-none", style={**grey, "textAlign": "right"})]
         right = [_card_bar(i, CARD_COL["spurious"], True) for i in x.get("spurious") or []] or [
             html.Div("none", className="iv-card-none", style=grey)]
-        other = ([_card_chip(f"kept \u00b7 {i.get('target')} \u2192 {i.get('held_by') or '?'}",
-                             "kept") for i in x.get("kept") or []]
+        # (the feature only, like every chip here: Sunny, 2026-12-02, "I thought
+        #  we only have feature there". Where the advice went is on hover, in
+        #  the try cell and on the row's chip.)
+        other = ([_card_chip(f"kept \u00b7 {i.get('target')}", "kept",
+                             f"its advice stands under {i.get('held_by')} now"
+                             if i.get("held_by") else "")
+                  for i in x.get("kept") or []]
                  + [_card_chip(f"reversed \u00b7 {i.get('target')} {_two(_f(i.get('amount')))}",
                                "reversed") for i in x.get("reversed") or []]
                  + [_card_chip(f"indirect \u00b7 {i.get('target')} {_two(_f(i.get('amount')))}",

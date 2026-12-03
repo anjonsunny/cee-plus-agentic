@@ -522,8 +522,9 @@ def test_the_reading_no_longer_hides_what_another_try_did():
     # as bars since 2026-12-01: named against unlinked, then one word per try
     # (the fault first); the counted words are kept on the element
     assert _flat(reading) == ("about it: action grounded \u00b7 urgency grounded unrelated: spurious "
-                              "action about it eased 1.00 unrelated eased 1.00 "
-                              "urgency about it eased 1.00 unrelated eased 1.00 "
+                              "linked: no try yet "
+                              "action about it eased 1.00 unrelated eased 1.00 linked no try yet "
+                              "urgency about it eased 1.00 unrelated eased 1.00 linked no try yet "
                               "#2 car_1 spurious #1 house_1 grounded")
     assert getattr(_by_class(reading, "iv-causal")[0], "data-levels") == (
         "action: grounded \u00b7 1 of 1 | urgency: grounded \u00b7 1 of 1 | "
