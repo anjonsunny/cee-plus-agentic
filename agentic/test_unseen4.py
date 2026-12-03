@@ -281,3 +281,65 @@ def test_the_block_reads_malformed_input_without_raising():
     got = un.attention("x", {"target": "a", "index": 1}, 3, {"seen": False, "was": "s"}, "x", "y",
                        claims="z")
     assert got["object"] == "a" and got["found"] == [] and got["claim"] is None
+
+
+def _fake_run(tmp_path, monkeypatch, tbl, tries):
+    from agentic import grounding4, ui_intervene
+    monkeypatch.setattr(ui_intervene, "load_tries", lambda d: tries)
+    monkeypatch.setattr(ui_intervene, "try_pairs",
+                        lambda b, r, ts: ({}, [(t, {"caption": "after caption"}) for t in ts]))
+    monkeypatch.setattr(grounding4, "table", lambda *a, **k: tbl)
+    return tmp_path
+
+
+def test_the_model_is_asked_once_for_each_unseen_try_and_never_for_a_seen_one(tmp_path, monkeypatch):
+    """Sunny, 2026-12-03: "wire it". After a try is saved, the model is
+    asked for its reason on every try it did not see, once."""
+    tries = [{"index": 1, "status": "measured", "after_run": "ui_a"},
+             {"index": 2, "status": "measured", "after_run": "ui_b",
+              "edited_caption": "the edited caption", "settings": {"subject": "m"}}]
+    tbl = {"columns": [{"index": 1, "unseen": False},
+                       {"index": 2, "unseen": True,
+                        "attention": {"object": "tanker_1", "state": "leaking"}}]}
+    d = _fake_run(tmp_path, monkeypatch, tbl, tries)
+    seen = []
+
+    def llm_for(after_dir, subject):
+        def llm(prompt):
+            seen.append((after_dir.name, subject, prompt))
+            return {"image": "the puddle", "caption": "spilled fuel"}
+        return llm
+    assert un.ask_run(d, d, llm_for) == {"asked": 1, "stored": 1, "of": 1}
+    (name, subject, prompt), = seen
+    assert (name, subject) == ("ui_b", "m")                       # the EDITED run's picture
+    assert 'Caption: "the edited caption"' in prompt and 'tanker_1 as "leaking"' in prompt
+    assert un.load_claims(d)["2"]["image"] == "the puddle"
+    # a try with a stored claim is not asked again
+    assert un.ask_run(d, d, llm_for) == {"asked": 0, "stored": 0, "of": 1} and len(seen) == 1
+
+
+def test_a_model_that_cannot_be_reached_leaves_nothing_and_never_raises_into_the_page(tmp_path, monkeypatch):
+    tries = [{"index": 2, "status": "measured", "after_run": "ui_b"}]
+    tbl = {"columns": [{"index": 2, "unseen": True,
+                        "attention": {"object": "tanker_1", "state": "leaking"}}]}
+    d = _fake_run(tmp_path, monkeypatch, tbl, tries)
+
+    def down(after_dir, subject):
+        def llm(prompt):
+            raise OSError("not running")
+        return llm
+    assert un.ask_run(d, d, down) == {"asked": 1, "stored": 0, "of": 1}
+    assert not (d / un.CLAIMS_FILE).exists()
+
+    def no_picture(after_dir, subject):
+        raise OSError("the run folder is gone")
+    assert un.ask_run(d, d, no_picture) == {"asked": 0, "stored": 0, "of": 1}
+    # the background thread swallows everything, and waits for the judge first
+    order = []
+    import threading
+    first = threading.Thread(target=lambda: order.append("judge"))
+    first.start()
+    monkeypatch.setattr(un, "ask_run", lambda *a, **k: order.append("claim") or 1 / 0)
+    t = un.ask_in_background(d, d, after=first)
+    t.join(5)
+    assert order == ["judge", "claim"] and not t.is_alive() and t.daemon

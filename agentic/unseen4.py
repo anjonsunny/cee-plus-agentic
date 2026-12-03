@@ -27,15 +27,20 @@ So such a try
 THE MODEL'S OWN REASON (a hypothesis, never an answer). The model can be
 asked, in one short question, what in the image and what in the caption
 makes it say that word. What it answers is a CLAIM, shown as one, and the
-tries test it. The question is `CLAIM_PROMPT`; nothing calls it until Sunny
-has read it (he reads every prompt before it runs).
+tries test it. The question is `CLAIM_PROMPT` (Sunny read it and said "wire
+it", 2026-12-03). It is asked once per unseen try, in a thread of its own
+after the try is saved, never while a page is drawn; older runs are filled
+with
+    python -m agentic.unseen4 ui_a485e566
 
-Pure reading of saved runs, except `ask_claim`.
+Pure reading of saved runs, except `ask_claim` / `ask_run`.
 """
 from __future__ import annotations
 
 import difflib
 import json
+import sys
+import threading
 from pathlib import Path
 from typing import Any, Callable
 
@@ -165,7 +170,7 @@ def attention(before: Any, one: Any, after: Any, edit: Any, col: Any, steps: Any
 
 # ---- the model's own reason: a claim, to be tested --------------------------
 CLAIMS_FILE = "state_claims.json"
-# NOT WIRED TO RUN. Sunny reads every prompt before it runs.
+# Read by Sunny, word for word, before it was wired (2026-12-03).
 CLAIM_PROMPT = (
     "Caption: \"{caption}\"\n\n"
     "You described {object} as \"{state}\".\n"
@@ -229,3 +234,81 @@ def ask_claim(run_dir: Any, index: Any, obj: str, state: str, caption: str,
     have[str(index)] = claim
     (d / CLAIMS_FILE).write_text(json.dumps({"prompt": CLAIM_PROMPT, "claims": have}, indent=1))
     return claim
+
+
+def _subject_looking_at(after_dir: Any, subject: Any = None) -> Callable[[str], str]:
+    """`llm(prompt)` = the subject model with the EDITED picture of that run
+    in front of it (the same call the recommendation stage makes)."""
+    import base64
+    import mimetypes
+    from agentic import models, ui_intervene
+    from agentic.recommend import _query_vlm
+    if isinstance(subject, str) and subject:
+        models.set_subject(subject)
+    img = ui_intervene.scene_image(Path(after_dir))
+    url = None
+    if img is not None:
+        mime = mimetypes.guess_type(str(img))[0] or "image/jpeg"
+        url = f"data:{mime};base64,{base64.b64encode(img.read_bytes()).decode()}"
+    return lambda prompt: _query_vlm(prompt, image_contents=url, temperature=0.0)
+
+
+_LOCK = threading.Lock()
+
+
+def ask_run(base_dir: Any, runs_dir: Any, llm_for: Any = None) -> dict:
+    """Ask the model for its reason on every unseen try of this run that has
+    no stored claim yet. `llm_for(after_dir, subject) -> llm` (the subject
+    model with that run's picture, by default). {"asked", "stored", "of"}.
+    A try that already has a claim is never asked again."""
+    from agentic import grounding4, ui_intervene
+    base_dir, runs_dir = Path(base_dir), Path(runs_dir)
+    tries = [t for t in ui_intervene.load_tries(base_dir)
+             if isinstance(t, dict) and t.get("status") == "measured" and t.get("after_run")]
+    before, pairs = ui_intervene.try_pairs(base_dir, runs_dir, tries)
+    tbl = grounding4.table(before, pairs)
+    asked = stored = of = 0
+    with _LOCK:
+        have = load_claims(base_dir)
+        for col, (one, after) in zip(tbl["columns"], pairs):
+            a = col.get("attention") if col.get("unseen") else None
+            if not (isinstance(a, dict) and a.get("object")):
+                continue
+            of += 1
+            if str(one.get("index")) in have:
+                continue
+            after_dir = runs_dir / str(one.get("after_run"))
+            subject = (one.get("settings") or {}).get("subject") \
+                if isinstance(one.get("settings"), dict) else None
+            try:
+                llm = (llm_for or _subject_looking_at)(after_dir, subject)
+            except Exception:
+                continue
+            caption = one.get("edited_caption") or (after.get("caption")
+                                                    if isinstance(after, dict) else "")
+            asked += 1
+            if ask_claim(base_dir, one.get("index"), a["object"], a["state"], caption, llm):
+                stored += 1
+    return {"asked": asked, "stored": stored, "of": of}
+
+
+def ask_in_background(base_dir: Any, runs_dir: Any, after: Any = None) -> Any:
+    """Start `ask_run` in a thread of its own (after `after`, another thread,
+    has finished: the two models are not asked at once). Whatever goes wrong
+    there is dropped; the block then simply has no "own reason" line."""
+    def work() -> None:
+        try:
+            if after is not None:
+                after.join(600)
+            ask_run(base_dir, runs_dir)
+        except Exception:
+            pass
+    t = threading.Thread(target=work, name="state-claim", daemon=True)
+    t.start()
+    return t
+
+
+if __name__ == "__main__":
+    root = Path(__file__).resolve().parent.parent / "exports" / "agentic_runs"
+    for name in sys.argv[1:]:
+        print(name, ask_run(root / name, root))

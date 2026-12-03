@@ -7220,8 +7220,11 @@ def iv_poll(base_name: str) -> dict | None:
     if one.get("status") == "measured":
         # which way each action went, by the judge: asked in a thread of its
         # own and stored beside the tries, so no page ever waits on a model
-        from agentic import action4
-        action4.judge_in_background(Path(pending["base_dir"]), UI_RUNS_DIR)
+        from agentic import action4, unseen4
+        judging = action4.judge_in_background(Path(pending["base_dir"]), UI_RUNS_DIR)
+        # ... and, for a try the model did not see, its own stated reason for
+        # the state it kept (a claim, shown as one), once the judge is done
+        unseen4.ask_in_background(Path(pending["base_dir"]), UI_RUNS_DIR, after=judging)
     IV_ACTIVE.pop(base_name, None)
     return None
 
