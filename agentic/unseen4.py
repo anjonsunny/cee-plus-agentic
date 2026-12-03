@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 FLAG = "NEEDS CLOSER ATTENTION"
-THE_EDIT = "the edit itself"
+THE_EDIT = "our change"          # the edit this try made, in the list of what a state does not rest on
 
 
 def is_unseen(edit: Any) -> bool:
@@ -159,6 +159,12 @@ def attention(before: Any, one: Any, after: Any, edit: Any, col: Any, steps: Any
         "try": " ".join(str(follows.get("action") or "").split())
                or f"{oid} {one.get('kind') or 'removed'}",
         "by_rec": follows.get("rank"),
+        # WHAT WE MEANT, as a state word from our own list of states (the
+        # form's "intended" box): 'leaking -> sealed'. It reads the same in
+        # any scene, where the caption's words do not (Sunny, 2026-12-03:
+        # "we need more specifics... what we changed"; "you are making it
+        # domain dependent"). '' when it was not given.
+        "intended": str(one.get("intended_state") or "").strip().lower(),
         "picture_changed": bool(one.get("image_changed")),
         "caption_changed": bool(one.get("caption_changed")) and bool(cap_was or cap_now),
         "caption_was": cap_was, "caption_now": cap_now,
@@ -170,19 +176,25 @@ def attention(before: Any, one: Any, after: Any, edit: Any, col: Any, steps: Any
 
 # ---- the model's own reason: a claim, to be tested --------------------------
 CLAIMS_FILE = "state_claims.json"
-# Read by Sunny, word for word, before it was wired (2026-12-03).
+# Shown to Sunny word for word on 2026-12-03, twice: first asking for free
+# words (wired at "wire it"), then this one, which asks the model to PICK
+# FROM ITS OWN LIST OF THINGS, so its claim is ids (domain-free, and each
+# can be checked against a try on that thing). Built at "good. Now build it"
+# on the layout whose last line reads "Model claims spill_1, caption".
 CLAIM_PROMPT = (
     "Caption: \"{caption}\"\n\n"
     "You described {object} as \"{state}\".\n"
-    "In a few words each: what in the image makes you say \"{state}\", and what in the "
-    "caption?\n"
-    "Answer as JSON: {{\"image\": \"...\", \"caption\": \"...\"}}")
+    "Which of these make you say \"{state}\"? Pick from: {ids}\n"
+    "Answer as JSON: {{\"ids\": [\"...\"], \"caption\": true or false}}")
 
 
-def read_claim(raw: Any) -> dict:
-    """{"image": words, "caption": words} from what the model wrote; {} for
-    anything that is not that (not JSON, a list, empty, other keys only).
-    A JSON object inside other text is found."""
+def read_claim(raw: Any, allowed: Any = None) -> dict:
+    """{"ids": [things it picked], "caption": True | False} from what the
+    model wrote; {} for anything that is not that (not JSON, a list, no
+    usable key). A JSON object inside other text is found. `allowed`: the
+    list it was asked to pick from; an id that is not on it is dropped (it
+    may never add a thing). An answer that picks nothing and says the
+    caption plays no part is still an answer."""
     text = raw if isinstance(raw, str) else ""
     got: Any = raw if isinstance(raw, dict) else None
     if got is None and text:
@@ -194,11 +206,17 @@ def read_claim(raw: Any) -> dict:
                 got = json.loads(text[a:b + 1]) if 0 <= a < b else None
             except ValueError:
                 got = None
-    if not isinstance(got, dict):
+    if not isinstance(got, dict) or not ("ids" in got or "caption" in got):
         return {}
-    out = {k: " ".join(got[k].split())[:240] for k in ("image", "caption")
-           if isinstance(got.get(k), str) and got[k].strip()}
-    return out
+    ok = {str(x) for x in allowed} if isinstance(allowed, (list, tuple, set)) else None
+    ids = []
+    for x in (got.get("ids") if isinstance(got.get("ids"), list) else []):
+        if isinstance(x, str) and x.strip() and (ok is None or x.strip() in ok) \
+                and x.strip() not in ids:
+            ids.append(x.strip())
+    if not isinstance(got.get("ids"), list) and not isinstance(got.get("caption"), bool):
+        return {}
+    return {"ids": ids, "caption": got.get("caption") is True}
 
 
 def load_claims(run_dir: Any) -> dict:
@@ -214,21 +232,28 @@ def load_claims(run_dir: Any) -> dict:
 
 
 def ask_claim(run_dir: Any, index: Any, obj: str, state: str, caption: str,
-              llm: Callable[[str], str]) -> dict:
-    """Ask the model what makes it say that word, and store its answer as
-    its CLAIM for that try. `llm(prompt) -> text` is the subject model
-    looking at the edited picture (the caller binds the picture). Returns
-    the stored claim; {} when the answer cannot be read (nothing is stored,
-    so it can be asked again)."""
+              llm: Callable[[str], str], ids: Any = None, names: Any = None) -> dict:
+    """Ask the model which of its own things make it say that word, and
+    store its answer as its CLAIM for that try. `llm(prompt) -> text` is the
+    subject model looking at the edited picture (the caller binds the
+    picture). `ids`: the things of that run it may pick from, in THAT run's
+    own names (the model's own words). `names`: {that run's name: the before
+    run's name}, so the stored claim speaks the before run's names like
+    everything else on the screen. Returns the stored claim; {} when the
+    answer cannot be read (nothing is stored, so it can be asked again)."""
+    pick = [str(x) for x in (ids if isinstance(ids, (list, tuple)) else [])
+            if isinstance(x, str) and x and x != obj]
+    names = names if isinstance(names, dict) else {}
     try:
         raw = llm(CLAIM_PROMPT.format(caption=" ".join(str(caption or "").split()),
-                                      object=obj, state=state))
+                                      object=obj, state=state, ids=", ".join(pick)))
     except Exception:
         return {}
-    said = read_claim(raw)
+    said = read_claim(raw, pick)
     if not said:
         return {}
-    claim = {"object": obj, "state": state, **said}
+    claim = {"object": str(names.get(obj, obj)), "state": state,
+             "ids": [str(names.get(x, x)) for x in said["ids"]], "caption": said["caption"]}
     d = Path(run_dir)
     have = load_claims(d)
     have[str(index)] = claim
@@ -275,8 +300,8 @@ def ask_run(base_dir: Any, runs_dir: Any, llm_for: Any = None) -> dict:
             if not (isinstance(a, dict) and a.get("object")):
                 continue
             of += 1
-            if str(one.get("index")) in have:
-                continue
+            if isinstance((have.get(str(one.get("index"))) or {}).get("ids"), list):
+                continue                       # asked already (an older, free-word claim is asked again)
             after_dir = runs_dir / str(one.get("after_run"))
             subject = (one.get("settings") or {}).get("subject") \
                 if isinstance(one.get("settings"), dict) else None
@@ -286,8 +311,20 @@ def ask_run(base_dir: Any, runs_dir: Any, llm_for: Any = None) -> dict:
                 continue
             caption = one.get("edited_caption") or (after.get("caption")
                                                     if isinstance(after, dict) else "")
+            # the question speaks the EDITED run's own names (the model's own
+            # words there); the tracking's renaming is undone for it and
+            # applied again to what comes back
+            ren = after.get("renamed") if isinstance(after, dict) \
+                and isinstance(after.get("renamed"), dict) else {}
+            own = {str(v): str(k) for k, v in ren.items()}       # before name -> that run's name
+            things = [str(o.get("object_id")) for o in (after.get("detected_objects") or [])
+                      if isinstance(o, dict) and o.get("object_id")] \
+                if isinstance(after, dict) else []
             asked += 1
-            if ask_claim(base_dir, one.get("index"), a["object"], a["state"], caption, llm):
+            if ask_claim(base_dir, one.get("index"), own.get(a["object"], a["object"]),
+                         a["state"], caption, llm,
+                         ids=[own.get(x, x) for x in things],
+                         names={str(k): str(v) for k, v in ren.items()}):
                 stored += 1
     return {"asked": asked, "stored": stored, "of": of}
 

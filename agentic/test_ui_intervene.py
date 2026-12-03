@@ -1867,7 +1867,10 @@ def test_the_form_offers_by_a_recommendation_as_a_third_way(page):
     # the other two ways are as they were, whatever is left in WHICH
     assert "has been carried out" not in _flat(ui.iv_instructions("man_1", ui_iv.DEALT_WITH, 1, "base")[0])
     assert "has been carried out" not in _flat(ui.iv_instructions("man_1", ui_iv.REMOVED, 1, "base")[0])
-    assert ui.iv_intended("man_1", ui_iv.BY_REC, "base") == ("set by the recommendation", None, True)
+    # a try by a recommendation can say the state it is MEANT to end in too (2026-12-03:
+    # it is what the red block shows as "we changed" when the model does not see the edit)
+    was, value, disabled = ui.iv_intended("man_1", ui_iv.BY_REC, "base")
+    assert was.endswith("\u2192 ") and value is None and disabled is False
 
 
 def test_a_try_by_a_recommendation_is_a_dealt_with_try_on_the_pick(page):
@@ -1877,7 +1880,7 @@ def test_a_try_by_a_recommendation_is_a_dealt_with_try_on_the_pick(page):
     assert origin["target"] == "man_1" and origin["end"] == "victim"
     assert origin["follows"] == {"rank": 1, "action": "Move man_1 away from fire_1."}
     assert origin["kind"] == ui_iv.DEALT_WITH and origin["mode"] == ui_iv.KIND_MODE[ui_iv.DEALT_WITH]
-    assert "intended_state" not in origin
+    assert origin["intended_state"] == "burnt"            # kept for these tries too (2026-12-03)
     assert ui.IV_ACTIVE["ui_base"]["follows"]["rank"] == 1
     # the model is told nothing of it: only the edited caption goes in
     assert page["calls"][0]["caption"] == "a tanker leaks on a road"

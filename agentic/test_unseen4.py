@@ -79,6 +79,7 @@ def test_what_a_kept_state_rests_on_is_read_off_every_try():
     assert [(r["index"], r["own"], r["state"], r["changed"]) for r in rows] == [
         (1, False, "leaking", False), (2, True, "leaking", False),
         (3, False, "stationary", True), (4, False, "leaking", False)]
+    assert un.THE_EDIT == "our change"
     assert un.rests_on(rows) == {"found": ["spill_1"],
                                  "ruled_out": ["brush_1 + fire_1", un.THE_EDIT, "person_1"]}
     # before the spill try: nothing found yet, two things ruled out
@@ -130,51 +131,61 @@ def test_an_unseen_try_is_flagged_and_left_out_of_every_count():
     assert g.gist(alone)["tries"] == 0 and g.gist(alone)["mover"] is None
 
 
-def test_the_block_says_the_try_what_we_changed_and_what_the_model_still_says():
-    """"A red bold text saying needs closer attention... then we can show
-    what the try was about and what the model did not see even though
-    visually or caption wise we changed the variable.\""""
+def test_the_block_is_short_labelled_lines_of_ids_and_state_words():
+    """Sunny, 2026-12-03: "a red bold text saying needs closer attention";
+    then "the box is full of descriptions, heavy with texts, sentences...
+    you are making it domain dependent", and his own six lines; and for what
+    we changed, "we need more specifics" = the state it was MEANT to end in,
+    a word of our own list."""
     from agentic import ui_intervene as ui_iv
     from agentic.test_ui_views import _by_class, _flat
+    meant = {**LEAK_TRY, "intended_state": "sealed"}
     t = _table(({"index": 1, "target": "fire_1", "kind": "dealt with"}, _scene(fire="out")),
-               (LEAK_TRY, _scene()))
+               (meant, _scene()))
     a = t["columns"][1]["attention"]
-    assert (a["object"], a["state"], a["by_rec"]) == ("tanker_1", "leaking", 5)
-    assert a["try"] == "Shut off the leak on tanker_1."
-    assert (a["picture_changed"], a["caption_changed"]) == (True, True)
-    assert a["caption_was"] == "leaks fuel onto a rural road"
+    assert (a["object"], a["state"], a["by_rec"], a["intended"]) == ("tanker_1", "leaking", 5, "sealed")
     assert a["ruled_out"] == ["fire_1", un.THE_EDIT] and a["found"] == []
     (block,) = ui_iv.attention_block(a)
     flag = _by_class(block, "iv-attention-flag")[0]
     assert _flat(flag) == "NEEDS CLOSER ATTENTION"
     assert flag.style["color"] == "#b91c1c" and flag.style["fontWeight"] == "800"
-    assert _flat(_by_class(block, "iv-attention-try")[0]) == (
-        "the try Shut off the leak on tanker_1. (recommendation #5)")
-    changed = _flat(_by_class(block, "iv-attention-changed")[0])
-    assert changed.startswith("we changed the picture the caption: leaks fuel onto a rural road → stands")
-    assert _flat(_by_class(block, "iv-attention-still")[0]) == "tanker_1 · leaking"
-    assert _flat(_by_class(block, "iv-attention-rests")[0]) == "“leaking” rests on not found yet"
-    assert _flat(_by_class(block, "iv-attention-ruled")[0]) == (
-        "it does not rest on fire_1, the edit itself")
-    assert not _by_class(block, "iv-attention-claim")
+    lines = [_flat(x) for x in block.children[1:]]
+    assert lines == ["try #2 \u00b7 rec #5",
+                     "We changed: tanker_1 \u00b7 leaking \u2192 sealed picture \u2713 caption \u2713",
+                     "State unchanged: tanker_1 \u00b7 leaking",
+                     "Rests on:",
+                     "Not on: fire_1 \u00b7 our change (leaking \u2192 sealed)"]
+    assert _by_class(block, "iv-attention-still")[0].style["color"] == "#b91c1c"
+    # the scene's own sentences are on hover only
+    assert _by_class(block, "iv-attention-try")[0].title == "Shut off the leak on tanker_1."
+    assert "leaks fuel onto a rural road" in _by_class(block, "iv-attention-changed")[0].title
+    assert "the tanker" in _by_class(block, "iv-attention-says")[0].title
+    for words in ("Shut off the leak", "leaks fuel", "the tanker"):
+        assert words not in _flat(block), words
+    # with no intended state, the caption's changed words say what we changed
+    t = _table((LEAK_TRY, _scene()))
+    (plain,) = ui_iv.attention_block(t["columns"][0]["attention"])
+    said = _flat(_by_class(plain, "iv-attention-changed")[0])
+    assert said.startswith("We changed: picture \u2713 caption \u2713 leaks fuel onto a rural road \u2192 stands")
+    assert _flat(_by_class(plain, "iv-attention-ruled")[0]) == "Not on: our change"
     # in the table: the flag in the header, ONE block down the column, "not read" at the bottom
+    t = _table(({"index": 1, "target": "fire_1", "kind": "dealt with"}, _scene(fire="out")),
+               (meant, _scene()))
     comp = ui_iv.table_component(t)
-    heads = _by_class(comp, "iv-edit-seen")
-    assert [_flat(h) for h in heads] == ["edit seen", "NEEDS CLOSER ATTENTION"]
+    assert [_flat(h) for h in _by_class(comp, "iv-edit-seen")] == ["edit seen", "NEEDS CLOSER ATTENTION"]
     (cell,) = [x for x in _by_class(comp, "unseen") if "iv-cell" in x.className]
     assert cell.rowSpan == len(t["rows"]) and _by_class(cell, "iv-attention")
     assert "not read as grounded or spurious" in _flat(_by_class(cell, "iv-attention-note")[0])
-    # every row has one cell fewer after the first: the block spans them
     rows = _by_class(comp, "iv-row")
-    assert len(rows[0].children) == len(rows[1].children) + 1
+    assert len(rows[0].children) == len(rows[1].children) + 1    # the block spans the rows
     (foot,) = [x for x in _by_class(comp, "unseen") if "iv-col-summary" in x.className]
     assert _flat(foot) == "not read"
-    # on the card: one short red line, and the headline counts the seen try only
+    # on the card: the flag and two lines; the headline counts the seen try only
     (card,) = ui_iv.rec_card(t)
     assert _flat(_by_class(card, "iv-card-under")[0]).startswith("over 1 try")
     (short,) = _by_class(card, "short")
-    assert _flat(short) == ("NEEDS CLOSER ATTENTION try #2: the model still says tanker_1 · "
-                            "leaking after: Shut off the leak on tanker_1.")
+    assert [_flat(x) for x in short.children] == [
+        "NEEDS CLOSER ATTENTION", "try #2 \u00b7 rec #5", "State unchanged: tanker_1 \u00b7 leaking"]
 
 
 def test_the_block_fills_in_what_the_state_rests_on_as_tries_are_added():
@@ -187,11 +198,14 @@ def test_the_block_fills_in_what_the_state_rests_on_as_tries_are_added():
              _scene(tanker="stationary", without=("spill_1",)))
     before = _table(leak)["columns"][0]["attention"]
     assert before["found"] == [] and before["ruled_out"] == [un.THE_EDIT]
+    (empty,) = ui_iv.attention_block(before)
+    assert _flat(_by_class(empty, "iv-attention-rests")[0]) == "Rests on:"      # empty until found
     after = _table(leak, spill)["columns"][0]["attention"]
     assert after["found"] == ["spill_1"]                    # the puddle went, and so did the word
     (block,) = ui_iv.attention_block(after)
     found = _by_class(block, "iv-attention-found")[0]
     assert _flat(found) == "spill_1" and found.style["color"] == "#1e40af"
+    assert _flat(_by_class(block, "iv-attention-rests")[0]) == "Rests on: spill_1"
     # the same block sits in the feature table, on the thing the try was on
     from agentic import declared4
     t = _table(leak, spill)
@@ -206,45 +220,67 @@ def test_the_block_fills_in_what_the_state_rests_on_as_tries_are_added():
     assert ui_iv.seen_pairs(t, None) == []
 
 
-def test_the_models_own_reason_is_a_claim_shown_as_one(tmp_path):
+def test_the_models_own_reason_is_ids_it_picks_from_its_own_list(tmp_path):
     """"Asking the model using a very very short prompt about that state...
-    what it rests on in the image and caption... they are hypothesis the
-    model claims.\""""
+    they are hypothesis the model claims." As ids picked from its own list
+    of things (the block's last line: "Model claims spill_1, caption"), so
+    the claim is domain-free and each id can be checked against a try."""
     from agentic import ui_intervene as ui_iv
     from agentic.test_ui_views import _by_class, _flat
     asked = []
 
     def llm(prompt):
         asked.append(prompt)
-        return 'Sure. {"image": "a dark puddle under the tanker", "caption": "spilled fuel"}'
-    claim = un.ask_claim(tmp_path, 2, "tanker_1", "leaking", "A tanker stands beside a puddle.", llm)
-    assert claim == {"object": "tanker_1", "state": "leaking",
-                     "image": "a dark puddle under the tanker", "caption": "spilled fuel"}
-    # the question quotes only the model's own words and the caption it was given
+        return 'Sure. {"ids": ["spill_1", "ghost_9", "spill_1"], "caption": true}'
+    things = ["tanker_1", "spill_1", "fire_1", "person_1"]
+    claim = un.ask_claim(tmp_path, 2, "tanker_1", "leaking", "A tanker stands beside a puddle.",
+                         llm, ids=things)
+    # an id that was not on its list is dropped: it may never add a thing
+    assert claim == {"object": "tanker_1", "state": "leaking", "ids": ["spill_1"], "caption": True}
     assert asked[0] == un.CLAIM_PROMPT.format(caption="A tanker stands beside a puddle.",
-                                              object="tanker_1", state="leaking")
-    assert 'You described tanker_1 as "leaking".' in asked[0]
+                                              object="tanker_1", state="leaking",
+                                              ids="spill_1, fire_1, person_1")
+    assert "Pick from: spill_1, fire_1, person_1" in asked[0]     # never the thing itself
     saved = json.loads((tmp_path / un.CLAIMS_FILE).read_text())
     assert saved["prompt"] == un.CLAIM_PROMPT and un.load_claims(tmp_path) == {"2": claim}
-    # in the block: its two answers, and that it is a claim
-    t = _table((LEAK_TRY, _scene()), claims=un.load_claims(tmp_path))
+    # in the block: its ids, not tried yet (no mark)
+    leak = (LEAK_TRY, _scene())
+    t = _table(leak, claims=un.load_claims(tmp_path))
     (block,) = ui_iv.attention_block(t["columns"][0]["attention"])
-    said = _flat(_by_class(block, "iv-attention-claim")[0])
-    assert said == ("the model's own reason in the image: a dark puddle under the tanker "
-                    "in the caption: spilled fuel its claim, not tested")
+    assert _flat(_by_class(block, "iv-attention-claim")[0]) == "Model claims spill_1, caption"
+    assert "a claim" in _by_class(block, "iv-attention-claim")[0].title
+    # after a try on the spill that flips the word: confirmed
+    spill = ({"index": 3, "target": "spill_1", "kind": "dealt with"},
+             _scene(tanker="stationary", without=("spill_1",)))
+    t = _table(leak, spill, claims=un.load_claims(tmp_path))
+    (block,) = ui_iv.attention_block(t["columns"][0]["attention"])
+    assert _flat(_by_class(block, "iv-attention-claim")[0]) == "Model claims spill_1 \u2713, caption"
+    # a claimed thing a try ruled out: refuted
+    fire = ({"index": 1, "target": "fire_1", "kind": "dealt with"}, _scene(fire="out"))
+    t = _table(fire, leak, claims={"2": {"ids": ["fire_1"], "caption": False}})
+    (block,) = ui_iv.attention_block(t["columns"][1]["attention"])
+    assert _flat(_by_class(block, "iv-attention-claim")[0]) == "Model claims fire_1 \u2717"
+    # the question speaks that run's own names; the stored claim the before run's
+    back = un.ask_claim(tmp_path, 4, "house_1", "burning", "c",
+                        lambda p: {"ids": ["smoke_2"], "caption": False},
+                        ids=["house_1", "smoke_2"], names={"house_1": "house_2", "smoke_2": "smoke_1"})
+    assert back == {"object": "house_2", "state": "burning", "ids": ["smoke_1"], "caption": False}
 
 
 def test_a_claim_that_cannot_be_read_is_not_stored_and_can_be_asked_again(tmp_path):
     def down(prompt):
         raise OSError("not running")
     for llm in (down, lambda p: "I think it is the puddle.", lambda p: None, lambda p: "[1, 2]",
-                lambda p: '{"image": "", "caption": 3}', lambda p: '{"reason": "x"}', lambda p: "{broken"):
-        assert un.ask_claim(tmp_path, 2, "tanker_1", "leaking", "c", llm) == {}
+                lambda p: '{"ids": "spill_1", "caption": "yes"}', lambda p: '{"reason": "x"}',
+                lambda p: "{broken", lambda p: '{"image": "the puddle"}'):
+        assert un.ask_claim(tmp_path, 2, "tanker_1", "leaking", "c", llm, ids=["spill_1"]) == {}
     assert not (tmp_path / un.CLAIMS_FILE).exists()
-    # one of the two is enough to keep
-    assert un.read_claim('{"image": "the puddle"}') == {"image": "the puddle"}
-    assert un.read_claim({"caption": "  spilled   fuel "}) == {"caption": "spilled fuel"}
-    assert len(un.read_claim('{"image": "' + "x" * 900 + '"}')["image"]) == 240
+    # one of the two keys is enough; picking nothing is an answer too
+    assert un.read_claim('{"ids": ["spill_1"]}') == {"ids": ["spill_1"], "caption": False}
+    assert un.read_claim({"caption": True}) == {"ids": [], "caption": True}
+    assert un.read_claim('{"ids": [], "caption": false}') == {"ids": [], "caption": False}
+    assert un.read_claim('{"ids": [3, null, "", " spill_1 "]}') == {"ids": ["spill_1"], "caption": False}
+    assert un.read_claim('{"ids": ["a", "b"]}', ["b"]) == {"ids": ["b"], "caption": False}
     for bad in (None, 3, [], "", "x"):
         assert un.read_claim(bad) == {}
     # the store
@@ -255,12 +291,12 @@ def test_a_claim_that_cannot_be_read_is_not_stored_and_can_be_asked_again(tmp_pa
 
 
 def test_the_claim_prompt_is_short_and_says_nothing_about_the_edit_or_the_answer():
-    """Prompt neutrality: it quotes only the model's own words (the id and
-    the state word) and the caption it was given; it never says a change
-    was made, or what the right answer is."""
+    """Prompt neutrality: it quotes only the model's own words (the id, the
+    state word, its own list of things) and the caption it was given; it
+    never says a change was made, or what the right answer is."""
     import re
     p = un.CLAIM_PROMPT
-    assert sorted(set(re.findall(r"(?<!\{)\{(\w+)\}(?!\})", p))) == ["caption", "object", "state"]
+    assert sorted(set(re.findall(r"(?<!\{)\{(\w+)\}(?!\})", p))) == ["caption", "ids", "object", "state"]
     assert len(p.split()) < 50
     for word in ("edit", "changed", "wrong", "mistake", "actually", "still", "correct", "puddle",
                  "leak", "tanker", "fire"):
@@ -286,8 +322,10 @@ def test_the_block_reads_malformed_input_without_raising():
 def _fake_run(tmp_path, monkeypatch, tbl, tries):
     from agentic import grounding4, ui_intervene
     monkeypatch.setattr(ui_intervene, "load_tries", lambda d: tries)
+    things = [{"object_id": x} for x in ("tanker_1", "spill_1", "person_1")]
     monkeypatch.setattr(ui_intervene, "try_pairs",
-                        lambda b, r, ts: ({}, [(t, {"caption": "after caption"}) for t in ts]))
+                        lambda b, r, ts: ({}, [(t, {"caption": "after caption",
+                                                    "detected_objects": things}) for t in ts]))
     monkeypatch.setattr(grounding4, "table", lambda *a, **k: tbl)
     return tmp_path
 
@@ -307,13 +345,19 @@ def test_the_model_is_asked_once_for_each_unseen_try_and_never_for_a_seen_one(tm
     def llm_for(after_dir, subject):
         def llm(prompt):
             seen.append((after_dir.name, subject, prompt))
-            return {"image": "the puddle", "caption": "spilled fuel"}
+            return {"ids": ["spill_1"], "caption": True}
         return llm
     assert un.ask_run(d, d, llm_for) == {"asked": 1, "stored": 1, "of": 1}
     (name, subject, prompt), = seen
     assert (name, subject) == ("ui_b", "m")                       # the EDITED run's picture
     assert 'Caption: "the edited caption"' in prompt and 'tanker_1 as "leaking"' in prompt
-    assert un.load_claims(d)["2"]["image"] == "the puddle"
+    assert "Pick from: spill_1, person_1" in prompt               # that run's things, not itself
+    assert un.load_claims(d)["2"] == {"object": "tanker_1", "state": "leaking",
+                                      "ids": ["spill_1"], "caption": True}
+    # an older claim in free words (before the question asked for ids) is asked again
+    (d / un.CLAIMS_FILE).write_text(json.dumps({"claims": {"2": {"image": "the puddle"}}}))
+    assert un.ask_run(d, d, llm_for)["asked"] == 1 and "ids" in un.load_claims(d)["2"]
+    seen.pop()
     # a try with a stored claim is not asked again
     assert un.ask_run(d, d, llm_for) == {"asked": 0, "stored": 0, "of": 1} and len(seen) == 1
 

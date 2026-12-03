@@ -6986,7 +6986,10 @@ def iv_intended(target, kind, run_id):
     from agentic import ui_intervene
     was = ui_intervene.state_of(_iv_info(run_id), target)
     if kind == ui_intervene.BY_REC:
-        return "set by the recommendation", None, True
+        # (the state it is MEANT to end in can be said for these too: it is
+        #  what the red block shows as "we changed" when the model does not
+        #  see the edit, 2026-12-03)
+        return (f"{was} \u2192 " if was else ""), None, False
     if ui_intervene.kind_of(kind) != ui_intervene.DEALT_WITH:
         return "not in the picture", None, True
     return (f"{was} \u2192 " if was else ""), None, False
@@ -7162,7 +7165,7 @@ def iv_start(run_id: str | None, target: str | None, modality: str | None,
     kind = ui_intervene.kind_of(kind)
     origin = {"before_run": info["run"], "target": str(target), "modality": modality,
               "kind": kind, "mode": ui_intervene.KIND_MODE[kind], "edit_source": "hand"}
-    if intended and kind == ui_intervene.DEALT_WITH and not rec:
+    if intended and kind == ui_intervene.DEALT_WITH:
         origin["intended_state"] = str(intended).strip().lower()
     # a try that follows a recommendation keeps which one and what else it
     # acted on; the model is told nothing of it

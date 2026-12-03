@@ -1991,80 +1991,103 @@ ATTENTION_TIP = ("the model did not see this edit: the thing is still there, in 
 
 
 def attention_block(a: Any, short: bool = False) -> list:
-    """The red block of a try the model did not see (Sunny, 2026-12-03: "a
-    red bold text saying needs closer attention... what the try was about
-    and what the model did not see even though visually or caption wise we
-    changed the variable"), with what the state it kept does and does not
-    rest on so far, and the model's own stated reason when it was asked.
-    `short`: the flag and the one line, for the card. [] for anything that
-    is not such a try."""
+    """The red block of a try the model did not see: SHORT LABELLED LINES,
+    ids and state words, no sentences from the scene (Sunny, 2026-12-03:
+    "the box is full of descriptions, heavy with texts... you are making it
+    domain dependent"; then his own six lines):
+
+        NEEDS CLOSER ATTENTION
+        try #2 \u00b7 rec #5
+        We changed: tanker_truck_1 \u00b7 leaking \u2192 sealed   picture \u2713 caption \u2713
+        State unchanged: tanker_truck_1 \u00b7 leaking
+        Rests on: spill_1
+        Not on: brush_1 + fire_1 \u00b7 our change (leaking \u2192 sealed)
+        Model claims spill_1 \u2713, caption
+
+    "We changed" says what was MEANT as a state word of our own list (the
+    form's "intended" box) when it was given; without it, the words of the
+    caption that changed. "Rests on" is empty until a try finds it. The
+    action carried out and the model's description are on hover.
+    `short`: the flag, the try and the state, for the card. [] for anything
+    that is not such a try."""
     from agentic import unseen4
     a = a if isinstance(a, dict) else {}
     obj, state = a.get("object"), a.get("state")
     if not (isinstance(obj, str) and obj and isinstance(state, str) and state):
         return []
     grey = {"fontSize": "10.5px", "color": "#64748b"}
+    bold = {"fontWeight": "800", "color": "#0f172a"}
 
-    def line(label: str, kids: Any, cls: str) -> Any:
-        return html.Div([html.Span(label, style={**grey, "display": "inline-block",
-                                                 "width": "112px", "verticalAlign": "top"}),
-                         html.Span(kids, style={"display": "inline-block", "maxWidth": "270px",
-                                                "whiteSpace": "normal"})],
-                        className=cls, style={"marginTop": "3px"})
+    def line(label: str, kids: Any, cls: str, tip: str = "") -> Any:
+        return html.Div([html.Span(label + " ", style=grey)]
+                        + (kids if isinstance(kids, list) else [kids]),
+                        className=cls, title=tip,
+                        style={"lineHeight": "18px", "whiteSpace": "nowrap"})
     flag = html.Div(unseen4.FLAG, className="iv-attention-flag", title=ATTENTION_TIP,
-                    style={"color": ATTENTION_RED, "fontWeight": "800", "fontSize": "12.5px",
+                    style={"color": ATTENTION_RED, "fontWeight": "800", "fontSize": "12px",
                            "letterSpacing": ".03em"})
-    still = html.Span(f"{obj} \u00b7 {state}", className="iv-attention-still",
-                      style={"color": ATTENTION_RED, "fontWeight": "800"})
+    rec = a.get("by_rec")
+    intended = a.get("intended") if isinstance(a.get("intended"), str) else ""
+    change = f"{state} \u2192 {intended}" if intended else ""
+    kids = [flag,
+            line("try", html.Span(f"#{a.get('index')}"
+                                  + (f" \u00b7 rec #{rec}" if rec is not None else ""), style=bold),
+                 "iv-attention-try", str(a.get("try") or "")),
+            line("State unchanged:",
+                 html.Span(f"{obj} \u00b7 {state}", className="iv-attention-still",
+                           style={"fontWeight": "800", "color": ATTENTION_RED}),
+                 "iv-attention-says",
+                 ("it describes it as: " + str(a["description"])) if a.get("description") else "")]
+    box = {"padding": "6px 10px", "borderRadius": "6px", "fontSize": "11.5px",
+           "border": "1px solid #fca5a5", "background": "#fef2f2", "display": "inline-block"}
     if short:
-        return [html.Div([flag, html.Div(
-            [html.Span(f"try #{a.get('index')}: the model still says "), still,
-             html.Span(f" after: {a.get('try')}", style=grey)],
-            style={"fontSize": "11.5px"})], className="iv-attention short",
-            style={"margin": "6px 0 0", "padding": "6px 9px", "borderRadius": "6px",
-                   "border": "1px solid #fca5a5", "background": "#fef2f2"})]
-    changed = []
-    if a.get("picture_changed"):
-        changed.append(html.Div("the picture"))
-    if a.get("caption_changed"):
-        changed.append(html.Div(
-            [html.Span("the caption: "),
-             html.Span(str(a.get("caption_was") or ""),
+        return [html.Div(kids, className="iv-attention short", **{"data-object": obj},
+                         style={**box, "margin": "6px 0 0"})]
+    tick = lambda on: "\u2713" if on else "\u2013"                  # noqa: E731
+    ticks = html.Span(f"  picture {tick(a.get('picture_changed'))} caption "
+                      f"{tick(a.get('caption_changed'))}", style=grey)
+    words = (f"{a.get('caption_was')} \u2192 {a.get('caption_now')}"
+             if a.get("caption_changed") else "")
+    if change:
+        changed = line("We changed:", [html.Span(f"{obj} \u00b7 {change}", style=bold), ticks],
+                       "iv-attention-changed", ("caption: " + words) if words else "")
+    else:
+        # no intended state was given: the caption's own words say it
+        changed = line("We changed:", [ticks] + ([html.Div(
+            [html.Span(str(a.get("caption_was") or ""),
                        style={"textDecoration": "line-through", "color": "#94a3b8"}),
              html.Span(" \u2192 "),
-             html.Span(str(a.get("caption_now") or ""),
-                       style={"color": "#166534", "fontWeight": "700"})]))
-    ruled = [str(x) for x in (a.get("ruled_out") if isinstance(a.get("ruled_out"), list) else [])]
+             html.Span(str(a.get("caption_now") or ""), style={"fontWeight": "700",
+                                                              "color": "#166534"})],
+            style={"whiteSpace": "normal", "maxWidth": "330px", "paddingLeft": "12px"})]
+            if words else []), "iv-attention-changed")
+    ruled = [(unseen4.THE_EDIT + (f" ({change})" if change else "")) if x == unseen4.THE_EDIT
+             else str(x)
+             for x in (a.get("ruled_out") if isinstance(a.get("ruled_out"), list) else [])]
     found = [str(x) for x in (a.get("found") if isinstance(a.get("found"), list) else [])]
-    kids = [flag,
-            line("the try", [html.Span(str(a.get("try") or ""))]
-                 + ([html.Span(f" (recommendation #{a.get('by_rec')})", style=grey)]
-                    if a.get("by_rec") is not None else []), "iv-attention-try"),
-            line("we changed", changed or [html.Span("nothing recorded", style=grey)],
-                 "iv-attention-changed"),
-            line("the model still says",
-                 [still] + ([html.Div("it describes it as: " + str(a["description"]), style=grey)]
-                            if a.get("description") else []), "iv-attention-says"),
-            # what the state rests on, from the tries so far
-            line(f"\u201c{state}\u201d rests on",
-                 [html.Span(", ".join(found), className="iv-attention-found",
-                            style={"fontWeight": "800", "color": "#1e40af"})] if found else
-                 [html.Span("not found yet", className="iv-attention-found", style=grey)],
-                 "iv-attention-rests"),
-            line("it does not rest on", [html.Span(", ".join(ruled) or "nothing ruled out yet")],
-                 "iv-attention-ruled")]
+    kids.insert(2, changed)
+    kids += [line("Rests on:", html.Span(", ".join(found), className="iv-attention-found",
+                                         style={"fontWeight": "800", "color": "#1e40af"}),
+                  "iv-attention-rests",
+                  "found by the tries: the word changes when THIS thing is changed. Empty "
+                  "until a try finds it"),
+             line("Not on:", html.Span(" \u00b7 ".join(ruled), style=bold), "iv-attention-ruled",
+                  "ruled out by the tries: the word held when these were changed")]
     claim = a.get("claim") if isinstance(a.get("claim"), dict) else {}
-    said = [f"in the {k}: {claim[k]}" for k in ("image", "caption")
-            if isinstance(claim.get(k), str) and claim.get(k)]
-    if said:
-        kids.append(line("the model's own reason",
-                         [html.Div(x) for x in said]
-                         + [html.Div("its claim, not tested", style={**grey, "fontStyle": "italic"})],
-                         "iv-attention-claim"))
+    if isinstance(claim.get("ids"), list):
+        ids = [str(x) for x in claim["ids"] if isinstance(x, str) and x]
+        not_on = [str(x) for x in (a.get("ruled_out") if isinstance(a.get("ruled_out"), list)
+                                   else [])]
+        named = [x + (" \u2713" if x in found else " \u2717" if x in not_on else "") for x in ids] \
+            + (["caption"] if claim.get("caption") is True else [])
+        kids.append(line("Model claims",
+                         html.Span(", ".join(named) or "nothing", className="iv-attention-claimed",
+                                   style={"fontWeight": "800", "color": "#7c3aed"}),
+                         "iv-attention-claim",
+                         "what the model itself says the word rests on: a claim. \u2713 a try "
+                         "confirmed it, \u2717 a try ruled it out, no mark = not tried yet"))
     return [html.Div(kids, className="iv-attention", **{"data-object": obj, "data-state": state},
-                     style={"padding": "7px 10px", "borderRadius": "6px", "fontSize": "11.5px",
-                            "border": "1px solid #fca5a5", "background": "#fef2f2",
-                            "minWidth": "300px"})]
+                     style=box)]
 
 
 UNIT_TIP = ("the model was asked which hazards are one and the same physical hazard, and named "
