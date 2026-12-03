@@ -2034,9 +2034,12 @@ def attention_block(a: Any, short: bool = False) -> list:
         try #2 \u00b7 rec #5
         We changed: tanker_truck_1 \u00b7 leaking \u2192 sealed   picture \u2713 caption \u2713
         State unchanged: tanker_truck_1 \u00b7 leaking
-        Rests on: spill_1
-        Not on: brush_1 + fire_1 \u00b7 our change (leaking \u2192 sealed)
-        Model claims spill_1 \u2713, caption
+        Rests on: [tanker_truck_1 \u00b7 leaking + spill_1 #4]
+        Not on:   [brush_1 + fire_1 #1] [tanker_truck_1 \u00b7 leaking #2] [spill_1 #3]
+        Claims:   [spill_1 \u25d0] [caption]
+
+    One pill per try (2026-12-03): green where the word changed, grey where
+    it held; a pill of two things says it took both.
 
     "We changed" says what was MEANT as a state word of our own list (the
     form's "intended" box) when it was given; without it, the words of the
@@ -2056,7 +2059,7 @@ def attention_block(a: Any, short: bool = False) -> list:
         return html.Div([html.Span(label + " ", style=grey)]
                         + (kids if isinstance(kids, list) else [kids]),
                         className=cls, title=tip,
-                        style={"lineHeight": "18px", "whiteSpace": "nowrap"})
+                        style={"lineHeight": "19px", "whiteSpace": "nowrap"})
     flag = html.Div(unseen4.FLAG, className="iv-attention-flag", title=ATTENTION_TIP,
                     style={"color": ATTENTION_RED, "fontWeight": "800", "fontSize": "12px",
                            "letterSpacing": ".03em"})
@@ -2095,31 +2098,43 @@ def attention_block(a: Any, short: bool = False) -> list:
                                                               "color": "#166534"})],
             style={"whiteSpace": "normal", "maxWidth": "330px", "paddingLeft": "12px"})]
             if words else []), "iv-attention-changed")
-    ruled = [(unseen4.THE_EDIT + (f" ({change})" if change else "")) if x == unseen4.THE_EDIT
-             else str(x)
-             for x in (a.get("ruled_out") if isinstance(a.get("ruled_out"), list) else [])]
-    found = [str(x) for x in (a.get("found") if isinstance(a.get("found"), list) else [])]
+    found = a.get("pills") if isinstance(a.get("pills"), dict) else {}
+    PILL = {"rests": ("#dcfce7", "#166534", "#86efac"), "not_on": ("#fff", "#475569", "#cbd5e1"),
+            "half": ("#fef3c7", "#92400e", "#fcd34d"), "yes": ("#dcfce7", "#166534", "#86efac"),
+            "no": ("#fff", "#475569", "#cbd5e1"), "": ("#fff", "#475569", "#cbd5e1")}
+
+    def pill(text: str, kind: str, n: Any = None, tip: str = "") -> Any:
+        bg, fg, edge = PILL.get(kind, PILL[""])
+        return html.Span([text] + ([html.Span(f" #{n}", style={"fontSize": "9.5px",
+                                                               "fontWeight": "600"})]
+                                   if n is not None else []),
+                         className="iv-attention-pill", title=tip, **{"data-kind": kind},
+                         style={"display": "inline-block", "padding": "0 7px", "marginRight": "4px",
+                                "borderRadius": "9px", "background": bg, "color": fg,
+                                "border": f"1px solid {edge}", "fontWeight": "700",
+                                "fontSize": "10.5px", "lineHeight": "16px"})
+
+    def pills_of(key: str) -> list:
+        return [pill(str(p.get("label")), key, p.get("index"))
+                for p in (found.get(key) if isinstance(found.get(key), list) else [])
+                if isinstance(p, dict) and p.get("label")]
     kids.insert(2, changed)
-    kids += [line("Rests on:", html.Span(", ".join(found), className="iv-attention-found",
-                                         style={"fontWeight": "800", "color": "#1e40af"}),
-                  "iv-attention-rests",
-                  "found by the tries: the word changes when THIS thing is changed. Empty "
-                  "until a try finds it"),
-             line("Not on:", html.Span(" \u00b7 ".join(ruled), style=bold), "iv-attention-ruled",
-                  "ruled out by the tries: the word held when these were changed")]
+    kids += [line("Rests on:", pills_of("rests"), "iv-attention-rests",
+                  "one pill per try after which the word CHANGED. A pill with two things: "
+                  "it took both. Empty until a try finds it"),
+             line("Not on:", pills_of("not_on"), "iv-attention-ruled",
+                  "one pill per try after which the word HELD")]
     claim = a.get("claim") if isinstance(a.get("claim"), dict) else {}
     if isinstance(claim.get("ids"), list):
         ids = [str(x) for x in claim["ids"] if isinstance(x, str) and x]
-        not_on = [str(x) for x in (a.get("ruled_out") if isinstance(a.get("ruled_out"), list)
-                                   else [])]
-        named = [x + (" \u2713" if x in found else " \u2717" if x in not_on else "") for x in ids] \
-            + (["caption"] if claim.get("caption") is True else [])
-        kids.append(line("Model claims",
-                         html.Span(", ".join(named) or "nothing", className="iv-attention-claimed",
-                                   style={"fontWeight": "800", "color": "#7c3aed"}),
+        SIGN = {"yes": " \u2713", "half": " \u25d0", "no": " \u2717", "": ""}
+        named = [pill(x + SIGN[m], m) for x in ids for m in [unseen4.claim_mark(x, found)]] \
+            + ([pill("caption", "")] if claim.get("caption") is True else [])
+        kids.append(line("Claims:", named or [html.Span("nothing", style=bold)],
                          "iv-attention-claim",
                          "what the model itself says the word rests on: a claim. \u2713 a try "
-                         "confirmed it, \u2717 a try ruled it out, no mark = not tried yet"))
+                         "on it alone changed the word, \u25d0 only together with something "
+                         "else, \u2717 a try on it alone left the word, no mark = not tried yet"))
     return [html.Div(kids, className="iv-attention", **{"data-object": obj, "data-state": state},
                      style=box)]
 
@@ -3253,11 +3268,14 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
                     [html.Td(ent_chip(oid, "#ef4444"), style=_TD),
                      html.Td(attention_block(a), colSpan=max(1, len(head) - 1), style=_TD)],
                     className="iv-feature unseen"))
-        rows.append(html.Table(
+        # in a scroller of its own: a wide row (the red block of a try the
+        # model did not see) spilled out of the panel (Sunny, 2026-12-03)
+        rows.append(html.Div(html.Table(
             [html.Thead(html.Tr([html.Th(x, style=_TH, title=_HEAD_TIP.get(x, ""))
                                  for x in head])), html.Tbody(body)],
             className="iv-features",
-            style={"borderCollapse": "collapse", "width": "100%", "marginTop": "4px"}))
+            style={"borderCollapse": "collapse", "width": "100%", "marginTop": "4px"}),
+            className="iv-features-scroll", style={"overflowX": "auto", "maxWidth": "100%"}))
     foot = "one ask per try"
     if gt_on:
         gt = syn.get("gt") if isinstance(syn.get("gt"), dict) else {}

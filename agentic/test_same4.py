@@ -763,6 +763,9 @@ def test_a_try_that_took_out_a_victim_is_its_own_test_and_touches_no_hazard_scor
     # one table: the victim rows are in the feature table, each row labelled
     assert len(_by_class(card, "iv-features")) == 1 and _by_class(card, "iv-victims") == []
     table = _by_class(card, "iv-features")[0]
+    # the table sits in a scroller of its own, so a wide row never spills (2026-12-03)
+    (scroll,) = _by_class(card, "iv-features-scroll")
+    assert scroll.style["overflowX"] == "auto" and scroll.children is table
     assert len(_by_class(table, "iv-victim")) == 3 and len(_by_class(table, "iv-feature")) == 2
     assert rows["man_1"].split()[1] == "victim"
     feats = [_flat(r).split()[:2] for r in _by_class(card, "iv-feature")]

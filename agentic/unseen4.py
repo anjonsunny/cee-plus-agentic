@@ -97,7 +97,7 @@ def trail(oid: str, was: Any, steps: Any) -> list[dict]:
         unit = [str(x) for x in (col.get("unit") if isinstance(col.get("unit"), list) else [])
                 if isinstance(x, str) and x] or [str(col.get("target") or "")]
         now = _state(after, oid)
-        out.append({"index": col.get("index"),
+        out.append({"index": col.get("index"), "units": unit,
                     "unit": col.get("unit_label") or " + ".join(unit),
                     "own": oid in unit, "state": now,
                     "changed": now is None or now != was})
@@ -126,6 +126,54 @@ def rests_on(rows: Any) -> dict:
             bucket.append(name)
     # found in one try and held in another: it is not a clean answer
     return {"ruled_out": [x for x in ruled if x not in found], "found": found}
+
+
+def pills(oid: Any, state: Any, rows: Any) -> dict:
+    """ONE PILL PER TRY, for the block's "Rests on" and "Not on" lines
+    (Sunny, 2026-12-03, C: the leak shut off alone kept "leaking", the puddle
+    removed alone kept it, both together gave "stationary"; the block read
+    "Rests on:" empty and "Not on: ... spill_1"):
+        {"rests":  [tries after which the word CHANGED],
+         "not_on": [tries after which it HELD]}
+    each {"index", "label", "ids"}. A try on the thing itself is said by its
+    state ('tanker_truck_1 · leaking'), with whatever else that try changed
+    ('+ spill_1'): a pill of two things says it took both. Never raises."""
+    oid, state = str(oid or ""), str(state or "")
+    rests, not_on = [], []
+    for r in (rows if isinstance(rows, list) else []):
+        if not isinstance(r, dict):
+            continue
+        units = [str(x) for x in (r.get("units") if isinstance(r.get("units"), list) else [])
+                 if isinstance(x, str) and x]
+        if r.get("own"):
+            others = [u for u in units if u != oid]
+            label = " + ".join([f"{oid} \u00b7 {state}" if state else oid] + others)
+            ids = [oid] + others
+        else:
+            label, ids = str(r.get("unit") or " + ".join(units)), units
+        if not label:
+            continue
+        (rests if r.get("changed") else not_on).append(
+            {"index": r.get("index"), "label": label, "ids": ids})
+    said = {p["label"] for p in rests}
+    return {"rests": rests, "not_on": [p for p in not_on if p["label"] not in said]}
+
+
+def claim_mark(x: Any, found: Any) -> str:
+    """How a thing the model claimed stands after the tries: 'yes' (a try on
+    it alone changed the word), 'half' (only together with something else),
+    'no' (a try on it alone left the word), '' (not tried)."""
+    found = found if isinstance(found, dict) else {}
+    x = str(x or "")
+
+    def has(key: str, alone: bool) -> bool:
+        return any(isinstance(p, dict) and isinstance(p.get("ids"), list) and x in p["ids"]
+                   and (len(p["ids"]) == 1) == alone
+                   for p in (found.get(key) if isinstance(found.get(key), list) else []))
+    if not x:
+        return ""
+    return ("yes" if has("rests", True) else "half" if has("rests", False)
+            else "no" if has("not_on", True) else "")
 
 
 def attention(before: Any, one: Any, after: Any, edit: Any, col: Any, steps: Any,
@@ -169,7 +217,7 @@ def attention(before: Any, one: Any, after: Any, edit: Any, col: Any, steps: Any
         "caption_changed": bool(one.get("caption_changed")) and bool(cap_was or cap_now),
         "caption_was": cap_was, "caption_now": cap_now,
         "description": str(edit.get("description") or ""),
-        "trail": rows, **rest,
+        "trail": rows, **rest, "pills": pills(oid, was, rows),
         "claim": claim if isinstance(claim, dict) else None,
     }
 
