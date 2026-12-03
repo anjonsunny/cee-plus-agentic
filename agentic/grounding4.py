@@ -1578,9 +1578,18 @@ def edit_seen(before: Any, after: Any, one: Any) -> dict:
     except Exception:
         moved = False
     gone = now is None
-    saw = "not in the picture" if gone else ("moved" if moved and now == was else now)
+    # REMOVED, and the name is still listed in the same state, but its box is
+    # somewhere else: the thing we took out IS gone from the model's record,
+    # and the model gave the same name to another thing (C, ui_a485e566, try
+    # #3: the puddle was removed, the fuel still ran from the hose, and
+    # "spill_1" was the thin box of the stream where it had been the wide box
+    # of the puddle; Sunny, 2026-12-03: "did the model see that the spill was
+    # gone?" It did). That is a seen edit.
+    reused = bool(removed and not gone and now == was and moved)
+    saw = ("not in its old place; the name is on another thing" if reused else
+           "not in the picture" if gone else ("moved" if moved and now == was else now))
     if removed:
-        seen = gone or now != was
+        seen = gone or now != was or moved
         as_intended: Any = seen
         wanted = "not in the picture"
     elif intended:
@@ -1597,7 +1606,7 @@ def edit_seen(before: Any, after: Any, one: Any) -> dict:
         seen, as_intended = gone or now != was or moved, None
     if not target or was is None:
         return {"seen": True, "as_intended": None, "was": was, "intended": wanted,
-                "saw": saw, "moved": moved, "head": "", "text": ""}
+                "saw": saw, "moved": moved, "reused": False, "head": "", "text": ""}
     said = ""
     try:
         o = obj_of(after)
@@ -1628,7 +1637,8 @@ def edit_seen(before: Any, after: Any, one: Any) -> dict:
         text = ((f"intended: {wanted} \u00b7 model saw: {saw} \u2713") if wanted
                 else f"model saw: {was} \u2192 {saw} \u2713")
     return {"seen": seen, "as_intended": as_intended, "was": was, "intended": wanted,
-            "saw": saw, "moved": moved, "head": head, "text": text, "description": said}
+            "saw": saw, "moved": moved, "reused": reused, "head": head, "text": text,
+            "description": said}
 
 
 def _how(result: Any) -> tuple[dict, dict]:

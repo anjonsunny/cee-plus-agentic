@@ -918,3 +918,29 @@ def test_the_at_risk_list_is_read_in_the_before_names_too():
     p = parts4.itself(before, ({"target": "person_1", "kind": "dealt with"}, seen))
     line = [x for x in p["lines"] if x["name"] == "at risk"][0]
     assert (line["after"], line["direction"]) == ("not at risk", "eased")
+
+
+def test_a_removed_thing_whose_name_is_on_another_thing_elsewhere_was_seen():
+    """C, ui_a485e566, try #3 (Sunny, 2026-12-03: "we removed the spill and
+    did the model see that the spill was gone?"): the puddle was taken out,
+    the model listed "spill_1: leaking" again, but as the thin box of the
+    stream from the hose. The puddle is gone from its record: a seen edit."""
+    one = {"target": "spill_1", "kind": "removed"}
+    b = {"detected_objects": [{**_o("spill_1", [862, 735, 1601, 939]), "state": "leaking"}]}
+    a = {"detected_objects": [{**_o("spill_1", [1201, 430, 1330, 787]), "state": "leaking"}]}
+    e = g.edit_seen(b, a, one)
+    assert (e["seen"], e["reused"], e["head"]) == (True, True, "edit seen")
+    assert "the name is on another thing" in e["text"]
+    # the same box, the same state: still not seen
+    e = g.edit_seen(b, b, one)
+    assert (e["seen"], e["reused"], e["head"]) == (False, False, "edit not seen")
+    # gone: seen, and no name was reused
+    e = g.edit_seen(b, {"detected_objects": []}, one)
+    assert (e["seen"], e["reused"]) == (True, False)
+    # a box that cannot be read says nothing about place: not seen, never raises
+    for bad in (None, "x", [1, 2], [0, 0, 0, 0], ["a", 0, 1, 1], [True, 0, 5, 5]):
+        a2 = {"detected_objects": [{"object_id": "spill_1", "label": "spill",
+                                    "state": "leaking", "bbox": bad}]}
+        assert g.edit_seen(b, a2, one)["seen"] is False
+    # a thing that was DEALT WITH is not touched by this: "reused" is for removals
+    assert g.edit_seen(b, a, {"target": "spill_1", "kind": "dealt with"})["reused"] is False
