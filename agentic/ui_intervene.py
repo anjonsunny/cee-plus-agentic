@@ -1283,6 +1283,37 @@ def unrelated_note(c: Any) -> list:
                      style={"fontSize": "10px", "fontWeight": "700", "color": colour})]
 
 
+ENDS_TIP = ("the state of this recommendation's hazard and of what it protects, before \u2192 "
+            "after the try, from the model's own list of objects in each run (not from a "
+            "recommendation). 'not listed' = the model no longer lists it")
+
+
+def ends_lines(c: Any) -> list:
+    """The state of a recommendation's two ends under its try cell: for a
+    DROPPED recommendation both ends, always (it has no words left to say
+    why); for any other cell only an end whose state changed or that moved.
+    'spill_1 leaking \u2192 leaking' / 'person_1 standing \u2192 standing (moved)'
+    / 'spill_1 leaking \u2192 not listed'. [] when there is nothing to say."""
+    c = c if isinstance(c, dict) else {}
+    ends = [e for e in (c.get("ends") if isinstance(c.get("ends"), list) else [])
+            if isinstance(e, dict) and isinstance(e.get("id"), str) and e.get("id")]
+    if c.get("state") != "gone":
+        ends = [e for e in ends if e.get("changed")]
+    out = []
+    for e in ends:
+        now = e.get("now")
+        after = ("not listed" if now is None else str(now)) + (" (moved)" if e.get("moved") else "")
+        hot = bool(e.get("changed"))
+        out.append(html.Div(
+            [html.Span(str(e["id"]) + " ", style={"fontWeight": "700"}),
+             html.Span(f"{e.get('was') or '?'} \u2192 {after}")],
+            className="iv-end", title=ENDS_TIP,
+            **{"data-end": str(e.get("end") or ""), "data-changed": "yes" if hot else "no"},
+            style={"fontSize": "10px", "whiteSpace": "nowrap",
+                   "color": "#334155" if hot else "#94a3b8"}))
+    return out
+
+
 def held_line(c: Any) -> list:
     """'now because of house_2' in a try cell whose advice was carried over
     to another hazard; [] for every other cell."""
@@ -2340,7 +2371,7 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
             else:
                 kids = [html.Span(other_word(c) if spilled else short, className="iv-cell-word",
                                   **{"data-spill": spilled}, style={"color": "#94a3b8"})]
-            kids = list(kids) + unrelated_note(c) + held_line(c) + cell_ground(c) \
+            kids = list(kids) + unrelated_note(c) + held_line(c) + ends_lines(c) + cell_ground(c) \
                 + uncertain_pair(c)
             if c.get("mixup"):
                 kids = list(kids) + [html.Div(

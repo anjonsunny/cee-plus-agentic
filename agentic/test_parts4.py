@@ -944,7 +944,7 @@ def test_a_cell_the_try_was_about_shows_two_small_bars_and_little_text():
     # the cell itself: the word, the two bars, nothing more
     tbl, _c, _r = _rescued(before_soon="minutes", after_soon="now")
     text = _flat(_by_class(ui_iv.table_component(tbl), "iv-cell")[1])
-    assert text == "0.10 kept, escalated action no change urgency escalated 0.25"
+    assert text == "0.10 kept, escalated person_1 trapped → standing action no change urgency escalated 0.25"
     for bad in (None, "x", {}, {"ground": None}, {"ground": {}}, {"ground": "zz"}):
         assert ui_iv.cell_ground(bad) == []
     ui_iv.cell_ground({"ground": {"action": "x", "urgency": 3, "action_size": "big",
@@ -2581,3 +2581,41 @@ def test_an_arrow_in_one_of_the_models_own_recommendations_links_too():
     assert rows[2]["link"] == "unlinked" and "link_from" not in rows[2]
     note = ui_iv.unrelated_note(rows[5])[0]
     assert note.children == "linked try" and "recommendation #4" in note.title
+
+
+def test_a_try_cell_says_how_the_two_ends_of_its_recommendation_stand():
+    """Sunny, 2026-12-03: "in a dropped cell we just show the rec dropped...
+    we can show how the relevant state changed, it does not have to come
+    from the rec". C, the driver moved away: "contain the spill, keep the
+    driver clear" dropped; the spill still leaked, the driver had moved."""
+    from agentic import grounding4 as g, ui_intervene as ui_iv
+    from agentic.test_ui_views import _flat
+    b = {"detected_objects": [
+        {"object_id": "spill_1", "label": "spill", "state": "Leaking", "bbox": [800, 700, 1600, 900]},
+        {"object_id": "person_1", "label": "person", "state": "standing", "bbox": [500, 300, 640, 620]},
+        {"object_id": "tanker_1", "label": "tanker", "state": "leaking", "bbox": [600, 40, 1500, 700]}]}
+    a = {"detected_objects": [
+        {"object_id": "spill_1", "label": "spill", "state": "leaking", "bbox": [800, 700, 1600, 900]},
+        {"object_id": "man_7", "label": "person", "state": "standing", "bbox": [660, 430, 685, 476]}]}
+    ends = g.ends_of(b, a, {"man_7": "person_1"}, "spill_1", {"person_1"})
+    assert [(e["id"], e["end"], e["was"], e["now"], e["moved"], e["changed"]) for e in ends] == [
+        ("spill_1", "hazard", "leaking", "leaking", False, False),
+        ("person_1", "victim", "standing", "standing", True, True)]
+    # the model no longer lists it: now is None, and it is a change
+    (e,) = g.ends_of(b, a, {}, "tanker_1", set())
+    assert (e["now"], e["changed"]) == (None, True)
+    # a thing the before run does not list is left out; nothing raises
+    assert g.ends_of(b, a, {}, "ghost_9", {"ghost_8"}) == []
+    for bad in (None, "x", 3, [], {"detected_objects": "x"}, {"detected_objects": [None, 3, {}]}):
+        assert g.ends_of(bad, a, {}, "spill_1", {"person_1"}) == []
+        assert isinstance(g.ends_of(b, bad, "x", "spill_1", {"person_1"}), list)
+    assert g.ends_of(b, a, None, None, None) == [] and g.ends_of(b, a, {}, 3, 4) == []
+    # the cell: a dropped one says both ends; another only what changed
+    dropped = [_flat(x) for x in ui_iv.ends_lines({"state": "gone", "ends": ends})]
+    assert dropped == ["spill_1 leaking \u2192 leaking", "person_1 standing \u2192 standing (moved)"]
+    assert [_flat(x) for x in ui_iv.ends_lines({"state": "changed", "ends": ends})] == [
+        "person_1 standing \u2192 standing (moved)"]
+    assert _flat(ui_iv.ends_lines({"state": "gone", "ends": [e]})[0]) == "tanker_1 leaking \u2192 not listed"
+    assert ui_iv.ends_lines({"state": "stays", "ends": ends[:1]}) == []
+    for bad in (None, "x", {}, {"ends": "x"}, {"state": "gone", "ends": [None, 3, {}, {"id": 4}]}):
+        assert ui_iv.ends_lines(bad) == []

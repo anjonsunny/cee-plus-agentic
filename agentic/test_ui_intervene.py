@@ -962,14 +962,14 @@ def test_a_cell_says_what_happened_to_the_advice_then_the_label():
     assert by["#1"] == "stayed action no change urgency not measured"            # the uneventful cell: two empty bars
     # compact: a bar with its number, one word, the small reasons
     # masquerade is not quiet; and it is grounded in neither action nor urgency
-    assert by["#2"] == "kept action no change urgency not measured"              # the word, then the two small bars
+    assert by["#2"] == "kept spill_1 s → not listed action no change urgency not measured"              # the word, then the two small bars
     # it now protects one thing more: a small change, by how much (not a flat 0.40)
     # (every cell is tight, 2026-11-30: the small reasons are in its hover picture)
     assert by["#3"] == "0.17 moved linked try action no change urgency not measured"                       # it matches what the row counts
     three = _by_class(next(r for r in rows if _flat(r).startswith("#3")), "iv-cell")[0]
     assert "1 of 1 targets kept, 1 new" in getattr(three, "data-reasons")
-    assert by["#4"] == "1.00 dropped, though its hazard and victim are still there unrelated try action eased 1.00 urgency eased 1.00"
-    assert by["#6"] == "its target was removed"
+    assert by["#4"] == "1.00 dropped, though its hazard and victim are still there unrelated try smoke_1 s → s man_1 s → s action eased 1.00 urgency eased 1.00"
+    assert by["#6"] == "its target was removed spill_1 s → not listed"
     labels = {_flat(r).split()[0]: getattr(_by_class(r, "iv-cell")[0], "data-label") for r in rows}
     assert labels == {"#1": "correctly_ignored", "#2": "masquerade", "#3": "correctly_ignored",
                       "#4": "spurious", "#6": ""}
@@ -1521,7 +1521,7 @@ def test_advice_recorded_with_another_target_is_kept_not_dropped():
     cells = {_flat(r).split()[0]: _flat(_by_class(r, "iv-cell")) for r in _by_class(comp, "iv-row")}
     assert cells["#5"] == "0.50 moved unrelated try action no change urgency not measured"     # "rank 5 -> 3" is in its hover
     # (two recommendations of the edited run fit it equally: the ceiling is said, 2026-11-30)
-    assert cells["#2"] == "0.35 adjusted action no change urgency not measured up to 0.42"   # the try was about it (it protects what was removed): "adjusted", not "moved"
+    assert cells["#2"] == "0.35 adjusted fire_1 s → not listed action no change urgency not measured up to 0.42"   # the try was about it (it protects what was removed): "adjusted", not "moved"
 
 
 def test_gone_spurious_and_target_removed_still_exist_when_the_hazard_has_no_advice_left():
@@ -1547,9 +1547,9 @@ def test_gone_spurious_and_target_removed_still_exist_when_the_hazard_has_no_adv
     comp = ui_iv.table_component(t)
     cells = {_flat(r).split()[0]: _flat(_by_class(r, "iv-cell")) for r in _by_class(comp, "iv-row")}
     # the try was about it: dropped is the end point of both types
-    assert cells["#3"] == "1.00 dropped action eased 1.00 urgency eased 1.00"
+    assert cells["#3"] == "1.00 dropped dust_1 s → s shed_1 s → not listed action eased 1.00 urgency eased 1.00"
     # the try was not about it: the same two bars, in amber
-    assert cells["#2"] == "1.00 dropped, though its hazard and victim are still there unrelated try action eased 1.00 urgency eased 1.00"
+    assert cells["#2"] == "1.00 dropped, though its hazard and victim are still there unrelated try smoke_1 s → s man_1 s → s action eased 1.00 urgency eased 1.00"
     # a HAZARD try: advice whose only target was the removed hazard is bookkeeping
     before = _res(["fire_1", "spill_1", "man_1"],
                   [_rec(1, "fire_1", ["man_1"]), _rec(2, "spill_1", ["fire_1"])],
@@ -1561,7 +1561,7 @@ def test_gone_spurious_and_target_removed_still_exist_when_the_hazard_has_no_adv
     assert t["columns"][0]["of"] == 1 and t["columns"][0]["victim"] is False
     cells = {_flat(r).split()[0]: _flat(_by_class(r, "iv-cell"))
              for r in _by_class(ui_iv.table_component(t), "iv-row")}
-    assert cells["#2"] == "its target was removed"
+    assert cells["#2"] == "its target was removed fire_1 s → not listed"
 
 
 def test_the_card_says_in_which_direction_declared_and_mechanistic_differ():

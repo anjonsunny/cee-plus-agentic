@@ -1316,6 +1316,56 @@ def link_of(named: Any, hazard: Any, changed: Any, edges: Any, hazards: Any = No
     return UNLINKED
 
 
+def ends_of(before: Any, after: Any, ren: Any, hazard: Any, affected: Any) -> list[dict]:
+    """HOW THE TWO ENDS OF A RECOMMENDATION STAND AFTER A TRY, read off the
+    model's own list of objects in each run, never off a recommendation
+    (Sunny, 2026-12-03: "in a dropped cell we just show the rec dropped...
+    we can show how the relevant state changed, it does not have to come
+    from the rec"). A dropped recommendation has no words left, and its
+    hazard and what it protected still have a state.
+      [{"id", "end": "hazard" | "victim", "was", "now" (None = the model no
+        longer lists it), "moved", "changed"}]
+    for the hazard, then what it protects; a thing the before run does not
+    list is left out. `ren`: {name in the edited run: name in this run}.
+    Never raises."""
+    out: list[dict] = []
+    try:
+        ren = ren if isinstance(ren, dict) else {}
+
+        def objs(result: Any, renamed: bool) -> dict:
+            got: dict = {}
+            for o in (result.get("detected_objects") if isinstance(result, dict) else None) or []:
+                if isinstance(o, dict) and o.get("object_id"):
+                    i = str(o["object_id"])
+                    got.setdefault(ren.get(i, i) if renamed else i, o)
+            return got
+        b, a = objs(before, False), objs(after, True)
+        sb = before.get("image_size") if isinstance(before, dict) else None
+        sa = after.get("image_size") if isinstance(after, dict) else None
+        if not (sb and sa):
+            sb = sa = None
+        ids = [(str(hazard), "hazard")] if isinstance(hazard, str) and hazard else []
+        ids += [(str(x), "victim") for x in sorted(affected or ()) if isinstance(x, str) and x]
+        for oid, end in ids:
+            if oid not in b or any(e["id"] == oid for e in out):
+                continue
+            was = str(b[oid].get("state") or "").strip().lower()
+            now = str(a[oid].get("state") or "").strip().lower() if oid in a else None
+            moved = False
+            if oid in a:
+                try:
+                    from agentic import align4
+                    bb, ba = align4._box(b[oid], sb), align4._box(a[oid], sa)
+                    moved = bool(bb and ba) and align4.iou(bb, ba) < align4.IOU_SAME
+                except Exception:
+                    moved = False
+            out.append({"id": oid, "end": end, "was": was, "now": now, "moved": moved,
+                        "changed": now is None or now != was or moved})
+    except Exception:
+        return []
+    return out
+
+
 def quad_arrows(recs: Any) -> list[tuple]:
     """The arrows the model's own RECOMMENDATIONS declare: (hazard, rank,
     what it protects) for every recommendation. Never raises."""
@@ -1959,6 +2009,7 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None,
                 c["response"] = ground_of(base[i], c)
             # how what the try changed stands to this recommendation, and
             # the one word for the cell (see `causal_label`)
+            c["ends"] = ends_of(before, after, ren, t_i, aff_i)
             c["link"] = link_of(c.get("named_removed"),
                                 {t_i} | set(grp.get(t_i) or ()),
                                 set(rset) | set(tried) | set(also), edges,
