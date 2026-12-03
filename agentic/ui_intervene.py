@@ -252,15 +252,74 @@ def option_for(info: Any, options: Any, oid: Any) -> str:
     return next((v for v in values if oid and oid in pick_unit(info, v)), "")
 
 
-def picker_component(info: Any, target: Any, box_id: Any = None) -> list:
+def small_upload(contents: Any, width: int = 520) -> tuple[Any, Any]:
+    """(a small JPEG data URL, (width, height) of the picture as uploaded)
+    for an uploaded picture; (None, None) when it cannot be read. The
+    browser sends the full picture; the form shows a small copy."""
+    try:
+        import base64
+        import io
+        from PIL import Image
+        if not (isinstance(contents, str) and "," in contents):
+            return None, None
+        img = Image.open(io.BytesIO(base64.b64decode(contents.split(",", 1)[1]))).convert("RGB")
+        size = (img.width, img.height)
+        if img.width > width:
+            img = img.resize((width, max(1, round(img.height * width / img.width))))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=80)
+        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode(), size
+    except Exception:
+        return None, None
+
+
+EDIT_PREVIEW_TIP = ("your edited picture, with the ORIGINAL's boxes drawn at the same places (it "
+                    "has not been looked at yet, so it has none of its own). Compare the green "
+                    "box with the one above: an object you removed or moved leaves its box "
+                    "empty")
+
+
+def edited_preview(info: Any, target: Any, contents: Any) -> list:
+    """The uploaded edited picture, right under the original, with the same
+    boxes at the same places and the pick in green (Sunny, 2026-12-02: "show
+    the edited image with bbox just below the original image with bbox...
+    currently we show only a thumbnail in the button"; "we can also see the
+    change"). [] before anything is uploaded, or when it cannot be read."""
+    src, size = small_upload(contents)
+    if not src:
+        return []
+    pic = picker_component(info, target, src=src, static=True)
+    if not pic:
+        return []
+    note = []
+    result = (info or {}).get("result") if isinstance(info, dict) else None
+    was = result.get("image_size") if isinstance(result, dict) else None
+    try:
+        if abs((size[0] / size[1]) - (float(was[0]) / float(was[1]))) > 0.02:
+            note = [html.Div("this picture has another shape than the original: the boxes may "
+                             "be off", className="iv-edit-shape",
+                             style={"fontSize": "10.5px", "color": "#b45309"})]
+    except Exception:
+        note = []
+    return [html.Div([html.Div("your edit \u00b7 the original's boxes, at the same places",
+                               className="iv-edit-title", title=EDIT_PREVIEW_TIP,
+                               style={"fontSize": "10.5px", "fontWeight": "700",
+                                      "color": "#64748b", "margin": "8px 0 3px"})]
+                     + pic + note, className="iv-edit-preview")]
+
+
+def picker_component(info: Any, target: Any, box_id: Any = None, src: Any = None,
+                     static: bool = False) -> list:
     """The picture with every thing that can be picked, boxed in yellow; the
     pick (and its same-hazard pair) in green.
     Small boxes are drawn last, so one inside a big one can still be
     clicked. `box_id(oid)` gives a box its id (ui.py owns the click). []
-    when the picture or the boxes cannot be read."""
+    when the picture or the boxes cannot be read.
+    `src`: draw the boxes on ANOTHER picture (the uploaded edit); `static`:
+    the boxes are only shown, not clickable."""
     info = info if isinstance(info, dict) else {}
     result = info.get("result") if isinstance(info.get("result"), dict) else {}
-    src = small_image(info.get("image")) if info.get("image") else None
+    src = src or (small_image(info.get("image")) if info.get("image") else None)
     size = result.get("image_size")
     if not src or not (isinstance(size, (list, tuple)) and len(size) == 2
                        and all(isinstance(v, (int, float)) and v > 0 for v in size)):
@@ -292,12 +351,16 @@ def picker_component(info: Any, target: Any, box_id: Any = None) -> list:
         boxes.append(((x1 - x0) * (y1 - y0), html.Div(
             html.Span(oid, style={"background": col,
                                   "color": "#052e16" if on else "#422006"}),
-            **({"id": box_id(oid)} if box_id is not None else {}), n_clicks=0,
-            className="iv-pick-box" + (" picked" if oid in picked else ""),
-            title=f"pick {oid} ({role})", **{"data-pick": oid},
+            **({"id": box_id(oid)} if box_id is not None and not static else {}),
+            **({} if static else {"n_clicks": 0}),
+            className="iv-pick-box" + (" picked" if oid in picked else "")
+            + (" static" if static else ""),
+            title=(f"{oid} ({role}): where it is in the original" if static
+                   else f"pick {oid} ({role})"), **{"data-pick": oid},
             style={"left": f"{100 * x0 / w:.2f}%", "top": f"{100 * y0 / h:.2f}%",
                    "width": f"{100 * (x1 - x0) / w:.2f}%",
                    "height": f"{100 * (y1 - y0) / h:.2f}%", "borderColor": col,
+                   **({"cursor": "default"} if static else {}),
                    **({"borderWidth": "4px", "zIndex": 2,
                        "boxShadow": "0 0 0 2px #000a"} if on else {})})))
     boxes.sort(key=lambda t: -t[0])               # big first, small on top

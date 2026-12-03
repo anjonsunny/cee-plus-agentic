@@ -6791,8 +6791,11 @@ app.layout = html.Div([
                                   ], className="iv-form-rows",
                                       style={"flex": "1", "minWidth": "0", "display": "flex",
                                              "flexDirection": "column", "gap": "8px"}),
-                                  html.Div(id="iv-picker", className="iv-picker",
-                                           style={"flex": "0 0 46%", "maxWidth": "46%"}),
+                                  html.Div([
+                                      html.Div(id="iv-picker", className="iv-picker"),
+                                      # the uploaded edit, under the original, same boxes
+                                      html.Div(id="iv-edited-preview"),
+                                  ], style={"flex": "0 0 46%", "maxWidth": "46%"}),
                               ], className="iv-form-top",
                                   style={"display": "flex", "gap": "12px",
                                          "alignItems": "flex-start"}),
@@ -7079,6 +7082,17 @@ def iv_instructions(target, kind, follow, run_id=None):
     return (block("for the caption", cap, "iv-instr-caption")
             + block("for the image tool", img, "iv-instr-image"),
             str(info.get("caption") or ""))
+
+
+@app.callback(Output("iv-edited-preview", "children"),
+              Input("iv-upload", "contents"), Input("iv-target", "value"),
+              Input("iv-target", "options"), State("run-id", "data"))
+def iv_edited_preview(contents, target, _options, run_id):
+    """The uploaded edit under the original picture, with the original's
+    boxes at the same places (the pick in green)."""
+    from agentic import ui_intervene
+    info = _iv_info(run_id)
+    return ui_intervene.edited_preview(info, target, contents) if info and contents else []
 
 
 @app.callback(Output("iv-upload-name", "children"),

@@ -92,7 +92,9 @@ def test_the_three_rows_are_on_one_side_and_the_picture_across_them():
     form_top = [a for a in anc if getattr(a, "className", "") == "iv-form-top"]
     assert form_top, "WHAT sits inside the two-column row"
     left, right = form_top[0].children
-    assert left.className == "iv-form-rows" and right.id == "iv-picker"
+    # the right column: the original with its boxes, and under it the uploaded edit
+    assert left.className == "iv-form-rows"
+    assert [k.id for k in right.children] == ["iv-picker", "iv-edited-preview"]
     for wid in ("iv-target", "iv-kind", "iv-modality"):
         assert _find(left, wid) is not None                           # all three rows on the left
     assert _find(left, "iv-picker") is None
@@ -123,10 +125,70 @@ def test_the_pick_has_its_own_colour_and_the_upload_sits_under_the_caption():
     ids = [getattr(k, "id", None) for k in left.children]
     assert ids.index("iv-caption-wrap") + 1 == ids.index("iv-upload-wrap")   # stacked, upload below
     assert _find(left, "iv-instructions") is not None
-    picker, _ = _find(ui.app.layout, "iv-picker")
-    assert picker.style["flex"] == "0 0 46%"                                # a large picture
+    _picker, anc = _find(ui.app.layout, "iv-picker")
+    assert anc[-1].style["flex"] == "0 0 46%"                               # a large picture
     # the channel switch still hides the box that is not needed
     cap, img = ui.iv_show_channel("caption")
     assert cap["display"] == "block" and img["display"] == "none"
     cap, img = ui.iv_show_channel("image")
     assert cap["display"] == "none" and img["display"] == "block"
+
+
+def _upload(size=(400, 200), colour=(200, 60, 40)):
+    import base64
+    import io
+    buf = io.BytesIO()
+    Image.new("RGB", size, colour).save(buf, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def test_the_uploaded_edit_is_shown_under_the_original_with_the_same_boxes(tmp_path):
+    """Sunny, 2026-12-02: "show the edited image with bbox just below the
+    original image with bbox... currently we show only a thumbnail in the
+    button"; "we can also see the change". The edit has not been looked at
+    yet, so the ORIGINAL's boxes are drawn on it, at the same places: an
+    object that was removed or moved leaves its box empty."""
+    info = _info(tmp_path)
+    (orig,) = ui_iv.picker_component(info, "car_1")
+    (block,) = ui_iv.edited_preview(info, "car_1", _upload())
+    assert _flat(_by_class(block, "iv-edit-title")[0]) == (
+        "your edit \u00b7 the original's boxes, at the same places")
+    (wrap,) = _by_class(block, "iv-pick-wrap")
+    # the uploaded picture, not the original
+    assert wrap.children[0].src.startswith("data:image/jpeg;base64,")
+    assert wrap.children[0].src != orig.children[0].src
+    # the same boxes at the same places, the pick in green
+    place = lambda w: [(getattr(b, "data-pick"), b.style["left"], b.style["top"],   # noqa: E731
+                        b.style["width"], b.style["height"]) for b in _by_class(w, "iv-pick-box")]
+    assert place(wrap) == place(orig)
+    picked = [b for b in _by_class(wrap, "iv-pick-box") if "picked" in b.className]
+    assert [getattr(b, "data-pick") for b in picked] == ["car_1"]
+    assert picked[0].style["borderColor"] == ui_iv.PICK_PICKED
+    # shown, not clickable: no id, no click counter, and it says what it is
+    for b in _by_class(wrap, "iv-pick-box"):
+        assert "static" in b.className and getattr(b, "id", None) is None
+        assert getattr(b, "n_clicks", None) is None and "in the original" in b.title
+    # the original's boxes are still clickable
+    assert all(getattr(b, "n_clicks", None) == 0 for b in _by_class(orig, "iv-pick-box"))
+    # a picture of another shape: the boxes may be off, and it says so
+    assert not _by_class(block, "iv-edit-shape")
+    (tall,) = ui_iv.edited_preview(info, "car_1", _upload((200, 400)))
+    assert "another shape" in _flat(_by_class(tall, "iv-edit-shape")[0])
+    # a bigger copy of the same shape is fine, and is sent back small
+    (big,) = ui_iv.edited_preview(info, "car_1", _upload((1600, 800)))
+    assert not _by_class(big, "iv-edit-shape")
+    assert len(_by_class(big, "iv-pick-wrap")[0].children[0].src) < 40000
+
+
+def test_the_edit_preview_reads_malformed_uploads_without_raising(tmp_path):
+    info = _info(tmp_path)
+    for bad in (None, "", "x", 3, [], "data:image/png;base64,", "data:image/png;base64,AAAA",
+                "data:text/plain;base64,aGVsbG8="):
+        assert ui_iv.edited_preview(info, "car_1", bad) == []
+        assert ui_iv.small_upload(bad) == (None, None)
+    # no run on screen, or one whose boxes cannot be read
+    assert ui_iv.edited_preview(None, "car_1", _upload()) == []
+    assert ui_iv.edited_preview({"result": {}}, "car_1", _upload()) == []
+    # the page callback: nothing before an upload, and never an error without a run
+    assert ui.iv_edited_preview(None, "car_1", [], "nope") == []
+    assert ui.iv_edited_preview(_upload(), "car_1", [], "nope") == []
