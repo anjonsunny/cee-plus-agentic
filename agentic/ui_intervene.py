@@ -2742,7 +2742,7 @@ def row_tries(r: Any) -> list[dict]:
             if isinstance(t, dict)]
 
 
-def tries_toggle(r: Any) -> list:
+def tries_toggle(r: Any, extra: int = 0) -> list:
     """Under the name of a feature that was tried: WHICH try its row shows,
     said the same way the rows under it say theirs ('#5 dealt with'), and,
     when it was tried more than once, a small '\u25b8 1 more try' that opens
@@ -2751,16 +2751,20 @@ def tries_toggle(r: Any) -> list:
     which one is shown... but below it lists the type of mods done").
     [] for a feature not tried."""
     tries = row_tries(r)
-    if not tries:
+    extra = extra if isinstance(extra, int) and not isinstance(extra, bool) and extra > 0 else 0
+    if not tries and not extra:
         return []
-    more = len(tries) - 1
-    kids = [html.Span(_try_name(tries[0]), className="iv-try-shown",
-                      style={"color": "#475569", "fontWeight": "600"})]
-    if more:
+    total = len(tries) + extra
+    kids = ([html.Span(_try_name(tries[0]), className="iv-try-shown",
+                       style={"color": "#475569", "fontWeight": "600"})] if tries else [])
+    if total > 1 or (extra and not tries):
+        # every try on this feature sits right under its row, open, on a rail
+        # (Sunny, 2026-12-03: "multiple tries for one feature need to be shown
+        #  so that we can see they are together"); the arrow folds them away
         kids.append(html.Span(
-            [html.Span("\u25b8", className="iv-tries-arrow",
+            [html.Span("\u25be", className="iv-tries-arrow",
                        style={"display": "inline-block", "width": "11px", "marginLeft": "8px"}),
-             html.Span(f"{more} more " + ("try" if more == 1 else "tries"))],
+             html.Span(f"{total} " + ("try" if total == 1 else "tries"))],
             className="iv-tries-toggle", title=TRIES_TIP, role="button",
             style={"fontWeight": "700", "color": "#1d4ed8", "cursor": "pointer",
                    "userSelect": "none"}))
@@ -2768,27 +2772,33 @@ def tries_toggle(r: Any) -> list:
                      style={"fontSize": "10.5px", "whiteSpace": "nowrap", "paddingLeft": "2px"})]
 
 
-def try_rows(r: Any, td: dict, gt_on: bool = False) -> list:
+RAIL = {"borderLeft": "2px solid #94a3b8", "marginLeft": "10px", "paddingLeft": "8px"}
+
+
+def try_rows(r: Any, td: dict, gt_on: bool = False, attention: Any = None,
+             ncols: int = 0) -> list:
     """The other tries of one feature, one thin row each, closed until its
     toggle is clicked (Sunny, 2026-11-30: "build collapsed rows but show only
     the max change one... we can uncollapse it to see the rests"). Each has
     its own bar (how much the answer changed in THAT try, 0 to 1, with the
     parts on hover) and its own summary blocks."""
     tries = row_tries(r)
-    if len(tries) < 2:
-        return []
+    block = attention_block(attention) if isinstance(attention, dict) else []
     oid = str((r if isinstance(r, dict) else {}).get("object_id") or "")
-    thin = {**td, "paddingTop": "2px", "paddingBottom": "2px", "background": "#f8fafc"}
+    # no line inside the group: the divider is only under its last row
+    thin = {**td, "paddingTop": "2px", "paddingBottom": "2px", "background": "#f8fafc",
+            "borderBottom": "none"}
     out = []
-    for t in tries[1:]:
+    for t in (tries[1:] if len(tries) >= 2 else []):
         row = {**t, "object_id": oid}
         sh = t.get("shift")
         bars = bars_of(row)
         mech = (html.Div([_bar(sh, "#16a34a")], className="iv-try-mech",
                          **({"data-bars": bars} if bars else {}))
                 if isinstance(sh, (int, float)) and not isinstance(sh, bool) else "")
-        tds = [html.Td(_try_name(t), className="iv-try-name",
-                       style={**thin, "paddingLeft": "22px", "fontSize": "10.5px",
+        tds = [html.Td(html.Div(_try_name(t), className="iv-try-rail", style=RAIL),
+                       className="iv-try-name",
+                       style={**thin, "fontSize": "10.5px",
                               "color": "#475569", "whiteSpace": "nowrap"}),
                html.Td("", style=thin), html.Td("", style=thin), html.Td(mech, style=thin)]
         if gt_on:
@@ -2796,8 +2806,22 @@ def try_rows(r: Any, td: dict, gt_on: bool = False) -> list:
         tds.append(way_cell(row, thin))
         if gt_on:
             tds.append(html.Td("", style=thin))
-        out.append(html.Tr(tds, className="iv-try-row", **{"data-of": oid},
-                           style={"display": "none"}))
+        out.append(html.Tr(tds, className="iv-try-row", **{"data-of": oid}))
+    if block:
+        # a try on this feature that the model did NOT see: one of its tries,
+        # so it sits in the group too, as the red block
+        n = attention.get("index")
+        out.append(html.Tr(
+            [html.Td(html.Div(f"#{n}" if n is not None else "try", className="iv-try-rail",
+                              style={**RAIL, "color": ATTENTION_RED, "fontWeight": "700"}),
+                     className="iv-try-name",
+                     style={**thin, "fontSize": "10.5px", "verticalAlign": "top"}),
+             html.Td(block, colSpan=max(1, int(ncols or 0) - 1) or 1, style=thin)],
+            className="iv-try-row unseen", **{"data-of": oid}))
+    if out:
+        last = out[-1]
+        for cell in (last.children if isinstance(last.children, list) else []):
+            cell.style = {**(cell.style or {}), "borderBottom": td.get("borderBottom", "none")}
     return out
 
 
@@ -3191,8 +3215,13 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
                                           "color": "#16a34a" if short == "core" else
                                           "#94a3b8" if short == "not removed yet"
                                           else "#b91c1c"}))
-            out.append(html.Tr(tds, className="iv-victim"))
-            out += try_rows(r, _TD, gt_on)
+            under = try_rows(r, _TD, gt_on)
+            if under:
+                for cell in tds:
+                    cell.style = {**(cell.style or {}), "borderBottom": "none"}
+            out.append(html.Tr(tds, className="iv-victim" + (" has-tries tries-open"
+                                                            if under else "")))
+            out += under
         return out
     known = {str(r.get("object_id")) for r in feats}
     feats += [{"object_id": h, "says": 0.0, "does": None, "role": "not declared by the model"}
@@ -3248,15 +3277,14 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
                                         style={"fontSize": "10px", "color": "#64748b"})]
                               if (went := [str(x) for x in (r.get("gone_with") or [])])
                               and r.get("does") is not None else [])
-                           + tries_toggle(r), style=_TD),
+                           + tries_toggle(r, 1 if oid in attention else 0), style=_TD),
                    html.Td(_bar(r.get("says_advice"), "#64748b"), style=_TD),
                    html.Td(_bar(r.get("says"), "#334155"), style=_TD),
                    # a try on this thing that the model did NOT see is shown as
                    # the red block, under whatever its seen tries measured
                    html.Td(([mech_cell(r, again)] if r.get("does") is not None else
                             [] if oid in attention else
-                            [html.Span("not removed yet", style=quiet)])
-                           + attention_block(attention.get(oid)), style=_TD)]
+                            [html.Span("not removed yet", style=quiet)]), style=_TD)]
             shown_attention.add(oid)
             g = gt_rows.get(oid) or {}
             if gt_on:
@@ -3287,8 +3315,14 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
                                           "#94a3b8" if short in ("not removed yet",
                                                                  "not tested alone")
                                           else "#b91c1c"}))
-            body.append(html.Tr(tds, className="iv-feature"))
-            body += try_rows(r, _TD, gt_on)
+            under = try_rows(r, _TD, gt_on, attention.get(oid), len(head))
+            if under:
+                # the feature and its tries are one group: no line between them
+                for cell in tds:
+                    cell.style = {**(cell.style or {}), "borderBottom": "none"}
+            body.append(html.Tr(tds, className="iv-feature" + (" has-tries tries-open"
+                                                              if under else "")))
+            body += under
         body += victim_trs()
         # an unseen try on a thing that has no row above (a victim, or a
         # hazard the model's graph does not weigh): its own row, so the

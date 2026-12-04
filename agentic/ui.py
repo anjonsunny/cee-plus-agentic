@@ -6326,9 +6326,9 @@ app.index_string = """<!DOCTYPE html>
 })();
 </script>
 <script>
-/* The other tries of a feature (Sunny, 2026-11-30: "collapsed rows... we can
-   uncollapse it to see the rests"). A click on a row's ".iv-tries-toggle"
-   opens or closes the thin rows right under it. Pure display. */
+/* The other tries of a feature sit right under its row, OPEN (Sunny,
+   2026-12-03: "so that we can see they are together"). A click on a row's
+   ".iv-tries-toggle" closes or opens them. Pure display. */
 document.addEventListener('click', function (e) {
   var t = e.target.closest ? e.target.closest('.iv-tries-toggle') : null;
   if (!t) return;

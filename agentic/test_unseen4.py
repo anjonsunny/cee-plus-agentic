@@ -423,3 +423,26 @@ def test_a_state_that_takes_two_changes_together_is_one_pill_of_both():
     assert _flat(_by_class(block, "iv-attention-claim")[0]) == "Claims: spill_1 \u25d0 caption"
     for bad in (None, "x", [], {"rests": "x", "not_on": [None, 3]}):
         assert ui_iv.attention_block({"object": "tanker_1", "state": "leaking", "pills": bad})
+
+
+def test_an_unseen_try_is_one_of_its_features_tries_in_the_feature_table():
+    """The red block sits in a row of its own under the feature, on the same
+    rail as its other tries, and the feature's line counts it."""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    a = {"object": "tanker_1", "state": "leaking", "index": 2}
+    r = {"object_id": "tanker_1", "tries": [{"index": 4, "label": "dealt with", "shift": 0.3}]}
+    td = {"borderBottom": "1px solid #e2e8f0"}
+    rows = ui_iv.try_rows(r, td, False, a, 6)
+    assert len(rows) == 1 and "unseen" in rows[0].className
+    assert _flat(_by_class(rows[0], "iv-try-rail")[0]) == "#2"
+    assert _by_class(rows[0], "iv-attention") and rows[0].children[1].colSpan == 5
+    assert all(c.style["borderBottom"] == td["borderBottom"] for c in rows[0].children)
+    assert _flat(ui_iv.tries_toggle(r, 1)[0]) == "#4 dealt with ▾ 2 tries"
+    # only the unseen try: still a group of one, never lost
+    assert _flat(ui_iv.tries_toggle({"object_id": "tanker_1"}, 1)[0]) == "▾ 1 try"
+    assert len(ui_iv.try_rows({"object_id": "tanker_1"}, td, False, a, 6)) == 1
+    for bad in (None, "x", 3, [], {}, {"object": 4}):
+        assert ui_iv.try_rows(r, td, False, bad, 6) == []
+        assert isinstance(ui_iv.tries_toggle(r, bad), list)
+    assert ui_iv.try_rows(r, td, False, a, None)[0].children[1].colSpan == 1

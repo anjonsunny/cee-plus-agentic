@@ -1108,7 +1108,7 @@ def test_a_feature_tried_several_ways_keeps_every_try_and_shows_the_realistic_on
     assert declared4.try_label({"kind": "removed", "follows": {"rank": 2}}) == "removed"
 
 
-def test_the_other_tries_are_closed_rows_under_the_feature():
+def test_the_other_tries_are_rows_under_the_feature_on_a_rail():
     from agentic import ui_intervene as ui_iv
     from agentic.test_ui_views import _by_class, _flat
     _tried.seen.clear()
@@ -1122,9 +1122,17 @@ def test_the_other_tries_are_closed_rows_under_the_feature():
     (line,) = _by_class(card, "iv-try-line")
     assert _flat(_by_class(line, "iv-try-shown")) == "#2 dealt with"
     (toggle,) = _by_class(card, "iv-tries-toggle")
-    assert _flat(toggle) == "▸ 1 more try"
+    assert _flat(toggle) == "▾ 2 tries"             # how many in all; the arrow folds them
     (sub,) = _by_class(card, "iv-try-row")
-    assert sub.style == {"display": "none"}               # closed until the toggle is clicked
+    # OPEN, on a rail, and no line between the feature and its tries (Sunny,
+    # 2026-12-03: "multiple tries for one feature... we can see they are together")
+    assert getattr(sub, "style", None) is None
+    (rail,) = _by_class(sub, "iv-try-rail")
+    assert rail.style["borderLeft"].startswith("2px solid")
+    grouped = [r for r in _by_class(card, "iv-victim") if _flat(r).startswith("person_1")][0]
+    assert "has-tries" in grouped.className and "tries-open" in grouped.className
+    assert all(c.style["borderBottom"] == "none" for c in grouped.children)
+    assert all(c.style["borderBottom"] != "none" for c in sub.children)   # the divider is under the group
     assert getattr(sub, "data-of") == "person_1"
     assert _flat(_by_class(sub, "iv-try-name")) == "#1 removed"
     assert _by_class(sub, "iv-block")                     # its own summary blocks
