@@ -689,7 +689,10 @@ def test_ground_truth_shows_only_when_the_switch_is_on(gt):
     #  recommendation's row can read "stable" or "spurious" with no ground truth at all)
     for word in ("ground truth", "SHOULD MATTER", "spurious:", "should not matter"):
         assert word not in off, word
-    assert not re.search(r"\bcore\b", off)
+    # ("core" alone is no longer a ground-truth word either: since 2026-12-04 the
+    #  take-away card says "core" for a feature a recommendation names that moved it.
+    #  The ground-truth word has its own cell, and that is not there.)
+    assert not _by_class(ui_iv.result_component(base, gt["tmp"]), "iv-gt-word")
     on = ui_iv.result_component(base, gt["tmp"], with_gt=True)
     text = _flat(on)
     for word in ("SHOULD MATTER", "BY GROUND TRUTH", "match with ground truth",

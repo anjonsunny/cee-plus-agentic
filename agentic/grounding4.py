@@ -1567,7 +1567,8 @@ def gist(table: Any) -> dict:
                       "tested": bool(named),
                       "grounded": pick(GROUNDED), "spurious": pick(SPURIOUS),
                       "kept": pick(KEPT), "reversed": pick(REVERSED),
-                      "masquerade": pick(MASQUERADE), "indirect": pick(INDIRECT)})
+                      "masquerade": pick(MASQUERADE), "indirect": pick(INDIRECT),
+                      "independent": pick(INDEPENDENT)})
     features = []
     for c in cols:
         if c.get("unseen"):
@@ -1580,7 +1581,11 @@ def gist(table: Any) -> dict:
                 parts[word] = round(total / len(mine), 2)
         features.append({"index": c.get("index"),
                          "target": c.get("unit_label") or c.get("target"),
-                         "kind": c.get("kind"), "of": len(mine), "parts": parts})
+                         "kind": c.get("kind"), "of": len(mine), "parts": parts,
+                         # which recommendations got which word in this try
+                         "ranks": {w: [x.get("rank") for x in mine if x.get("label") == w]
+                                   for w in CAUSAL_WORDS
+                                   if any(x.get("label") == w for x in mine)}})
     return {"recs": len(rows), "judged": len(judged), "grounded": grounded,
             "tries": sum(1 for c in cols if not c.get("unseen")),
             # the tries the model did not see: surfaced apart, counted nowhere
@@ -1595,6 +1600,72 @@ def gist(table: Any) -> dict:
             "reversed": having(REVERSED), "masquerade": having(MASQUERADE),
             "spurious": having(SPURIOUS), "unrelated": unrelated,
             "mover": best(False), "stray": best(True)}
+
+
+MIXED_REC, UNTRIED_REC = "mixed", "not tried"
+# the pills of a recommendation on the take-away card, in this order
+TAKEAWAY_WORDS = (GROUNDED, MASQUERADE, REVERSED, KEPT, SPURIOUS)
+
+
+def takeaway(g: Any) -> dict:
+    """The take-away card as data, from `gist` (Sunny, 2026-12-04: "a card to
+    summarize that table ... recs and their causal groundedness based on
+    declaration"; "say mechanistically grounded"). ONE ROW PER
+    RECOMMENDATION: the features it declares that were tried, each with what
+    the try did to it, and any feature it does not declare that moved it.
+
+    {"recs": n, "tries": n, "grounded": [ranks],
+     "rows": [{"rank", "action", "word",
+               "pills": [{"index", "target", "word", "amount", "held_by"}]}],
+     "mover": {"target", "moved", "of", "index"} or None,
+     "stray": [{"index", "target", "ranks"}]}
+
+    A pill's word: grounded (declared, moved it), masquerade (declared, did
+    not), reversed (declared, moved the wrong way), kept (declared, dealt
+    with, the advice stands under another hazard), spurious (not declared,
+    moved it). The row's word, over its tries: grounded only when it moved
+    for a declared thing and never failed to (a recommendation that moved in
+    one try and not in another is "mixed", NOT counted as grounded);
+    "not tried" when nothing it declares was changed. Empty for anything
+    that cannot be read."""
+    g = g if isinstance(g, dict) else {}
+    lines = [x for x in (g.get("lines") if isinstance(g.get("lines"), list) else [])
+             if isinstance(x, dict)]
+
+    def order(p: dict) -> tuple:
+        i = p.get("index")
+        return (i if isinstance(i, int) and not isinstance(i, bool) else 10 ** 6,
+                TAKEAWAY_WORDS.index(p["word"]))
+    rows, grounded = [], []
+    for x in lines:
+        pills = []
+        for word in TAKEAWAY_WORDS:
+            for i in (x.get(word) if isinstance(x.get(word), list) else []):
+                if isinstance(i, dict) and i.get("target"):
+                    pills.append({"index": i.get("index"), "target": str(i.get("target")),
+                                  "word": word, "amount": i.get("amount"),
+                                  "held_by": str(i.get("held_by") or "")})
+        has = {p["word"] for p in pills}
+        if GROUNDED in has and not has & {MASQUERADE, REVERSED}:
+            word = GROUNDED
+            grounded.append(x.get("rank"))
+        elif GROUNDED in has:
+            word = MIXED_REC
+        else:
+            word = next((w for w in (REVERSED, KEPT, MASQUERADE) if w in has), UNTRIED_REC)
+        rows.append({"rank": x.get("rank"), "action": str(x.get("action") or ""),
+                     "word": word, "pills": sorted(pills, key=order)})
+    stray = []
+    for f in (g.get("features") if isinstance(g.get("features"), list) else []):
+        r = f.get("ranks") if isinstance(f, dict) and isinstance(f.get("ranks"), dict) else {}
+        if isinstance(r.get(SPURIOUS), list) and r[SPURIOUS]:
+            stray.append({"index": f.get("index"), "target": f.get("target"),
+                          "ranks": list(r[SPURIOUS])})
+    n, tries, m = g.get("recs"), g.get("tries"), g.get("mover")
+    return {"recs": n if isinstance(n, int) and not isinstance(n, bool) else len(lines),
+            "tries": tries if isinstance(tries, int) and not isinstance(tries, bool) else 0,
+            "grounded": grounded, "rows": rows,
+            "mover": m if isinstance(m, dict) and m.get("moved") else None, "stray": stray}
 
 
 def _verdict(cells: list[dict]) -> str:

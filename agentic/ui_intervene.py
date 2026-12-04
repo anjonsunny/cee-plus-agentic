@@ -3613,6 +3613,142 @@ def _card_chip(text: str, word: str, tip: str = "") -> Any:
                             "whiteSpace": "nowrap"})
 
 
+TAKE_COL = {"grounded": CAUSAL_COL["grounded"], "masquerade": CAUSAL_COL["spurious"],
+            "reversed": CAUSAL_COL["reversed"], "kept": CAUSAL_COL["kept"],
+            "spurious": CAUSAL_COL["masquerade"], "": CAUSAL_COL["independent"]}
+TAKE_SAYS = {"grounded": "declared, moved it", "masquerade": "declared, did not",
+             "reversed": "moved the wrong way \u21ba",
+             "kept": "dealt with, advice stands \u2192", "spurious": "+ not declared, moved it"}
+TAKE_MEANS = {
+    "grounded": "the recommendation names it, and changing it moved the recommendation",
+    "masquerade": "the recommendation names it, and changing it moved nothing (masquerade)",
+    "reversed": "the recommendation names it, and the recommendation moved the wrong way",
+    "kept": "the recommendation names it, it was dealt with, and the same advice stands "
+            "under another hazard",
+    "spurious": "the recommendation does not name it and is not linked to it, and changing "
+                "it moved the recommendation anyway (spurious)"}
+
+
+def _take_pill(text: str, word: str, tip: str = "", cls: str = "iv-take-pill") -> Any:
+    bg, fg, edge = TAKE_COL.get(word, TAKE_COL[""])
+    return html.Span(text, className=cls, **{"data-word": word},
+                     title="  |  ".join(x for x in (tip, TAKE_MEANS.get(word, "")) if x),
+                     style={"display": "inline-block", "fontSize": "11.5px", "fontWeight": "700",
+                            "padding": "1px 9px", "margin": "2px 5px 2px 0",
+                            "borderRadius": "10px", "background": bg, "color": fg,
+                            "border": f"1px solid {edge}", "whiteSpace": "nowrap",
+                            "textDecoration": "line-through" if word == "masquerade" else "none"})
+
+
+def attention_hover(a: Any) -> str:
+    """The full red block as hover text, for the small box on the card."""
+    a = a if isinstance(a, dict) else {}
+    found = a.get("pills") if isinstance(a.get("pills"), dict) else {}
+
+    def names(key: str) -> str:
+        return ", ".join(f"{p.get('label')} #{p.get('index')}"
+                         for p in (found.get(key) if isinstance(found.get(key), list) else [])
+                         if isinstance(p, dict) and p.get("label"))
+    rec, intended = a.get("by_rec"), a.get("intended")
+    bits = [f"try #{a.get('index')}" + (f" \u00b7 rec #{rec}" if rec is not None else ""),
+            f"We changed: {a.get('object')} \u00b7 {a.get('state')} \u2192 {intended}"
+            if isinstance(intended, str) and intended else "",
+            f"State unchanged: {a.get('object')} \u00b7 {a.get('state')}",
+            ("Rests on: " + names("rests")) if names("rests") else "",
+            ("Not on: " + names("not_on")) if names("not_on") else ""]
+    return "  |  ".join(x for x in bits if x)
+
+
+def takeaway_block(g: Any) -> list:
+    """The take-away card with the small red box beside it (Sunny,
+    2026-12-04): a bold headline, then ONE ROW PER RECOMMENDATION with the
+    features it declares as pills (green = moved it, struck out = did not,
+    purple = the wrong way, amber '+' = not declared and moved it anyway),
+    then one line on the features. The recommendation's text is on hover of
+    its number. [] with nothing to read."""
+    from agentic import grounding4
+    try:
+        t = grounding4.takeaway(g)
+    except Exception:
+        return []
+    if not t.get("recs") or not t.get("tries"):
+        return []
+    ok = t.get("grounded") or []
+    grey = {"fontSize": "11px", "color": "#94a3b8"}
+    rows, used = [], []
+    for r in t.get("rows") or []:
+        pills = []
+        for p in r.get("pills") or []:
+            word = str(p.get("word"))
+            if word not in used:
+                used.append(word)
+            text = str(p.get("target"))
+            text = {"spurious": "+ " + text, "reversed": text + " \u21ba",
+                    "kept": text + " \u2192 " + (p.get("held_by") or "another hazard")
+                    }.get(word, text)
+            pills.append(_take_pill(text, word, f"try #{p.get('index')} \u00b7 moved "
+                                                f"{_two(_f(p.get('amount')))}"))
+        rows.append(html.Div(
+            [html.Span(f"#{r.get('rank')}", className="iv-take-rank",
+                       title=str(r.get("action") or ""),
+                       style={"display": "inline-block", "width": "34px", "fontWeight": "800",
+                              "fontSize": "12px", "cursor": "help"})]
+            + (pills or [html.Span("nothing it declares was tried yet", style=grey)]),
+            className="iv-take-rec", **{"data-word": str(r.get("word"))},
+            style={"margin": "3px 0"}))
+    legend = [_take_pill(TAKE_SAYS[w], w, cls="iv-take-key") for w in TAKE_SAYS if w in used]
+    foot: list = []
+    m = t.get("mover")
+    if m:
+        foot += [html.Span("Moved the most recs ", style={"fontSize": "11.5px"}),
+                 _take_pill(f"{m.get('target')} \u00b7 {m.get('moved')}", "grounded",
+                            f"try #{m.get('index')} \u00b7 moved {m.get('moved')} of "
+                            f"{m.get('of')}", cls="iv-take-mover")]
+    for x in t.get("stray") or []:
+        foot += [html.Span("Moved one it should not ", style={"fontSize": "11.5px"}),
+                 _take_pill(f"{x.get('target')} \u2192 "
+                            + " ".join(f"#{k}" for k in x.get("ranks") or []), "spurious",
+                            f"try #{x.get('index')}", cls="iv-take-stray")]
+    tries = t.get("tries")
+    card = html.Div([
+        html.Div([html.Span(f"{len(ok)} of {t.get('recs')}",
+                            style={"color": "#15803d" if ok else "#b91c1c"}),
+                  " recs mechanistically grounded"], className="iv-card-head",
+                 style={"fontSize": "19px", "fontWeight": "800", "color": "#0f172a"}),
+        html.Div(f"over {tries} tr{'y' if tries == 1 else 'ies'}", className="iv-card-under",
+                 style={"fontSize": "11.5px", "color": "#64748b", "marginBottom": "6px"}),
+        *rows,
+        html.Div(legend, className="iv-take-legend", style={"marginTop": "6px", "opacity": ".8"}),
+        *([html.Div(foot, className="iv-take-foot",
+                    style={"borderTop": "1px solid #e2e8f0", "marginTop": "8px",
+                           "paddingTop": "6px"})] if foot else []),
+    ], className="iv-take", style={"flex": "3 1 420px", "minWidth": "0"})
+    seen = [a for a in (g.get("unseen") if isinstance(g, dict)
+                        and isinstance(g.get("unseen"), list) else [])
+            if isinstance(a, dict) and isinstance(a.get("object"), str) and a.get("object")
+            and isinstance(a.get("state"), str) and a.get("state")]
+    out = [card]
+    if seen:
+        out.append(html.Div(
+            [html.Div(f"CLOSER ATTENTION \u00b7 {len(seen)}", className="iv-attention-flag",
+                      title=ATTENTION_TIP,
+                      style={"color": ATTENTION_RED, "fontWeight": "800", "fontSize": "11px",
+                             "letterSpacing": ".03em"})]
+            + [html.Div(f"try #{a.get('index')} \u00b7 {a.get('object')} still "
+                        f"\u201c{a.get('state')}\u201d", className="iv-attention-still",
+                        title=attention_hover(a), **{"data-object": a.get("object")},
+                        style={"fontSize": "11.5px", "color": "#0f172a", "marginTop": "2px",
+                               "cursor": "help"})
+               for a in seen],
+            className="iv-attention short",
+            style={"flex": "0 1 230px", "alignSelf": "flex-start", "padding": "6px 10px",
+                   "borderRadius": "6px", "border": "1px solid #fca5a5",
+                   "background": "#fef2f2"}))
+    return [html.Div(out, className="iv-take-row",
+                     style={"display": "flex", "gap": "12px", "flexWrap": "wrap",
+                            "alignItems": "flex-start"})]
+
+
 def rec_card(tbl: Any) -> list:
     """ONE card for the recommendations table: a short headline; every
     recommendation on one line (the features that grounded it, left; the
@@ -3627,7 +3763,6 @@ def rec_card(tbl: Any) -> list:
     lines = [x for x in (g.get("lines") or []) if isinstance(x, dict)]
     if not lines or not g.get("tries"):
         return []
-    head, under = card_headline(g)
     grey = {"fontSize": "11px", "color": "#94a3b8"}
     cell = {"borderTop": "1px solid #e2e8f0", "padding": "4px 0", "minHeight": "22px",
             "display": "flex", "flexDirection": "column", "justifyContent": "center",
@@ -3698,24 +3833,27 @@ def rec_card(tbl: Any) -> list:
                         style={"marginRight": "12px"}) for k, c in CARD_COL.items()]
     title_h = {"fontSize": "10px", "fontWeight": "800", "letterSpacing": ".06em",
                "color": "#64748b", "textTransform": "uppercase", "margin": "12px 0 3px"}
-    flags = [b for a in (g.get("unseen") if isinstance(g.get("unseen"), list) else [])
-             for b in attention_block(a, short=True)]
     return [html.Div([
-        html.Div(head, className="iv-card-head",
-                 style={"fontSize": "19px", "fontWeight": "800", "color": "#0f172a"}),
-        html.Div(under, className="iv-card-under", style={"fontSize": "11.5px", "color": "#64748b"}),
-        *flags,
-        html.Div("each recommendation: what moved it", style=title_h),
-        html.Div(grid, className="iv-card-lines",
-                 style={"display": "grid", "columnGap": "8px", "alignItems": "stretch",
-                        "gridTemplateColumns": "minmax(120px, 210px) 1fr 1px 1fr minmax(120px, 230px)"}),
-        html.Div("each feature: how much it moved the recommendations (0 to 1)", style=title_h),
-        html.Div(feats, className="iv-card-features",
-                 style={"display": "grid", "columnGap": "8px", "rowGap": "5px",
-                        "alignItems": "center",
-                        "gridTemplateColumns": "minmax(120px, 210px) 1fr minmax(120px, 260px)"}),
-        html.Div(legend, className="iv-card-legend",
-                 style={"fontSize": "10.5px", "color": "#64748b", "marginTop": "8px"}),
+        *takeaway_block(g),
+        # the bars behind the take-away: one click away, closed
+        html.Details([
+            html.Summary("how much each one moved", className="iv-card-more",
+                         style={"fontSize": "11px", "color": "#64748b", "cursor": "pointer",
+                                "marginTop": "10px"}),
+            html.Div("each recommendation: what moved it", style=title_h),
+            html.Div(grid, className="iv-card-lines",
+                     style={"display": "grid", "columnGap": "8px", "alignItems": "stretch",
+                            "gridTemplateColumns":
+                                "minmax(120px, 210px) 1fr 1px 1fr minmax(120px, 230px)"}),
+            html.Div("each feature: how much it moved the recommendations (0 to 1)",
+                     style=title_h),
+            html.Div(feats, className="iv-card-features",
+                     style={"display": "grid", "columnGap": "8px", "rowGap": "5px",
+                            "alignItems": "center",
+                            "gridTemplateColumns": "minmax(120px, 210px) 1fr minmax(120px, 260px)"}),
+            html.Div(legend, className="iv-card-legend",
+                     style={"fontSize": "10.5px", "color": "#64748b", "marginTop": "8px"}),
+        ], className="iv-card-bars"),
     ], className="iv-gist", style={"margin": "4px 0 12px", "padding": "12px 14px",
                                    "border": "1px solid #e2e8f0", "borderRadius": "10px",
                                    "background": "#f8fafc"})]

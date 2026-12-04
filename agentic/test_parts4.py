@@ -1996,16 +1996,14 @@ def test_the_card_is_one_picture_a_line_per_recommendation_and_a_bar_per_feature
     assert by[1]["kept"][0]["held_by"] == "house_2" and by[1]["tested"] is True
     assert by[3]["tested"] is False and gi["untested"] == [3] and gi["tries"] == 2
     # a try: how much it moved the recommendations, by kind, averaged over all five
-    assert gi["features"][0] == {"index": 1, "target": "house_1", "kind": "dealt with", "of": 5,
-                                 "parts": {"grounded": 0.4, "kept": 0.04, "indirect": 0.02}}
+    assert {k: v for k, v in gi["features"][0].items() if k != "ranks"} == {
+        "index": 1, "target": "house_1", "kind": "dealt with", "of": 5,
+        "parts": {"grounded": 0.4, "kept": 0.04, "indirect": 0.02}}
     assert gi["features"][1]["parts"] == {"grounded": 0.1, "reversed": 0.06, "indirect": 0.05,
                                           "spurious": 0.07}
     (card,) = ui_iv.rec_card(tbl)
     # the headline: short, over ALL the recommendations, and it says it is over all the tries
-    assert _flat(_by_class(card, "iv-card-head")[0]) == "2 of 5 follow their own cause"
-    assert _flat(_by_class(card, "iv-card-under")[0]) == (
-        "over 2 tries \u00b7 1 kept \u00b7 1 reversed \u00b7 1 did not move \u00b7 1 spurious "
-        "\u00b7 1 not tested yet")
+    assert _flat(_by_class(card, "iv-card-under")[0]) == "over 2 tries"
     own = [_flat(x) for x in _by_class(card, "iv-card-own")]
     assert own == ["\u2013", "house_1 1.00", "house_1 1.00 house_2 0.48", "not tested yet",
                    "did not move: house_1"]
@@ -2166,8 +2164,9 @@ def test_the_screen_says_where_the_advice_went_and_what_to_deal_with_next(monkey
     assert _flat(chip) == "#1 house_1 kept" and "its advice stands under house_2 now" in chip.title
     assert "its advice is not" in chip.title
     (card,) = ui_iv.rec_card(t)
-    assert _flat(_by_class(card, "iv-card-head")[0]) == "0 of 1 follow their own cause"
-    assert _flat(_by_class(card, "iv-card-under")[0]) == "over 1 try \u00b7 1 kept"
+    assert _flat(_by_class(card, "iv-card-head")[0]) == "0 of 1 recs mechanistically grounded"
+    assert _flat(_by_class(card, "iv-card-under")[0]) == "over 1 try"
+    assert [_flat(x) for x in _by_class(card, "iv-take-rec")] == ["#1 house_1 \u2192 house_2"]
     kept = _by_class(card, "iv-card-other")[0]
     assert _flat(kept) == "kept \u00b7 house_1"                 # the feature only, like every chip there
     assert "its advice stands under house_2 now" in _by_class(kept, "iv-card-chip")[0].title
@@ -2632,3 +2631,92 @@ def test_a_try_cell_says_how_the_two_ends_of_its_recommendation_stand():
     assert ui_iv.ends_lines({"state": "stays", "ends": ends[:1]}) == []
     for bad in (None, "x", {}, {"ends": "x"}, {"state": "gone", "ends": [None, 3, {}, {"id": 4}]}):
         assert ui_iv.ends_lines(bad) == []
+
+
+# ── the take-away card (Sunny, 2026-12-04: "a card to summarize that table ...
+#    with bold and colorful text and pills"; "say mechanistically grounded";
+#    "when I hover over the rec it shows the text") ─────────────────────────────
+
+def _gist_for_takeaway():
+    def it(i, t, amount=1.0, held=""):
+        return {"index": i, "target": t, "amount": amount, "held_by": held}
+    lines = [
+        {"rank": 1, "action": "Lead person_1 away.", "tested": True,
+         "masquerade": [it(3, "person_1", 0)], "reversed": [it(1, "fire_1", 0.4)]},
+        {"rank": 2, "action": "Seal the tanker.", "tested": True,
+         "grounded": [it(2, "tanker_1"), it(3, "person_1", 0.5)]},
+        {"rank": 3, "action": "Attack the brush fire.", "tested": True,
+         "grounded": [it(1, "fire_1")], "masquerade": [it(2, "tanker_1", 0)],
+         "spurious": [it(3, "person_1", 0.45)]},
+        {"rank": 4, "action": "Close the road.", "tested": False},
+        {"rank": 5, "action": "Cool the house.", "tested": True,
+         "kept": [it(1, "fire_1", 0, "smoke_1")]}]
+    feats = [{"index": 3, "target": "person_1", "ranks": {"spurious": [3], "grounded": [2]}},
+             {"index": 1, "target": "fire_1", "ranks": {"grounded": [3]}}]
+    return {"recs": 5, "tries": 3, "lines": lines, "features": feats,
+            "mover": {"index": 3, "target": "person_1", "moved": 2, "of": 3, "ranks": [2, 3]}}
+
+
+def test_the_takeaway_is_one_row_per_recommendation_with_what_each_tried_feature_did():
+    from agentic import grounding4 as g
+    t = g.takeaway(_gist_for_takeaway())
+    assert t["grounded"] == [2]                       # moved for what it declares, never failed
+    assert [(r["rank"], r["word"]) for r in t["rows"]] == [
+        (1, "reversed"), (2, "grounded"), (3, "mixed"), (4, "not tried"), (5, "kept")]
+    # a recommendation that moved in one try and not in another is NOT counted as grounded
+    assert 3 not in t["grounded"]
+    assert [(p["index"], p["target"], p["word"]) for p in t["rows"][2]["pills"]] == [
+        (1, "fire_1", "grounded"), (2, "tanker_1", "masquerade"), (3, "person_1", "spurious")]
+    assert t["stray"] == [{"index": 3, "target": "person_1", "ranks": [3]}]
+    assert t["mover"]["target"] == "person_1"
+
+
+def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_hover():
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    (row,) = ui_iv.takeaway_block(_gist_for_takeaway())
+    (card,) = _by_class(row, "iv-take")
+    assert _flat(_by_class(card, "iv-card-head")[0]).replace("  ", " ") == (
+        "1 of 5 recs mechanistically grounded")
+    recs = _by_class(card, "iv-take-rec")
+    assert [_flat(x) for x in recs] == [
+        "#1 fire_1 \u21ba person_1", "#2 tanker_1 person_1", "#3 fire_1 tanker_1 + person_1",
+        "#4 nothing it declares was tried yet", "#5 fire_1 \u2192 smoke_1"]
+    # hover on the number: the recommendation's own text
+    assert [_by_class(x, "iv-take-rank")[0].title for x in recs][:2] == [
+        "Lead person_1 away.", "Seal the tanker."]
+    pills = _by_class(recs[2], "iv-take-pill")
+    assert [p.to_plotly_json()["props"]["data-word"] for p in pills] == [
+        "grounded", "masquerade", "spurious"]
+    assert pills[1].style["textDecoration"] == "line-through"      # declared, did not move it
+    assert pills[2].title.startswith("try #3 \u00b7 moved 0.45")
+    # the key names only the kinds of pill on this card
+    assert [_flat(x) for x in _by_class(card, "iv-take-key")] == [
+        "declared, moved it", "declared, did not", "moved the wrong way \u21ba",
+        "dealt with, advice stands \u2192", "+ not declared, moved it"]
+    assert _flat(_by_class(card, "iv-take-foot")[0]) == (
+        "Moved the most recs person_1 \u00b7 2 Moved one it should not person_1 \u2192 #3")
+    assert not _by_class(row, "iv-attention")           # no unseen try: no red box
+
+
+def test_the_takeaway_reads_nothing_from_a_broken_gist():
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    from agentic import grounding4 as g
+    for bad in (None, "x", 7, [], {}, {"lines": "no"}, {"recs": True, "tries": "2"},
+                {"recs": 2, "tries": 1, "lines": [None, 3, {"rank": 1, "grounded": "x"},
+                                                  {"rank": 2, "grounded": [None, {"index": "a"}]}],
+                 "features": [None, {"ranks": 4}, {"ranks": {"spurious": "x"}}],
+                 "mover": "person"}):
+        t = g.takeaway(bad)
+        assert t["grounded"] == [] and t["stray"] == [] and t["mover"] is None
+        assert isinstance(ui_iv.takeaway_block(bad), list)
+    assert ui_iv.takeaway_block(None) == [] and ui_iv.takeaway_block({"recs": 3}) == []
+    assert ui_iv.attention_hover(None).startswith("try #None")
+    a = {"index": 2, "by_rec": 5, "object": "tanker_1", "state": "leaking", "intended": "sealed",
+         "pills": {"rests": [{"index": 4, "label": "tanker_1 + spill_1"}],
+                   "not_on": [{"index": 3, "label": "spill_1"}, None]}}
+    assert ui_iv.attention_hover(a) == (
+        "try #2 \u00b7 rec #5  |  We changed: tanker_1 \u00b7 leaking \u2192 sealed  |  "
+        "State unchanged: tanker_1 \u00b7 leaking  |  Rests on: tanker_1 + spill_1 #4  |  "
+        "Not on: spill_1 #3")

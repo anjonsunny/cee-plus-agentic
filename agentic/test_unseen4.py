@@ -185,7 +185,10 @@ def test_the_block_is_short_labelled_lines_of_ids_and_state_words():
     assert _flat(_by_class(card, "iv-card-under")[0]).startswith("over 1 try")
     (short,) = _by_class(card, "short")
     assert [_flat(x) for x in short.children] == [
-        "NEEDS CLOSER ATTENTION", "try #2 \u00b7 rec #5", "State unchanged: tanker_1 \u00b7 leaking"]
+        "CLOSER ATTENTION \u00b7 1", "try #2 \u00b7 tanker_1 still \u201cleaking\u201d"]
+    # it sits BESIDE the take-away, not inside it
+    (row,) = _by_class(card, "iv-take-row")
+    assert [c.className for c in row.children] == ["iv-take", "iv-attention short"]
 
 
 def test_the_block_fills_in_what_the_state_rests_on_as_tries_are_added():
