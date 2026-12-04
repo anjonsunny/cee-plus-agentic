@@ -2424,9 +2424,9 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
         row.append(html.Td(said, className="iv-col-summary", title=column_more(c), style=_TD))
     row.append(html.Td("", className="iv-sticky-right", style={**_TD, **STICKY_RIGHT}))
     foot_rows = [html.Tr(row, className="iv-grounded")]
-    out: list = [html.Div(TABLE_KEY, className="iv-key",
-                          style={"fontSize": "10.5px", "color": "#94a3b8",
-                                 "margin": "2px 0 4px"})]
+    # the long key is not drawn (Sunny, 2026-12-04: "heavy dense text ... remove it");
+    # each cell says its own fields on hover
+    out: list = []
     # the same flag for the run itself, before any edit
     out += [html.Div("flag \u00b7 this run, #" + str(f.get("rank")) + ": " + str(f.get("text")),
                      className="iv-place-flag", title=PLACE_TIP,

@@ -535,7 +535,7 @@ def test_the_result_shows_the_table_above_the_tries_with_hoverable_ids(tmp_path)
     assert "decoration" not in text and "hidden dependence" not in text
     for word in ("RECOMMENDATION", "NAMES", "#1 removed", "READING (ONE ASK)", "grounded",
                  "stayed", "no try yet", "independent",
-                 "summary", "unlinked", "level -3", "the tries · 2",
+                 "summary", "level -3", "the tries · 2",
                  "not measured — boom", "running the edited scene: removed tanker_1"):
         assert word in text, word
     assert {"fire_1", "tanker_1", "man_1"} <= set(_oids(comp))
@@ -955,7 +955,8 @@ def test_a_cell_says_what_happened_to_the_advice_then_the_label():
                        effect="may_spread_to")])
     tbl = g.table(BEFORE, [({"index": 1, "target": "spill_1", "after_run": "x"}, after)])
     comp = ui_iv.table_component(tbl)
-    assert ui_iv.TABLE_KEY in _flat(comp)
+    assert ui_iv.TABLE_KEY not in _flat(comp)            # the dense key is not drawn
+    assert not _by_class(comp, "iv-key")
     cells = {i + 1: c for i, c in enumerate(_by_class(comp, "iv-cell"))}
     rows = _by_class(comp, "iv-row")
     by = {_flat(r).split()[0]: _flat(_by_class(r, "iv-cell")) for r in rows}
@@ -1652,7 +1653,7 @@ def test_each_cell_carries_how_much_the_recommendation_changed():
     tbl = g.table(BEFORE, [({"index": 1, "target": "spill_1", "after_run": "x"}, after)])
     assert all("impact" in c and "why" in c for r in tbl["rows"] for c in r["cells"])
     comp = ui_iv.table_component(tbl)
-    assert _by_class(comp, "iv-bar-num") and "dropped = 1.00" in _flat(comp)
+    assert _by_class(comp, "iv-bar-num") and "dropped = 1.00" in ui_iv.TABLE_KEY
 
 
 def test_an_adjusted_cell_says_which_way_it_went_and_the_bar_takes_that_colour():
