@@ -1120,10 +1120,15 @@ def test_the_other_tries_are_rows_under_the_feature_on_a_rail():
     # the toggle only says how many more there are (2026-11-30: "it says which one is
     # shown... but below it lists the type of mods done" read as two kinds of line)
     (line,) = _by_class(card, "iv-try-line")
-    assert _flat(_by_class(line, "iv-try-shown")) == "#2 dealt with"
+    # more than one try: the line only says how many; every try is a row
+    # under it, the one the feature's own row shows included and marked
+    # (Sunny, 2026-12-04: "it says two tries then I open it and there's one try")
+    assert _by_class(line, "iv-try-shown") == []
     (toggle,) = _by_class(card, "iv-tries-toggle")
     assert _flat(toggle) == "▾ 2 tries"             # how many in all; the arrow folds them
-    (sub,) = _by_class(card, "iv-try-row")
+    first, sub = _by_class(card, "iv-try-row")
+    assert _flat(_by_class(first, "iv-try-name")) == "#2 dealt with · shown above"
+    assert all(c.style["borderBottom"] == "none" for c in first.children)
     # OPEN, on a rail, and no line between the feature and its tries (Sunny,
     # 2026-12-03: "multiple tries for one feature... we can see they are together")
     assert getattr(sub, "style", None) is None

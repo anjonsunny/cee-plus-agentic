@@ -2755,15 +2755,18 @@ def tries_toggle(r: Any, extra: int = 0) -> list:
     if not tries and not extra:
         return []
     total = len(tries) + extra
+    # one try: its name on the feature's own line. More: they are all listed
+    # under it, so the line only says how many
     kids = ([html.Span(_try_name(tries[0]), className="iv-try-shown",
-                       style={"color": "#475569", "fontWeight": "600"})] if tries else [])
+                       style={"color": "#475569", "fontWeight": "600"})]
+            if tries and total == 1 else [])
     if total > 1 or (extra and not tries):
         # every try on this feature sits right under its row, open, on a rail
         # (Sunny, 2026-12-03: "multiple tries for one feature need to be shown
         #  so that we can see they are together"); the arrow folds them away
         kids.append(html.Span(
             [html.Span("\u25be", className="iv-tries-arrow",
-                       style={"display": "inline-block", "width": "11px", "marginLeft": "8px"}),
+                       style={"display": "inline-block", "width": "11px"}),
              html.Span(f"{total} " + ("try" if total == 1 else "tries"))],
             className="iv-tries-toggle", title=TRIES_TIP, role="button",
             style={"fontWeight": "700", "color": "#1d4ed8", "cursor": "pointer",
@@ -2789,14 +2792,24 @@ def try_rows(r: Any, td: dict, gt_on: bool = False, attention: Any = None,
     thin = {**td, "paddingTop": "2px", "paddingBottom": "2px", "background": "#f8fafc",
             "borderBottom": "none"}
     out = []
-    for t in (tries[1:] if len(tries) >= 2 else []):
+    # EVERY try of the feature when it has more than one (the unseen one
+    # counts): the feature's own row shows the largest of them, and that one
+    # is listed too, marked, so "2 tries" opens to two rows (Sunny,
+    # 2026-12-04: "it says two tries then I open it and there's one try")
+    several = len(tries) + (1 if block else 0) >= 2
+    for k, t in enumerate(tries if several else []):
         row = {**t, "object_id": oid}
         sh = t.get("shift")
         bars = bars_of(row)
         mech = (html.Div([_bar(sh, "#16a34a")], className="iv-try-mech",
                          **({"data-bars": bars} if bars else {}))
                 if isinstance(sh, (int, float)) and not isinstance(sh, bool) else "")
-        tds = [html.Td(html.Div(_try_name(t), className="iv-try-rail", style=RAIL),
+        tds = [html.Td(html.Div(
+            [_try_name(t)] + ([html.Span(" \u00b7 shown above", className="iv-try-above",
+                                         title="the feature's own row shows this try: the "
+                                               "one that changed the answer most",
+                                         style={"color": "#94a3b8"})] if k == 0 else []),
+            className="iv-try-rail", style=RAIL),
                        className="iv-try-name",
                        style={**thin, "fontSize": "10.5px",
                               "color": "#475569", "whiteSpace": "nowrap"}),
