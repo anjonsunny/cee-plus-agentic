@@ -3613,9 +3613,10 @@ def _card_chip(text: str, word: str, tip: str = "") -> Any:
                             "whiteSpace": "nowrap"})
 
 
-TAKE_COL = {"grounded": CAUSAL_COL["grounded"], "masquerade": CAUSAL_COL["spurious"],
-            "reversed": CAUSAL_COL["reversed"], "kept": CAUSAL_COL["kept"],
-            "spurious": CAUSAL_COL["masquerade"], "": CAUSAL_COL["independent"]}
+# the rec table's own colour for each word (spurious red, masquerade amber):
+# one word, one colour, on every card
+TAKE_COL = {**{w: CAUSAL_COL[w] for w in ("grounded", "masquerade", "reversed", "kept",
+                                          "spurious")}, "": CAUSAL_COL["independent"]}
 TAKE_SAYS = {"grounded": "declared, moved it", "masquerade": "declared, did not",
              "reversed": "moved the wrong way \u21ba",
              "kept": "dealt with, advice stands \u2192", "spurious": "+ not declared, moved it"}
@@ -3667,7 +3668,7 @@ STRAY_TIP = ("the same row: it also moved in tries unrelated to it")
 
 def _verdict_pill(word: str, tip: str = "", stray: bool = False) -> Any:
     from agentic import grounding4
-    colour = "#b45309" if stray else VERDICT_COL.get(grounding4.level_rank(word), "#94a3b8")
+    colour = CAUSAL_COL["spurious"][1] if stray else VERDICT_COL.get(grounding4.level_rank(word), "#94a3b8")
     return html.Span(word, className="iv-take-verdict", **{"data-word": word},
                      title="  |  ".join(x for x in (tip, STRAY_TIP if stray else VERDICT_TIP)
                                         if x),

@@ -2722,6 +2722,9 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
     assert [p.to_plotly_json()["props"]["data-word"] for p in pills] == [
         "grounded", "masquerade", "spurious"]
     assert pills[1].style["textDecoration"] == "line-through"      # declared, did not move it
+    # one word, one colour: the pill takes the rec table's colour for its word
+    for pill, word in zip(pills, ("grounded", "masquerade", "spurious")):
+        assert pill.style["color"] == ui_iv.CAUSAL_COL[word][1], word
     assert pills[2].title.startswith("try #3 \u00b7 moved 0.45")
     # the key names only the kinds of pill on this card
     assert [_flat(x) for x in _by_class(card, "iv-take-key")] == [
