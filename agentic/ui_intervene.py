@@ -3018,18 +3018,36 @@ def gt_feature_word(g: Any, r: Any) -> tuple[str, str]:
     except (TypeError, ValueError):
         should = bool(g.get("is_core"))
     word = declared4.feature_word(should, r.get("does_amount"))
-    return word, FEATURE_MEANS.get(word, "").replace(
+    return word, FEATURE_MEANS.get(declared4.base_word(word), "").replace(
         "not said to matter", "ground truth says it should not matter").replace(
         "said to matter", "ground truth says it should matter")
 
 
+LEVEL_SHADE = {"super ": 1.0, "": 0.82, "minimally ": 0.55}     # a lighter pill for less
+
+
+def feature_colour(word: Any) -> str:
+    from agentic import declared4
+    return FEATURE_COL.get(declared4.base_word(word), "#94a3b8")
+
+
 def feature_pill(word: str, tip: str = "") -> Any:
-    return html.Span(word, className="iv-feature-word", **{"data-word": word},
-                     title="  |  ".join(x for x in (tip, FEATURE_MEANS.get(word, "")) if x),
+    from agentic import declared4
+    base = declared4.base_word(word)
+    level = str(word)[:len(str(word)) - len(base)] if str(word).endswith(base) else ""
+    means = FEATURE_MEANS.get(base, "")
+    if base in ("core", "spurious"):
+        means += (f"  |  how far the answer moved: super = {declared4.SUPER_LINE:.2f} or more, "
+                  f"plain = {declared4.MATTERS_LINE:.2f} or more, minimally = "
+                  f"{declared4.MINIMAL_LINE:.2f} or more (first guesses, not calibrated)")
+    return html.Span(word, className="iv-feature-word",
+                     **{"data-word": word, "data-base": base},
+                     title="  |  ".join(x for x in (tip, means) if x),
                      style={"display": "inline-block", "fontSize": "10px", "fontWeight": "800",
                             "letterSpacing": ".04em", "textTransform": "uppercase",
                             "padding": "2px 8px", "marginRight": "6px", "borderRadius": "10px",
-                            "background": FEATURE_COL.get(word, "#94a3b8"), "color": "#fff",
+                            "background": FEATURE_COL.get(base, "#94a3b8"), "color": "#fff",
+                            "opacity": LEVEL_SHADE.get(level, 0.82),
                             "whiteSpace": "nowrap"})
 
 
@@ -3053,13 +3071,13 @@ def feature_takeaway(cmp: Any, gt_words: Any = None) -> list:
              declared4.IRRELEVANT_F, declared4.NOT_TRIED_F]
 
     def key(r: dict) -> tuple:
-        w = str(r.get("label") or declared4.NOT_TRIED_F)
+        w = declared4.base_word(r.get("label") or declared4.NOT_TRIED_F)
         d = r.get("does_amount")
         return (order.index(w) if w in order else len(order),
                 -(float(d) if isinstance(d, (int, float)) and not isinstance(d, bool) else 0.0))
     tried = [r for r in feats if str(r.get("label") or declared4.NOT_TRIED_F)
              != declared4.NOT_TRIED_F]
-    n_core = sum(1 for r in tried if r.get("label") == declared4.CORE_F)
+    n_core = sum(1 for r in tried if declared4.is_core(r.get("label")))
     lines = []
     for r in sorted(feats, key=key):
         word = str(r.get("label") or declared4.NOT_TRIED_F)
@@ -3084,9 +3102,9 @@ def feature_takeaway(cmp: Any, gt_words: Any = None) -> list:
                             style={"color": "#15803d" if tried and n_core == len(tried)
                                    else "#b45309" if tried else "#94a3b8"}),
                   " tried features are core"], className="iv-ftake-head",
-                 title="core = the model says it matters, and the answer moved when it was "
-                       f"changed (moved = {declared4.MATTERS_LINE:.2f} or more of 1; a first "
-                       "guess, not calibrated)",
+                 title="counted: core and super core = the model says it matters, and the "
+                       f"answer moved {declared4.MATTERS_LINE:.2f} or more of 1 when it was "
+                       "changed (a first guess, not calibrated). Minimally core is not counted",
                  style={"fontSize": "17px", "fontWeight": "800", "color": "#0f172a"}),
         html.Div("declared vs mechanistic" + (" \u00b7 second pill: by ground truth"
                                               if gt_words else ""),
@@ -3383,7 +3401,7 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
                 tds.append(html.Td(short, className="iv-gt-word", title=why,
                                    **{"data-word": word},
                                    style={**td, "fontWeight": "800",
-                                          "color": FEATURE_COL.get(short, "#94a3b8")}))
+                                          "color": feature_colour(short)}))
             under = try_rows(r, _TD, gt_on)
             if under:
                 for cell in tds:
@@ -3488,7 +3506,7 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
                 tds.append(html.Td(short_txt, className="iv-gt-word", title=why,
                                    **{"data-word": word},
                                    style={**_TD, "fontWeight": "800",
-                                          "color": FEATURE_COL.get(short, "#94a3b8")}))
+                                          "color": feature_colour(short)}))
             under = try_rows(r, _TD, gt_on, attention.get(oid), len(head))
             if under:
                 # the feature and its tries are one group: no line between them

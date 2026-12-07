@@ -132,7 +132,22 @@ GRAPH_B, GRAPH_A = "graph_b", "causal_graph"     # its own graph / the graph of 
 # the same four words either way.
 CORE_F, MASQUERADE_F, SPURIOUS_F, IRRELEVANT_F = "core", "masquerade", "spurious", "irrelevant"
 NOT_TRIED_F = "not tried"
-MATTERS_LINE = 0.30        # a prior, not calibrated: an answer that moved this far "moved"
+# HOW FAR the answer moved gives the level (Sunny, 2026-12-07: "we should
+# divide it between levels: super core, core, minimally core"). Guesses, not
+# calibrated; the lowest should become the noise floor once that is measured.
+# These measure HOW FAR; the levels of a recommendation's row count HOW OFTEN.
+SUPER_LINE, MATTERS_LINE, MINIMAL_LINE = 0.60, 0.30, 0.15
+
+
+def base_word(word: Any) -> str:
+    """'super core' -> 'core': the word without its level."""
+    return str(word or "").replace("super ", "").replace("minimally ", "")
+
+
+def is_core(word: Any) -> bool:
+    """Counted as core on the card: "core" or "super core" (the answer moved
+    MATTERS_LINE or more), like "grounded or better" on the rec side."""
+    return str(word or "") in (CORE_F, "super " + CORE_F)
 
 
 def _amount(v: Any) -> Any:
@@ -143,14 +158,17 @@ def _amount(v: Any) -> Any:
 
 
 def feature_word(said: Any, does_amount: Any) -> str:
-    """One of the four words for a thing that was tried; "not tried" when it
-    has no amount on the mechanistic side."""
+    """The word of a thing that was tried, with its level: said to matter ->
+    super core / core / minimally core / masquerade; not said -> super
+    spurious / spurious / minimally spurious / irrelevant. "not tried" when
+    it has no amount on the mechanistic side."""
     d = _amount(does_amount)
     if d is None:
         return NOT_TRIED_F
-    moved = d >= MATTERS_LINE
-    return (CORE_F if moved else MASQUERADE_F) if said else (
-        SPURIOUS_F if moved else IRRELEVANT_F)
+    if d < MINIMAL_LINE:
+        return MASQUERADE_F if said else IRRELEVANT_F
+    level = "super " if d >= SUPER_LINE else "" if d >= MATTERS_LINE else "minimally "
+    return level + (CORE_F if said else SPURIOUS_F)
 
 
 def total_danger(result: Any, graph: str = GRAPH_B) -> float:

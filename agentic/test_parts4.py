@@ -2777,12 +2777,19 @@ def test_the_takeaway_reads_nothing_from_a_broken_gist():
 #    irrelevant, masquerade") ────────────────────────────────────────────────
 
 def test_a_feature_gets_one_of_four_words_from_said_and_moved():
-    line = declared4.MATTERS_LINE
-    assert declared4.feature_word(True, line) == "core"
-    assert declared4.feature_word(True, line - 0.01) == "masquerade"
-    assert declared4.feature_word(False, 0.9) == "spurious"
-    assert declared4.feature_word(False, 0.0) == "irrelevant"
-    assert declared4.feature_word(True, -0.8) == "core"            # the size, whichever way
+    # HOW FAR the answer moved is the level (Sunny, 2026-12-07: "super core, core,
+    # minimally core, etc")
+    sup, line, low = declared4.SUPER_LINE, declared4.MATTERS_LINE, declared4.MINIMAL_LINE
+    assert [declared4.feature_word(True, v) for v in (sup, line, low, low - 0.01)] == [
+        "super core", "core", "minimally core", "masquerade"]
+    assert [declared4.feature_word(False, v) for v in (0.9, line, low, 0.0)] == [
+        "super spurious", "spurious", "minimally spurious", "irrelevant"]
+    assert declared4.feature_word(True, -0.8) == "super core"      # the size, whichever way
+    assert declared4.base_word("minimally spurious") == "spurious"
+    assert declared4.base_word(None) == "" and declared4.base_word("not tried") == "not tried"
+    # counted as core: core and super core, not minimally core
+    assert [declared4.is_core(w) for w in ("super core", "core", "minimally core", "masquerade",
+                                           None)] == [True, True, False, False, False]
     # nothing on the mechanistic side: not tried, whatever was said; never raises
     for bad in (None, "x", True, float("nan"), [], {}):
         assert declared4.feature_word(True, bad) == "not tried"
@@ -2802,19 +2809,28 @@ def test_the_feature_takeaway_is_a_word_and_two_bars_per_feature():
         {"object_id": "house_1", "says_amount": 0.36, "says_amount_advice": 0.6,
          "does_amount": 0.37, "label": "core", "says_tested": 0.57, "does": 0.43},
         {"object_id": "smoke_1", "says_amount": 0.55, "does_amount": None, "label": "not tried"},
-        {"object_id": "car_1", "says_amount": 0.0, "does_amount": 0.8, "label": "spurious"},
+        {"object_id": "car_1", "says_amount": 0.0, "does_amount": 0.8,
+         "label": "super spurious"},
+        {"object_id": "shed_1", "says_amount": 0.3, "does_amount": 0.2,
+         "label": "minimally core"},
         {"object_id": "tree_1", "says_amount": 0.2, "does_amount": 0.05, "label": "masquerade"}],
         "victims": [{"object_id": "man_1", "victim": True, "says_amount": 0.0,
                      "does_amount": 0.1, "label": "irrelevant"}]}
     (card,) = ui_iv.feature_takeaway(cmp)
     assert _flat(_by_class(card, "iv-ftake-head")[0]).replace("  ", " ") == (
-        "1 of 4 tried features are core")
+        "1 of 5 tried features are core")              # minimally core is not counted
     rows = _by_class(card, "iv-ftake-row")
-    # core first, then spurious, masquerade, irrelevant, and what was not tried last
+    # core first (the one that moved more on top), then spurious, masquerade,
+    # irrelevant, and what was not tried last
     assert [getattr(r, "data-word") for r in rows] == [
-        "core", "spurious", "masquerade", "irrelevant", "not tried"]
+        "core", "minimally core", "super spurious", "masquerade", "irrelevant", "not tried"]
     assert _flat(rows[0]) == "core house_1 says 0.36 does 0.37"
-    assert _flat(rows[4]) == "not tried smoke_1 says 0.55 does not tried"
+    assert _flat(rows[5]) == "not tried smoke_1 says 0.55 does not tried"
+    # one colour per word, lighter for a lower level
+    full, less = (_by_class(rows[k], "iv-feature-word")[0] for k in (0, 1))
+    assert full.style["background"] == less.style["background"] == ui_iv.FEATURE_COL["core"]
+    assert less.style["opacity"] < full.style["opacity"]
+    assert "minimally = 0.15 or more" in less.title
     # two bars on ONE scale: the lengths are the amounts
     says, does = _by_class(rows[0], "iv-pair-says")[0], _by_class(rows[0], "iv-pair-does")[0]
     assert (getattr(says, "data-value"), getattr(does, "data-value")) == ("0.36", "0.37")
@@ -2832,6 +2848,9 @@ def test_the_feature_takeaway_is_a_word_and_two_bars_per_feature():
         assert isinstance(ui_iv.feature_takeaway(bad), list)
     assert ui_iv.feature_takeaway(None) == [] and ui_iv.pair_bars(None)
     assert ui_iv.gt_feature_word(None, None) == ("", "")
-    assert ui_iv.gt_feature_word({"is_core": True, "should": "x"}, {"does_amount": 0.9})[0] == "core"
-    assert ui_iv.gt_feature_word({"should": 0}, {"does_amount": 0.9})[0] == "spurious"
+    assert ui_iv.gt_feature_word({"is_core": True, "should": "x"},
+                                 {"does_amount": 0.9})[0] == "super core"
+    assert ui_iv.gt_feature_word({"should": 0}, {"does_amount": 0.4}) == (
+        "spurious", "ground truth says it should not matter, and the answer moved when it "
+                    "was changed")
     assert ui_iv.gt_feature_word({"should": 0}, {"does_amount": 0.1})[0] == "irrelevant"

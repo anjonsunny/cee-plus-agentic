@@ -390,10 +390,10 @@ def test_a_pair_member_is_judged_as_the_hazard_ground_truth_names():
            "gt_core": ["fire_1", "spill_1"], "gt": {}}
     rows = {_flat(r).split()[0]: r for r in
             _by_class(ui_iv.card_component(c, {}, syn), "iv-feature")}
-    assert _flat(_by_class(rows["brush_1"], "iv-gt-word")) == "core, as fire_1"
+    assert _flat(_by_class(rows["brush_1"], "iv-gt-word")) == "super core, as fire_1"   # the answer moved 0.60 or more (levels, 2026-12-07)
     assert _flat(_by_class(rows["brush_1"], "iv-gt-via")) == "with fire_1"
     assert _flat(_by_class(rows["smoke_1"], "iv-gt-word")) == "not tested alone"
-    assert _flat(_by_class(rows["fire_1"], "iv-gt-word")) == "core"
+    assert _flat(_by_class(rows["fire_1"], "iv-gt-word")) == "super core"
 
 
 def test_a_pair_member_removed_alone_or_tested_by_itself_gets_its_own_word():
@@ -662,7 +662,7 @@ def test_the_match_with_ground_truth_is_measured_like_declared_vs_mechanistic(tm
     tile = _flat(_by_class(card, "iv-gt-line"))
     assert f"{m2['score']:.2f}" in tile and m2["reading"] in tile and "misproportioned" not in tile
     rows = {_flat(r).split()[0]: r for r in _by_class(card, "iv-feature")}
-    assert _flat(_by_class(rows["brush_1"], "iv-gt-word")) == "core, as fire_1"
+    assert _flat(_by_class(rows["brush_1"], "iv-gt-word")) == "super core, as fire_1"   # the answer moved 0.60 or more (levels, 2026-12-07)
     assert _flat(_by_class(rows["smoke_1"], "iv-gt-word")) == "not tested alone"
     # the file cannot be read: the older numbers stand, nothing breaks
     old = ui_iv.card_component(c2, {}, {**syn, "gt_extra": None})
