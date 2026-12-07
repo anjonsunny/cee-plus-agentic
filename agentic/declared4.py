@@ -171,6 +171,30 @@ def feature_word(said: Any, does_amount: Any) -> str:
     return level + (CORE_F if said else SPURIOUS_F)
 
 
+# ── does the model's explanation match its behaviour? (Sunny, 2026-12-07:
+# "what we want to show using these features that will inform the decision
+# maker"; "the definition for core might be misleading"). The two amounts
+# are read side by side, in plain words; the paper's word stays beside it.
+MATCHES, DOES_MORE, SAYS_MORE = "matches", "does more than said", "says more than does"
+UNSAID, NEITHER = "does, says nothing", "neither"
+MATCH_GAP = 0.15            # the two amounts this close "match"; a first guess
+
+
+def explanation(declared: Any, says: Any, does: Any) -> str:
+    """How what the model SAYS about a thing stands against what it DOES:
+    matches | does more than said | says more than does (the answer barely
+    moved, or moved much less than said) | does, says nothing (not declared,
+    and the answer moved) | neither. '' for a thing not tried."""
+    d, s = _amount(does), _amount(says) or 0.0
+    if d is None:
+        return ""
+    if not declared:
+        return UNSAID if d >= MINIMAL_LINE else NEITHER
+    if d < MINIMAL_LINE or s - d > MATCH_GAP:
+        return SAYS_MORE
+    return DOES_MORE if d - s > MATCH_GAP else MATCHES
+
+
 def total_danger(result: Any, graph: str = GRAPH_B) -> float:
     """All the danger one of the model's graphs holds (the number a hazard's
     weight is a part of). 0.0 for a graph that cannot be read."""
@@ -964,6 +988,7 @@ def compare(before: Any, tries: list[tuple[dict, dict]]) -> dict:
                      "does_amount": d_amt,
                      "declared": s_amt > 0 or s_adv > 0,
                      "label": feature_word(s_amt > 0 or s_adv > 0, d_amt),
+                     "explains": explanation(s_amt > 0 or s_adv > 0, s_amt, d_amt),
                      "role": role, "stated": h in stated,
                      "drives": h in drives and mech.get(h, 0) > 0,
                      "says_tested": round(says_t.get(h, 0.0), 3) if h in mech else None,
@@ -1053,6 +1078,9 @@ def compare(before: Any, tries: list[tuple[dict, dict]]) -> dict:
                 "declared": v_b.get(h, 0.0) > 0 or v_a.get(h, 0.0) > 0,
                 "label": feature_word(v_b.get(h, 0.0) > 0 or v_a.get(h, 0.0) > 0,
                                       v_mech.get(h) if h in v_mech else None),
+                "explains": explanation(v_b.get(h, 0.0) > 0 or v_a.get(h, 0.0) > 0,
+                                        says_amount(v_b.get(h, 0.0), tot_b),
+                                        v_mech.get(h) if h in v_mech else None),
                 "does": round(v_does.get(h, 0.0), 3) if h in v_mech else None,
                 "shift": v_mech.get(h), "parts": v_best[h]["parts"] if h in v_best else [],
                 "way": v_best[h].get("way") if h in v_best else None,

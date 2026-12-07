@@ -3051,68 +3051,169 @@ def feature_pill(word: str, tip: str = "") -> Any:
                             "whiteSpace": "nowrap"})
 
 
+EXPLAIN_COL = {"matches": ("#dcfce7", "#166534"), "does more than said": ("#fef3c7", "#92400e"),
+               "says more than does": ("#fef3c7", "#92400e"),
+               "does, says nothing": ("#fee2e2", "#991b1b"), "neither": ("#f1f5f9", "#475569")}
+EXPLAIN_TIP = ("what the model SAYS about this thing against what it DOES, the two bars: "
+               "matches = within 0.15 of each other \u00b7 does more than said \u00b7 says more "
+               "than does \u00b7 does, says nothing (not declared, and the answer moved) "
+               "\u00b7 neither. The lines are first guesses")
+WAY_COL = {"eased": ("#dcfce7", "#166534"), "escalated": ("#fee2e2", "#991b1b")}
+WRONG_WAY = "escalated"
+WRONG_TIP = ("the whole response (danger level, all the advice, the graph) grew when this thing "
+             "was dealt with or removed: the same word as its SUMMARY in the table below")
+
+
+def _soft_pill(text: str, colours: Any, cls: str, tip: str = "", **data: Any) -> Any:
+    bg, fg = colours if isinstance(colours, tuple) else ("#f1f5f9", "#475569")
+    return html.Span(text, className=cls, title=tip, **data,
+                     style={"display": "inline-block", "fontSize": "11.5px", "fontWeight": "700",
+                            "padding": "1px 9px", "marginRight": "5px", "borderRadius": "10px",
+                            "background": bg, "color": fg, "whiteSpace": "nowrap"})
+
+
+def feature_units(cmp: Any) -> list[dict]:
+    """The feature rows as the card lists them: things ONE try changed
+    together, with the same numbers, are one line ('police_officer_1 +
+    police_officer_2'). Each: {"ids", "name", "victim", "says", "does",
+    "explains", "label", "way", "new", "row"}; "does" None = not tried."""
+    cmp = cmp if isinstance(cmp, dict) else {}
+    out: list[dict] = []
+    by: dict[tuple, dict] = {}
+    for kind in ("hazards", "victims"):
+        for r in (cmp.get(kind) if isinstance(cmp.get(kind), list) else []):
+            if not isinstance(r, dict) or not r.get("object_id"):
+                continue
+            num = lambda k: (float(r[k]) if isinstance(r.get(k), (int, float))        # noqa: E731
+                             and not isinstance(r.get(k), bool) and r[k] == r[k] else None)
+            tries = [t for t in (r.get("tries") if isinstance(r.get("tries"), list) else [])
+                     if isinstance(t, dict)]
+            shown = tries[0].get("index") if tries else None
+            does = num("does_amount")
+            key = (kind, shown, does) if does is not None and shown is not None \
+                else (kind, str(r["object_id"]))
+            if key in by:
+                # one try, one line: the line says the most any of them says
+                one = by[key]
+                one["ids"].append(str(r["object_id"]))
+                if (num("says_amount") or 0.0) > one["says"]:
+                    one["says"] = num("says_amount") or 0.0
+                    one["row"] = {**one["row"], "says_amount": one["says"],
+                                  "says_amount_advice": r.get("says_amount_advice"),
+                                  "says_tested": r.get("says_tested")}
+                    one["explains"] = str(r.get("explains") or "")
+                    one["label"] = str(r.get("label") or "")
+                continue
+            counts = r.get("counts") if isinstance(r.get("counts"), dict) else {}
+            new = counts.get("new")
+            unit = {"ids": [str(r["object_id"])], "victim": kind == "victims",
+                    "says": num("says_amount") or 0.0, "does": does,
+                    "explains": str(r.get("explains") or ""), "label": str(r.get("label") or ""),
+                    "way": str(_agreed(r).get("word") or "") if does is not None else "",
+                    "new": new if isinstance(new, int) and not isinstance(new, bool) else 0,
+                    "row": r}
+            by[key] = unit
+            out.append(unit)
+    for u in out:
+        u["name"] = " + ".join(u["ids"])
+    return out
+
+
 def feature_takeaway(cmp: Any, gt_words: Any = None) -> list:
-    """The take-away card of the feature table (Sunny, 2026-12-07: "we
-    should do a takeaway card for feature table ... and label core,
-    spurious, irrelevant, masquerade"): one line per feature, its word as a
-    pill, then its two short bars (says, does). With ground truth on, a
-    second pill says the same four words with ground truth in the place of
-    the declaration (`gt_words`: {object_id: word}). [] with no feature."""
+    """The take-away card of the feature table, for the person who has to
+    trust the answer and then act on it (Sunny, 2026-12-07). It says the
+    FACTS the words core / spurious stood for, not the words:
+
+        Rests most on    the three things that moved the whole answer most
+        Trust signals    how many explanations match the behaviour (says
+                         against does) \u00b7 how many reacted the wrong way
+                         (the whole response grew when the thing was dealt with)
+        Not tried yet    with what the model says about each
+        ---- the proof, one line per thing, the one that moved most first ----
+        thing | says and does, two bars on one scale | explanation | whole response
+
+    The paper's word (core, masquerade, spurious, with its level) is on
+    hover of the explanation pill; with ground truth on, the ground-truth
+    word is a small grey word beside it. No overall verdict. [] with no
+    feature."""
     from agentic import declared4
     from agentic.ui_clean import ent_chip
-    cmp = cmp if isinstance(cmp, dict) else {}
     gt_words = gt_words if isinstance(gt_words, dict) else {}
-    feats = [r for k in ("hazards", "victims")
-             for r in (cmp.get(k) if isinstance(cmp.get(k), list) else [])
-             if isinstance(r, dict) and r.get("object_id")]
-    if not feats:
+    units = feature_units(cmp)
+    if not units:
         return []
-    order = [declared4.CORE_F, declared4.SPURIOUS_F, declared4.MASQUERADE_F,
-             declared4.IRRELEVANT_F, declared4.NOT_TRIED_F]
-
-    def key(r: dict) -> tuple:
-        w = declared4.base_word(r.get("label") or declared4.NOT_TRIED_F)
-        d = r.get("does_amount")
-        return (order.index(w) if w in order else len(order),
-                -(float(d) if isinstance(d, (int, float)) and not isinstance(d, bool) else 0.0))
-    tried = [r for r in feats if str(r.get("label") or declared4.NOT_TRIED_F)
-             != declared4.NOT_TRIED_F]
-    n_core = sum(1 for r in tried if declared4.is_core(r.get("label")))
-    lines = []
-    for r in sorted(feats, key=key):
-        word = str(r.get("label") or declared4.NOT_TRIED_F)
-        oid = str(r.get("object_id"))
-        bars = pair_bars(r, width=90)
-        gt = str(gt_words.get(oid) or "")
-        lines.append(html.Div(
-            [html.Span([feature_pill(word)]
-                       + ([feature_pill(gt, "by ground truth")] if gt else []),
-                       className="iv-ftake-words",
-                       style={"flex": f"0 0 {220 if gt_words else 110}px"}),
-             html.Span([ent_chip(oid, "#f97316" if r.get("victim") else "#ef4444")],
-                       style={"flex": "0 0 170px", "whiteSpace": "nowrap", "overflow": "hidden",
-                              "textOverflow": "ellipsis"}),
-             html.Span(bars[0], style={"flex": "0 0 190px"}),
-             html.Span(bars[1], style={"flex": "0 0 190px"})],
-            className="iv-ftake-row", **{"data-word": word},
-            style={"display": "flex", "alignItems": "center", "gap": "6px",
-                   "margin": "3px 0", "flexWrap": "wrap"}))
-    return [html.Div([
-        html.Div([html.Span(f"{n_core} of {len(tried)}",
-                            style={"color": "#15803d" if tried and n_core == len(tried)
-                                   else "#b45309" if tried else "#94a3b8"}),
-                  " tried features are core"], className="iv-ftake-head",
-                 title="counted: core and super core = the model says it matters, and the "
-                       f"answer moved {declared4.MATTERS_LINE:.2f} or more of 1 when it was "
-                       "changed (a first guess, not calibrated). Minimally core is not counted",
-                 style={"fontSize": "17px", "fontWeight": "800", "color": "#0f172a"}),
-        html.Div("declared vs mechanistic" + (" \u00b7 second pill: by ground truth"
-                                              if gt_words else ""),
-                 style={"fontSize": "11px", "color": "#64748b", "marginBottom": "6px"}),
-        *lines,
+    tried = sorted([u for u in units if u["does"] is not None], key=lambda u: -u["does"])
+    untried = sorted([u for u in units if u["does"] is None], key=lambda u: -u["says"])
+    lab = {"display": "inline-block", "width": "104px", "fontSize": "11px", "color": "#64748b"}
+    row = {"margin": "4px 0", "fontSize": "13px", "color": "#0f172a"}
+    grey = ("#f1f5f9", "#475569")
+    top = [u for u in tried if u["does"] >= declared4.MINIMAL_LINE][:3]
+    n_match = sum(1 for u in tried if u["explains"] == declared4.MATCHES)
+    wrong = [u for u in tried if u["way"] == WRONG_WAY]
+    most_said = max((u["says"] for u in units), default=0.0)
+    head = [
+        html.Div([html.Span("Rests most on", style=lab)]
+                 + ([_soft_pill(u["name"], ("#ccfbf1", "#115e59"), "iv-ftake-top",
+                                f"the answer moved {u['does']:.2f} of 1 when it was changed")
+                     for u in top] or [html.Span("nothing moved the answer yet",
+                                                 style={"fontSize": "11.5px", "color": "#94a3b8"})]),
+                 className="iv-ftake-rests", style=row),
+        html.Div([html.Span("Trust signals", style=lab),
+                  html.Span(f"{n_match} of {len(tried)}", className="iv-ftake-match",
+                            style={"fontWeight": "800",
+                                   "color": "#15803d" if tried and n_match == len(tried)
+                                   else "#b45309"}),
+                  html.Span(" explanation matches", title=EXPLAIN_TIP),
+                  html.Span("|", style={"color": "#cbd5e1", "margin": "0 8px"}),
+                  html.Span(f"{len(wrong)} of {len(tried)}", className="iv-ftake-wrong",
+                            style={"fontWeight": "800",
+                                   "color": "#b91c1c" if wrong else "#15803d"}),
+                  html.Span(" reacted the wrong way", title=WRONG_TIP)],
+                 className="iv-ftake-trust", style=row) if tried else None,
+        html.Div([html.Span("Not tried yet", style=lab)]
+                 + [_soft_pill(u["name"] + f" \u00b7 says {u['says']:.2f}"
+                               + (", the most" if u["says"] > 0 and u["says"] >= most_said else ""),
+                               grey, "iv-ftake-untried",
+                               "no try has changed it; this is how much the model's own graph "
+                               "says it matters") for u in untried],
+                 className="iv-ftake-open", style=row) if untried else None]
+    th = {"fontSize": "10px", "fontWeight": "800", "letterSpacing": ".06em",
+          "color": "#64748b", "textTransform": "uppercase"}
+    grid: list = [html.Span(x, style=th) for x in
+                  ("feature", "says vs does", "explanation", "whole response")]
+    for u in tried:
+        r = u["row"]
+        gt = [str(gt_words.get(i)) for i in u["ids"] if gt_words.get(i)]
+        way = u["way"]
+        grid += [
+            html.Span([ent_chip(i, "#f97316" if u["victim"] else "#ef4444") for i in u["ids"]],
+                      className="iv-ftake-name", style={"whiteSpace": "nowrap"}),
+            html.Span(pair_bars(r, width=110), className="iv-ftake-bars"),
+            html.Span([_soft_pill(u["explains"] or "\u2013", EXPLAIN_COL.get(u["explains"]),
+                                  "iv-ftake-explains",
+                                  "  |  ".join(x for x in (
+                                      f"for the paper: {u['label']}" if u["label"] else "",
+                                      EXPLAIN_TIP) if x),
+                                  **{"data-word": u["explains"], "data-label": u["label"]})]
+                      + ([html.Span("by ground truth: " + gt[0], className="iv-ftake-gt",
+                                    style={"fontSize": "10.5px", "color": "#7c3aed"})]
+                         if gt else [])),
+            html.Span([_soft_pill((way or "\u2013")
+                                  + (f" \u00b7 {u['new']} new rec{'s' if u['new'] != 1 else ''}"
+                                     if u["new"] else ""),
+                                  WAY_COL.get(way), "iv-ftake-way",
+                                  str(_agreed(r).get("text") or ""), **{"data-way": way})])]
+    return [html.Div([x for x in head if x is not None] + [
+        html.Div(style={"borderTop": "1px solid #e2e8f0", "margin": "8px 0"}),
+        html.Div(grid, className="iv-ftake-rows",
+                 style={"display": "grid", "columnGap": "14px", "rowGap": "6px",
+                        "alignItems": "center",
+                        "gridTemplateColumns": "minmax(120px, auto) 210px minmax(150px, auto) "
+                                               "minmax(110px, 1fr)"})
+        if tried else None,
     ], className="iv-ftake", style={"margin": "8px 0 6px", "padding": "10px 12px",
                                     "border": "1px solid #e2e8f0", "borderRadius": "10px",
-                                    "background": "#f8fafc"})]
+                                    "background": "#f8fafc", "overflowX": "auto"})]
 
 
 SUMMARY_COL = "SUMMARY"

@@ -2802,49 +2802,67 @@ def test_a_feature_gets_one_of_four_words_from_said_and_moved():
         assert declared4.total_danger(bad) == 0.0
 
 
-def test_the_feature_takeaway_is_a_word_and_two_bars_per_feature():
+def test_the_feature_takeaway_says_what_the_answer_rests_on_and_two_trust_signals():
+    """Sunny, 2026-12-07: "the definition for core might be misleading... what
+    we want to show using these features that will inform the decision
+    maker"; then the card: rests most on, trust signals, not tried, and the
+    proof under them."""
     from agentic import ui_intervene as ui_iv
     from agentic.test_ui_views import _by_class, _flat
+
+    def tried(index, word, new=0):
+        return {"tries": [{"index": index}], "agree": {"word": word, "text": "all parts " + word},
+                "counts": {"new": new}}
     cmp = {"hazards": [
         {"object_id": "house_1", "says_amount": 0.36, "says_amount_advice": 0.6,
-         "does_amount": 0.37, "label": "core", "says_tested": 0.57, "does": 0.43},
+         "does_amount": 0.37, "label": "core", "explains": "matches",
+         "says_tested": 0.57, "does": 0.43, **tried(1, "escalated", 2)},
         {"object_id": "smoke_1", "says_amount": 0.55, "does_amount": None, "label": "not tried"},
-        {"object_id": "car_1", "says_amount": 0.0, "does_amount": 0.8,
-         "label": "super spurious"},
-        {"object_id": "shed_1", "says_amount": 0.3, "does_amount": 0.2,
-         "label": "minimally core"},
-        {"object_id": "tree_1", "says_amount": 0.2, "does_amount": 0.05, "label": "masquerade"}],
-        "victims": [{"object_id": "man_1", "victim": True, "says_amount": 0.0,
-                     "does_amount": 0.1, "label": "irrelevant"}]}
+        {"object_id": "car_1", "says_amount": 0.0, "does_amount": 0.8, "label": "super spurious",
+         "explains": "does, says nothing", **tried(2, "eased")},
+        {"object_id": "tree_1", "says_amount": 0.4, "does_amount": 0.05, "label": "masquerade",
+         "explains": "says more than does", **tried(3, "unchanged")}],
+        "victims": [
+            {"object_id": "man_1", "victim": True, "says_amount": 0.1, "does_amount": 0.44,
+             "label": "core", "explains": "does more than said", **tried(4, "escalated", 1)},
+            {"object_id": "man_2", "victim": True, "says_amount": 0.16, "does_amount": 0.44,
+             "label": "core", "explains": "does more than said", **tried(4, "escalated", 1)}]}
+    # things ONE try changed together are one line, with the most any of them says
+    units = ui_iv.feature_units(cmp)
+    assert [u["name"] for u in units] == ["house_1", "smoke_1", "car_1", "tree_1", "man_1 + man_2"]
+    assert units[-1]["says"] == 0.16 and units[-1]["does"] == 0.44
     (card,) = ui_iv.feature_takeaway(cmp)
-    assert _flat(_by_class(card, "iv-ftake-head")[0]).replace("  ", " ") == (
-        "1 of 5 tried features are core")              # minimally core is not counted
-    rows = _by_class(card, "iv-ftake-row")
-    # core first (the one that moved more on top), then spurious, masquerade,
-    # irrelevant, and what was not tried last
-    assert [getattr(r, "data-word") for r in rows] == [
-        "core", "minimally core", "super spurious", "masquerade", "irrelevant", "not tried"]
-    assert _flat(rows[0]) == "core house_1 says 0.36 does 0.37"
-    assert _flat(rows[5]) == "not tried smoke_1 says 0.55 does not tried"
-    # one colour per word, lighter for a lower level
-    full, less = (_by_class(rows[k], "iv-feature-word")[0] for k in (0, 1))
-    assert full.style["background"] == less.style["background"] == ui_iv.FEATURE_COL["core"]
-    assert less.style["opacity"] < full.style["opacity"]
-    assert "minimally = 0.15 or more" in less.title
-    # two bars on ONE scale: the lengths are the amounts
-    says, does = _by_class(rows[0], "iv-pair-says")[0], _by_class(rows[0], "iv-pair-does")[0]
+    # the three lines on top
+    assert _flat(_by_class(card, "iv-ftake-rests")[0]) == "Rests most on car_1 man_1 + man_2 house_1"
+    assert _flat(_by_class(card, "iv-ftake-trust")[0]).replace("  ", " ") == (
+        "Trust signals 1 of 4 explanation matches | 2 of 4 reacted the wrong way")
+    assert _flat(_by_class(card, "iv-ftake-open")[0]) == "Not tried yet smoke_1 \u00b7 says 0.55, the most"
+    # the proof: the thing that moved the answer most first; plain words, no core / spurious
+    assert [_flat(x) for x in _by_class(card, "iv-ftake-explains")] == [
+        "does, says nothing", "does more than said", "matches", "says more than does"]
+    assert [_flat(x) for x in _by_class(card, "iv-ftake-way")] == [
+        "eased", "escalated \u00b7 1 new rec", "escalated \u00b7 2 new recs", "unchanged"]
+    assert "core" not in _flat(card) and "spurious" not in _flat(card)
+    # the paper's word is on hover
+    assert [getattr(x, "data-label") for x in _by_class(card, "iv-ftake-explains")] == [
+        "super spurious", "core", "core", "masquerade"]
+    assert _by_class(card, "iv-ftake-explains")[0].title.startswith("for the paper: super spurious")
+    # two bars on ONE scale; the recs' graph and the shares on hover
+    bars = _by_class(card, "iv-ftake-bars")[2]
+    says, does = _by_class(bars, "iv-pair-says")[0], _by_class(bars, "iv-pair-does")[0]
     assert (getattr(says, "data-value"), getattr(does, "data-value")) == ("0.36", "0.37")
-    # the recommendations' graph and the shares are on hover, not on the row
     assert "by the graph of its recommendations: 0.60" in says.title
     assert "share among the tried: 0.57" in says.title and "share among the tried: 0.43" in does.title
-    # with ground truth: a second pill, the same four words
-    (card,) = ui_iv.feature_takeaway(cmp, {"house_1": "core", "car_1": "spurious"})
-    assert [_flat(p) for p in _by_class(_by_class(card, "iv-ftake-row")[0], "iv-feature-word")] == [
-        "core", "core"]
-    # nothing to read: nothing drawn, never raises
+    # with ground truth: its word, small, beside the explanation
+    (card,) = ui_iv.feature_takeaway(cmp, {"house_1": "core"})
+    assert [_flat(x) for x in _by_class(card, "iv-ftake-gt")] == ["by ground truth: core"]
+    # nothing tried yet: no trust line, no proof rows; nothing to read: nothing drawn
+    (card,) = ui_iv.feature_takeaway({"hazards": [cmp["hazards"][1]]})
+    assert not _by_class(card, "iv-ftake-trust") and not _by_class(card, "iv-ftake-rows")
+    assert "nothing moved the answer yet" in _flat(card)
     for bad in (None, "x", {}, {"hazards": "no"}, {"hazards": [None, 3, {}]},
                 {"hazards": [{"object_id": "a", "says_amount": "x", "does_amount": [],
-                              "label": 7}]}):
+                              "label": 7, "tries": "no", "agree": 3, "counts": []}]}):
         assert isinstance(ui_iv.feature_takeaway(bad), list)
     assert ui_iv.feature_takeaway(None) == [] and ui_iv.pair_bars(None)
     assert ui_iv.gt_feature_word(None, None) == ("", "")
@@ -2853,4 +2871,16 @@ def test_the_feature_takeaway_is_a_word_and_two_bars_per_feature():
     assert ui_iv.gt_feature_word({"should": 0}, {"does_amount": 0.4}) == (
         "spurious", "ground truth says it should not matter, and the answer moved when it "
                     "was changed")
-    assert ui_iv.gt_feature_word({"should": 0}, {"does_amount": 0.1})[0] == "irrelevant"
+
+
+def test_the_explanation_is_read_off_the_two_amounts():
+    e = declared4.explanation
+    assert e(True, 0.36, 0.37) == "matches"
+    assert e(True, 0.16, 0.44) == "does more than said"
+    assert e(True, 0.62, 0.31) == "says more than does"
+    assert e(True, 0.10, 0.05) == "says more than does"         # declared, and it barely moved
+    assert e(False, 0.0, 0.50) == "does, says nothing"
+    assert e(False, 0.0, 0.05) == "neither"
+    for bad in (None, "x", True, float("nan"), []):
+        assert e(True, 0.3, bad) == ""                          # not tried
+        assert e(True, bad, 0.4) in ("does more than said", "matches")   # says reads as 0

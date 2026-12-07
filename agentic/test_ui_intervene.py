@@ -1288,10 +1288,11 @@ def test_the_card_has_two_halves_recommendations_and_features(tmp_path):
     import re
     for verdict_word in ("ground truth", "SHOULD"):
         assert verdict_word not in text, verdict_word    # nothing of ground truth without the switch
-    # "core" and "spurious" are words of the DECLARED side since 2026-12-07 (the feature
-    # take-away); the ground-truth cells are what must not be there
-    assert not _by_class(card, "iv-gt-word")
-    assert re.search(r"\bcore\b", text)
+    # the ground-truth cells are not there; the feature take-away says the facts in plain
+    # words ("matches", "eased") and keeps the paper's word (core ...) on hover
+    assert not _by_class(card, "iv-gt-word") and not _by_class(card, "iv-ftake-gt")
+    assert not re.search(r"\bcore\b", text)
+    assert any("for the paper:" in x.title for x in _by_class(card, "iv-ftake-explains"))
     # the proof is in folds, said once; the first is open while there is one try
     folds = _by_class(comp, "iv-evidence")
     assert [_flat(f.children[0]) for f in folds] == [
@@ -1450,9 +1451,9 @@ def test_the_card_shows_each_feature_declared_beside_mechanistic():
     assert cell.title == ("ground truth says it should matter, and the answer did not move "
                           "when it was changed")
     # the take-away of the feature table: a second pill per feature, by ground truth
+    # the feature take-away says the ground-truth word beside the explanation, small
     assert len(_by_class(card, "iv-ftake")) == 1
-    (spill_row,) = [x for x in _by_class(card, "iv-ftake-row") if "spill_1" in _flat(x)]
-    assert [_flat(p) for p in _by_class(spill_row, "iv-feature-word")][1] == "masquerade"
+    assert "by ground truth: masquerade" in [_flat(x) for x in _by_class(card, "iv-ftake-gt")]
     assert by["tanker_1"] == "" and by["brush_1"] == ""
     tanker = next(r for r in _by_class(card, "iv-feature") if _flat(r).startswith("tanker_1"))
     assert "not in ground truth" in _flat(tanker)         # said, not an empty bar
