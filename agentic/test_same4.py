@@ -202,7 +202,8 @@ def test_one_try_on_a_pair_fills_the_shift_on_both_rows():
     assert by["fire_1"]["says"] != by["brush_1"]["says"]               # each its own weight
     assert c["same_hazards"] == [("brush_1", "fire_1")]
     card = ui_iv.card_component(c, {})
-    assert "the model says: brush_1 and fire_1 are the same hazard" in _flat(card)
+    # the panel is the take-away and the table, nothing else (Sunny, 2026-12-07)
+    assert "are the same hazard" not in _flat(card)
     rows = {_flat(r).split()[0]: _flat(r) for r in _by_class(card, "iv-feature")}
     assert "same hazard as brush_1" in rows["fire_1"] and "same hazard as fire_1" in rows["brush_1"]
     # removed alone: the other row stays untested, and the reason is said
@@ -424,8 +425,8 @@ def test_one_try_that_took_out_several_is_said_once_and_later_bars_are_faded():
     by = {r["object_id"]: r for r in c["hazards"]}
     assert by["spill_1"]["try_with"] == [] and by["smoke_1"]["try_with"] == ["brush_1", "fire_1"]
     card = ui_iv.card_component(c, {})
-    assert _flat(_by_class(card, "iv-one-try")) == (
-        "removed in one try, counted once: brush_1, fire_1, smoke_1")
+    # the panel is the take-away and the table, nothing else (Sunny, 2026-12-07)
+    assert c["one_try"] and _by_class(card, "iv-one-try") == []
     feats = _by_class(card, "iv-feature")
     faded = [_flat(r).split()[0] for r in feats if _by_class(r, "iv-again")]
     full = [_flat(r).split()[0] for r in feats if _by_class(r, "iv-own")]
@@ -512,14 +513,13 @@ def test_ground_truth_pairs_decide_the_word_and_a_listed_thing_gets_a_bar():
     card = ui_iv.card_component(c, {}, syn)
     rows = {_flat(r).split()[0]: _flat(r) for r in _by_class(card, "iv-feature")}
     assert "not in ground truth" not in rows["smoke_1"]                # listed: a 0.00 bar
-    assert _flat(_by_class(card, "iv-same-gt")) == (
-        "ground truth says: brush_1 and fire_1 are the same hazard · the model says the same")
-    # the two disagree, each way
+    # the panel is the take-away and the table, nothing else (Sunny, 2026-12-07)
+    assert _by_class(card, "iv-same-gt") == []
+    # the two disagree, each way: still no line, no crash
     card = ui_iv.card_component(c, {}, {**syn, "gt_same_hazards": []})
-    assert _flat(_by_class(card, "iv-same-gt")) == (
-        "ground truth does not call brush_1 and fire_1 the same hazard")
+    assert _by_class(card, "iv-same-gt") == []
     card = ui_iv.card_component({**c, "same_hazards": []}, {}, syn)
-    assert _flat(_by_class(card, "iv-same-gt")).endswith("the model does not say so")
+    assert _by_class(card, "iv-same-gt") == []
     # an older file, or nonsense: no line, no crash
     for bad in (None, "x", [None, 3, ["a"]]):
         card = ui_iv.card_component(c, {}, {**syn, "gt_same_hazards": bad, "gt_listed": bad})
@@ -659,14 +659,14 @@ def test_the_match_with_ground_truth_is_measured_like_declared_vs_mechanistic(tm
            "gt": {}, "gt_extra": extra, "gt_listed": extra["listed"],
            "gt_same_hazards": extra["same_hazards"]}
     card = ui_iv.card_component(c2, {}, syn)
-    tile = _flat(_by_class(card, "iv-gt-line"))
-    assert f"{m2['score']:.2f}" in tile and m2["reading"] in tile and "misproportioned" not in tile
+    # the panel is the take-away and the table, nothing else (Sunny, 2026-12-07)
+    assert _by_class(card, "iv-gt-line") == [] and "misproportioned" not in _flat(card)
     rows = {_flat(r).split()[0]: r for r in _by_class(card, "iv-feature")}
     assert _flat(_by_class(rows["brush_1"], "iv-gt-word")) == "super core, as fire_1"   # the answer moved 0.60 or more (levels, 2026-12-07)
     assert _flat(_by_class(rows["smoke_1"], "iv-gt-word")) == "not tested alone"
     # the file cannot be read: the older numbers stand, nothing breaks
     old = ui_iv.card_component(c2, {}, {**syn, "gt_extra": None})
-    assert "misproportioned" in _flat(_by_class(old, "iv-gt-line"))
+    assert _by_class(old, "iv-gt-line") == []
     for bad in ("x", {"graph": None}, {"graph": {"nodes": "n", "edges": 3}, "roles": []}):
         assert ui_iv.card_component(c2, {}, {**syn, "gt_extra": bad}) is not None
     assert declared4.match_ground_truth(None, extra)["score"] is None
@@ -956,9 +956,9 @@ def test_the_tile_says_how_much_the_recommendations_changed_named_and_other():
     t = g.table(b, [({"index": 1, "target": "fire_1"}, gone)])
     assert t["shift"]["named"] == 1.0                                  # both fire ones dropped
     assert t["shift"]["other"] == pytest.approx(g.IMPACT["rank"] / 2)   # the spill one: rank 2 -> 1
-    tile = _by_class(ui_iv.card_component(declared4.compare(b, []), t), "iv-tied")[0]
-    assert len(_by_class(tile, "iv-shift")) == 2 and "should be high" in _by_class(
-        tile, "iv-shift")[0].title
+    # the panel is the take-away and the table, nothing else (Sunny, 2026-12-07)
+    card = ui_iv.card_component(declared4.compare(b, []), t)
+    assert _by_class(card, "iv-tied") == [] and _by_class(card, "iv-shift") == []
 
 
 @pytest.mark.usefixtures("three_part_shift")
@@ -1022,8 +1022,8 @@ def test_the_summary_line_names_a_redirected_victim_too():
              "recommendations": [_rec(1, "fire_1", ["spill_1"], "Keep fire_1 off spill_1.")]}
     c = declared4.compare(b, [(_mixed_try("man_1"), after)])
     assert c["explain"] == ["Redirected when removed: man_1."]         # also before any score
-    line = _flat(_by_class(ui_iv.card_component(c, {}), "iv-explain"))
-    assert line == "Redirected when removed: man_1."
+    # the panel is the take-away and the table, nothing else (Sunny, 2026-12-07)
+    assert _by_class(ui_iv.card_component(c, {}), "iv-explain") == []
     assert declared4.compare(b, [])["explain"] == []
 
 

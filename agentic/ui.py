@@ -6093,10 +6093,6 @@ app.index_string = """<!DOCTYPE html>
   .iv-fold-head { font-size:11px; font-weight:700; color:#334155; cursor:pointer;
                   margin-top:6px; padding:6px 10px; border-radius:6px;
                   background:#f1f5f9; }
-  .iv-next { font-size:10.5px; font-weight:700; color:#1d4ed8; cursor:pointer;
-             border:1px solid #bfdbfe; border-radius:6px; background:#eff6ff;
-             padding:2px 8px; }
-  .iv-next:hover { background:#dbeafe; }
   .iv-note { font-size:10px; color:#94a3b8; margin:4px 0; }
   .iv-pick-wrap { position:relative; line-height:0; }
   .iv-pick-wrap img { width:100%; border-radius:6px; display:block; }
@@ -7317,26 +7313,8 @@ def iv_status(_n, run_id, gt=None, key=None):
     new_key = f"{d.name}|{len(tries)}|{(active or {}).get('progress')}|{with_gt}"
     if new_key == key:
         return (dash.no_update,) * 3
-    top, bottom = ui_intervene.result_parts(
-        d, UI_RUNS_DIR, active, with_gt=with_gt,
-        next_id=lambda h: {"type": "iv-next", "target": h})
+    top, bottom = ui_intervene.result_parts(d, UI_RUNS_DIR, active, with_gt=with_gt)
     return top, bottom, new_key
-
-
-@app.callback(Output("iv-controls", "open", allow_duplicate=True),
-              Output("iv-target", "value", allow_duplicate=True),
-              Input({"type": "iv-next", "target": ALL}, "n_clicks"),
-              State("iv-target", "options"), prevent_initial_call=True)
-def iv_next(clicks, options):
-    """The card's "remove next" button: open the new-try form with that
-    hazard picked. A hazard that is not one of the listed candidates still
-    opens the form, with the pick left as it was."""
-    trig = ctx.triggered_id
-    if not isinstance(trig, dict) or not any(clicks or []):
-        return dash.no_update, dash.no_update
-    target = trig.get("target")
-    known = any(isinstance(o, dict) and o.get("value") == target for o in (options or []))
-    return True, (target if known else dash.no_update)
 
 
 def scenes_component(runs_dir: Path | None = None) -> list[Any]:

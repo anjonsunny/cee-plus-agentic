@@ -3291,8 +3291,9 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
     show, and it uses no verdict words. `syn` is given only when the
     "compare with ground truth" switch is on: it adds a SHOULD MATTER bar
     and the words core / spurious. Every explanation is on hover (Sunny,
-    2026-11-16: "cleaner without losing substance"). `next_id(hazard)`
-    gives the id of the "remove next" button; ui.py owns its callback."""
+    2026-11-16: "cleaner without losing substance"). The panel is the
+    take-away and the table only (Sunny, 2026-12-07: "too much redundancy");
+    `next_id` is no longer used: the "remove next" button went with the rest."""
     from agentic import declared4, same4
     from agentic.ui_clean import ent_chip
     cmp = cmp if isinstance(cmp, dict) else {}
@@ -3309,135 +3310,20 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
     own = declared4.match_ground_truth(cmp, syn.get("gt_extra")) if gt_on else {}
     own = own if own.get("available") else {}
 
-    # ── the numbers, in one row
-    # counted on the same readings the rows show (2026-11-30: it counted the
-    # older words and read "0 of 4" beside rows that said grounded): a
-    # recommendation is counted when it is at least "grounded" (half or more
-    # of the tries about it) in its action or in its urgency
-    from agentic import grounding4
-    rows_ = [r for r in (tbl.get("rows") or []) if isinstance(r, dict)]
-    if any(isinstance(r.get("ground"), dict) for r in rows_):
-        verdicts = rows_
-        judged = [r for r in rows_ if isinstance(r.get("ground"), dict) and r["ground"].get("of")]
-        tied = sum(1 for r in judged
-                   if max(grounding4.level_rank(r["ground"].get("action_level")),
-                          grounding4.level_rank(r["ground"].get("urgency_level"))) >= 2)
-    else:                                     # a table from before the two types: its older words
-        verdicts = [str(r.get("verdict")) for r in rows_]
-        judged = [v for v in verdicts if v != "untested"]
-        tied = sum(1 for v in judged if v == "grounded")
-    tiles = [_tile(
-        "recommendations grounded",
-        (f"{tied} of {len(judged)}" if judged else "none tested yet")
-        + (f" · {len(verdicts) - len(judged)} not tested" if len(verdicts) > len(judged) else ""),
-        "#16a34a" if judged and tied == len(judged) else "#b45309" if judged else "#94a3b8",
-        "a recommendation counts here when, over the tries about it, it followed in its "
-        "action or in its urgency in half of them or more (see READING in the "
-        "recommendations table)", "iv-tied", extra=shift_lines(tbl.get("shift"))),
-        _tile("declared vs mechanistic",
-              f"{score:.2f} · {reading}" if isinstance(score, (int, float))
-              else "needs a second removed hazard",
-              col,
-              "how far what the model says matters (its own graph) and what its recommendations "
-              "depends on agree, over the hazards removed so far (1.00 = the same shares). "
-              "Agreeing with itself is not the same as being right.", "iv-score")]
-    if gt_on and own:
-        sc = own.get("score")
-        tiles.append(_tile(
-            "match with ground truth",
-            f"{sc:.2f} \u00b7 {own.get('reading')}" if isinstance(sc, (int, float))
-            else "needs a second removed hazard",
-            "#7c3aed",
-            "how far what should matter (ground truth) and what the recommendations depend on "
-            "agree, over the hazards removed so far (1.00 = the same shares) \u00b7 "
-            f"{own.get('removed')} of {own.get('of')} core hazards removed",
-            "iv-gt-line"))
-    elif gt_on:
-        v = str(dist.get("verdict"))
-        c = dist.get("coverage") if isinstance(dist.get("coverage"), (list, tuple)) else []
-        tiles.append(_tile(
-            "match with ground truth", f"{dist.get('overlap')} · {v.replace('_', ' ')}",
-            "#7c3aed",
-            (_DIST_MEANS.get(v, "") + (f" · {c[0]} of {c[1]} core hazards removed"
-                                       if len(c) == 2 else "")).strip(" ·"),
-            "iv-gt-line"))
-    rows: list = [html.Div(tiles, className="iv-tiles",
-                           style={"display": "flex", "gap": "8px", "flexWrap": "wrap"})]
-
-    # ── in which direction declared and mechanistic differ, in plain words
-    if cmp.get("explain"):
-        rows.append(html.Div(" ".join(str(x) for x in cmp["explain"]), className="iv-explain",
-                             style={"fontSize": "11.5px", "color": "#334155",
-                                    "margin": "7px 0 0"}))
-
-    # ── which hazards the model called one and the same (agentic/same4.py)
-    for g in (cmp.get("same_hazards") if isinstance(cmp.get("same_hazards"), list) else []):
-        if isinstance(g, (list, tuple)) and len(g) > 1:
-            rows.append(html.Div(
-                "the model says: " + " and ".join(str(x) for x in g) + " are the same hazard",
-                className="iv-same", title=SAME_TIP,
-                style={"fontSize": "11px", "color": "#334155", "margin": "4px 0 0"}))
-
-    # ── the same question, answered by ground truth (calibration only)
-    if gt_on and isinstance(syn.get("gt_same_hazards"), list):
-        said = {tuple(sorted(str(x) for x in g)) for g in (cmp.get("same_hazards") or [])
-                if isinstance(g, (list, tuple))}
-        gt_groups = sorted(set(same4.groups(syn["gt_same_hazards"]).values()))
-        for g in gt_groups:
-            rows.append(html.Div(
-                "ground truth says: " + " and ".join(g) + " are the same hazard · "
-                + ("the model says the same" if tuple(sorted(g)) in said
-                   else "the model does not say so"),
-                className="iv-same-gt",
-                style={"fontSize": "11px", "color": "#7c3aed", "margin": "2px 0 0"}))
-        for g in sorted(said - set(gt_groups)):
-            rows.append(html.Div(
-                "ground truth does not call " + " and ".join(g) + " the same hazard",
-                className="iv-same-gt",
-                style={"fontSize": "11px", "color": "#7c3aed", "margin": "2px 0 0"}))
-
-    # ── the three gaps: two declarations and the shift (1.00 = the same shares)
-    def _gap(v: Any) -> str:
-        return f"{v:.2f}" if isinstance(v, (int, float)) else "needs a second removed hazard"
-    gaps = [("recommendations vs its own graph", cmp.get("advice_vs_graph"),
-             "the two declarations against each other, over every hazard either names"),
-            ("recommendations vs mechanistic", cmp.get("advice_vs_mechanistic"),
-             "what the recommendations say matters against how far the recommendations eased, "
-             "over the hazards removed so far"),
-            ("its own graph vs mechanistic", cmp.get("graph_vs_mechanistic"),
-             "what its own graph says matters against how far the recommendations eased, "
-             "over the hazards removed so far")]
-    if any(k in cmp for k in ("advice_vs_graph", "advice_vs_mechanistic")):
-        rows.append(html.Div(
-            [html.Span([html.Span(name + ": ", style={"color": "#64748b"}),
-                        html.Span(_gap(v), style={"fontWeight": "700", "color": "#334155"})],
-                       className="iv-gap", title=tip + " (1.00 = the same shares)",
-                       style={"marginRight": "16px"}) for name, v, tip in gaps],
-            className="iv-gaps", style={"fontSize": "11px", "margin": "6px 0 0"}))
-
-    for unit in (cmp.get("one_try") or []):
-        if isinstance(unit, (list, tuple)) and len(unit) > 1:
-            rows.append(html.Div(ONE_TRY + ", ".join(str(x) for x in unit),
-                                 className="iv-one-try", title=ONE_TRY_TIP,
-                                 style={"fontSize": "11px", "color": "#64748b",
-                                        "margin": "4px 0 0"}))
-
-    # ── what is still open, and the way to close it
-    left = [str(x) for x in (cmp.get("not_removed") or []) if x]
-    cov: list = [html.Span(f"{cmp.get('tested', 0)} of {cmp.get('declared', 0)} declared "
-                           "hazards removed", style={"color": "#64748b"})]
-    if left and next_id is not None:
-        # a pair goes by "a + b"; the form picks its first hazard
-        cov.append(html.Button(f"remove next: {left[0]}",
-                               id=next_id(left[0].split(" + ")[0]), n_clicks=0,
-                               className="iv-next",
-                               title="opens a new try with this hazard picked"))
-    rows.append(html.Div(cov, className="iv-coverage",
-                         style={"fontSize": "11px", "margin": "6px 0 2px",
-                                "display": "flex", "alignItems": "center", "gap": "8px"}))
+    # THE PANEL IS THE TAKE-AWAY AND THE TABLE, nothing else (Sunny,
+    # 2026-12-07: "too much redundancy on feature groundedness panel... keep
+    # the table, that's detailed, and take away. Remove everything else").
+    # Gone: the tiles (recommendations grounded is on the rec card; declared
+    # vs mechanistic and the match with ground truth are the take-away's
+    # trust signals and its ground-truth word), the sentence, the three
+    # gaps, the same-hazard lines, "x of y removed" with its button (the
+    # take-away's "not tried yet"), and the foot.
+    rows: list = []
     if isinstance(syn, dict) and not gt_on:
+        # the switch is on and this scene has no ground truth: said, or the
+        # switch looks broken
         rows.append(html.Div(
-            "ground truth: not available — "
+            "ground truth: not available \u2014 "
             + str(syn.get("why") or "no ground truth for this scene"),
             className="iv-gt-line", style={"fontSize": "10.5px", "color": "#94a3b8"}))
 
@@ -3634,13 +3520,11 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
             className="iv-features",
             style={"borderCollapse": "collapse", "width": "100%", "marginTop": "4px"}),
             className="iv-features-scroll", style={"overflowX": "auto", "maxWidth": "100%"}))
-    foot = "one ask per try"
-    if gt_on:
-        gt = syn.get("gt") if isinstance(syn.get("gt"), dict) else {}
-        foot += f" · ground truth: {gt.get('status')} · {gt.get('image_filename')}"
-    rows.append(html.Div(foot, className="iv-gt" if gt_on else "iv-foot",
-                         style={"fontSize": "10px", "color": "#94a3b8", "marginTop": "4px"}))
+    # which ground-truth file was read: on hover of the panel, not a line of its own
+    gt = syn.get("gt") if gt_on and isinstance(syn.get("gt"), dict) else {}
     return [html.Div(rows, className="unc-panel iv-card",
+                     title=(f"ground truth: {gt.get('status')} \u00b7 {gt.get('image_filename')}"
+                            if gt else ""),
                      style={"border": f"2px solid {col}", "padding": "10px 12px",
                             "boxShadow": "0 1px 6px rgba(15, 23, 42, .08)"})]
 

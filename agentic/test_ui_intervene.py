@@ -300,7 +300,7 @@ def test_the_tick_reports_progress_then_measures_and_saves_when_the_run_ends(pag
     assert key2 != key and len(_by_class(kids, "iv-card")) == 1
     assert ": eased \u00b7 its recommendations dropped, changed 0." in _flat(proof)   # the try line sits in the proof
     # the advice names a hazard its own graph does not: it is offered next
-    assert [b.children for b in _by_class(kids, "iv-next")] == ["remove next: tanker_1"]
+    assert _by_class(kids, "iv-next") == []            # the button went with the clean-up (2026-12-07)
     assert ui.IV_ACTIVE == {}
     (saved,) = ui_iv.load_tries(page["base"])
     assert saved["after_run"] == "ui_after" and saved["summary"]["moved"] is True
@@ -695,9 +695,9 @@ def test_ground_truth_shows_only_when_the_switch_is_on(gt):
     assert not _by_class(ui_iv.result_component(base, gt["tmp"]), "iv-gt-word")
     on = ui_iv.result_component(base, gt["tmp"], with_gt=True)
     text = _flat(on)
-    for word in ("SHOULD MATTER", "BY GROUND TRUTH", "match with ground truth",
-                 "ground truth: verified · push_09.jpg"):
+    for word in ("SHOULD MATTER", "BY GROUND TRUTH"):
         assert word in text, word
+    assert "match with ground truth" not in text         # the tile is gone (2026-12-07)
     heads = {h.children: h.title for h in _by_class(on, "iv-features")[0].children[0].children.children}
     # the same four words as by declaration, with ground truth in its place (2026-12-07)
     for said in ("core: it should matter and the answer moved",
@@ -705,7 +705,7 @@ def test_ground_truth_shows_only_when_the_switch_is_on(gt):
                  "spurious: it should not matter and the answer moved",
                  "irrelevant: it should not matter and the answer did not move"):
         assert said in heads["BY GROUND TRUTH"], said
-    assert len(_by_class(on, "iv-gt-line")) == 1
+    assert _by_class(on, "iv-gt-line") == []             # the match tile is gone (2026-12-07)
     words = {_flat(r).split()[0]: _flat(_by_class(r, "iv-gt-word"))
              for r in _by_class(on, "iv-feature")}
     assert words["fire_1"] == "core"                     # should matter, and the recommendations moved
@@ -1262,16 +1262,11 @@ def test_the_card_has_two_halves_recommendations_and_features(tmp_path):
     (card,) = _by_class(comp, "iv-card")
     assert comp[0] is card                               # the card comes first
     text = _flat(card)
-    tiles = _by_class(card, "iv-tile")
-    assert [_flat(t) for t in tiles] == [
-        "recommendations grounded 1 of 1 · 1 not tested "
-        "shift when a named hazard or victim was removed: 1.00 "
-        "shift when another one was removed: 0.00",
-        "declared vs mechanistic needs a second removed hazard"]
-    assert [g.children[0].children for g in _by_class(card, "iv-gap")] == [
-        "recommendations vs its own graph: ", "recommendations vs mechanistic: ", "its own graph vs mechanistic: "]
-    assert "followed in its action or in its urgency in half of them or more" in tiles[0].title
-    assert "Agreeing with itself is not the same as being right" in tiles[1].title
+    # the panel is the take-away and the table, nothing else (Sunny, 2026-12-07:
+    # "too much redundancy ... Keep the table ... And take away")
+    for gone in ("iv-tile", "iv-gap", "iv-explain", "iv-coverage", "iv-next", "iv-foot"):
+        assert _by_class(card, gone) == [], gone
+    assert _by_class(card, "iv-ftake") and _by_class(card, "iv-features-scroll")
     # two declarations and the shift, side by side
     # (short heads, 2026-11-30: the long ones made the two columns wide; the meaning is on hover)
     # SAYS and DOES as two bars on one scale, in one column (2026-12-07; it was two
@@ -1283,7 +1278,7 @@ def test_the_card_has_two_halves_recommendations_and_features(tmp_path):
     assert "the graph of the recommendations" in heads["SAYS \u00b7 DOES"]
     assert "how far the answer moved" in heads["SAYS \u00b7 DOES"]
     assert "danger level, recommendations, graph" in heads["MECHANISTIC"]
-    assert text.endswith("one ask per try")
+    assert "one ask per try" not in text                 # the foot is gone (2026-12-07)
     assert len(text) < 1000                              # the explanations are on hover
     import re
     for verdict_word in ("ground truth", "SHOULD"):
@@ -1431,8 +1426,7 @@ def test_the_card_shows_each_feature_declared_beside_mechanistic():
     assert len(_by_class(by["tanker_1"], "iv-pair-num")) == 1
     assert _flat(_by_class(by["tanker_1"], "iv-pair-does")) == "does not tried"
     text = _flat(card)
-    assert "recommendations grounded 1 of 1 · 1 not tested" in text
-    assert "declared vs mechanistic" in text
+    assert "recommendations grounded" not in text and "declared vs mechanistic" not in text
     # with ground truth: a should-matter bar and the two words, per feature
     syn = {"available": True, "gt_core": ["fire_1", "spill_1"],
            "gt": {"status": "verified", "image_filename": "x.jpg"},
@@ -1457,45 +1451,19 @@ def test_the_card_shows_each_feature_declared_beside_mechanistic():
     assert by["tanker_1"] == "" and by["brush_1"] == ""
     tanker = next(r for r in _by_class(card, "iv-feature") if _flat(r).startswith("tanker_1"))
     assert "not in ground truth" in _flat(tanker)         # said, not an empty bar
-    (tile,) = _by_class(card, "iv-gt-line")
-    assert _flat(tile) == "match with ground truth 0.3 · misproportioned"
-    assert "2 of 2 core hazards removed" in tile.title
+    assert _by_class(card, "iv-gt-line") == []            # the match tile is gone (2026-12-07)
     assert "SHOULD MATTER" in _flat(card)
 
 
-# ── the action on the card: "remove next" (Sunny, 2026-11-16: the new try
-#    "is kind of in the background") ──────────────────────────────────────
+# ── "remove next" went with the clean-up (Sunny, 2026-12-07) ────────────────
 
-def test_the_card_offers_the_next_hazard_to_remove_and_the_button_opens_the_form():
+def test_the_card_no_longer_offers_a_remove_next_button():
     from agentic import declared4 as d
-    import dash
-    from unittest.mock import patch
     c = d.compare(D_BEFORE, [_try("fire_1", 0.6)])
-    card = ui_iv.card_component(c, {}, next_id=lambda h: {"type": "iv-next", "target": h})
-    (btn,) = _by_class(card, "iv-next")
-    assert _flat(btn) == "remove next: spill_1"          # the next one it declared
-    assert btn.id == {"type": "iv-next", "target": "spill_1"}
-    assert "1 of 4 declared hazards removed" in _flat(_by_class(card, "iv-coverage"))
-    # every declared hazard removed: no button
-    full = d.compare(D_BEFORE, [_try(h, 0.3) for h in ("fire_1", "spill_1", "tanker_1",
-                                                       "brush_1")])
-    assert _by_class(ui_iv.card_component(full, {}, next_id=lambda h: h), "iv-next") == []
-    # without an id maker (a plain render) there is no button either
-    assert _by_class(ui_iv.card_component(c, {}), "iv-next") == []
-
-    class _Ctx:
-        triggered_id = {"type": "iv-next", "target": "spill_1"}
-    opts = [{"label": "fire", "value": "fire_1"}, {"label": "spill", "value": "spill_1"}]
-    with patch.object(ui, "ctx", _Ctx):
-        assert ui.iv_next([1], opts) == (True, "spill_1")            # opens, and picks it
-        assert ui.iv_next([1], [{"value": "fire_1"}]) == (True, dash.no_update)   # not listed
-        assert ui.iv_next([0], opts) == (dash.no_update, dash.no_update)          # a redraw
-        assert ui.iv_next(None, None) == (dash.no_update, dash.no_update)
-
-    class _None:
-        triggered_id = None
-    with patch.object(ui, "ctx", _None):
-        assert ui.iv_next([1], opts) == (dash.no_update, dash.no_update)
+    for card in (ui_iv.card_component(c, {}, next_id=lambda h: {"type": "iv-next", "target": h}),
+                 ui_iv.card_component(c, {}), ui_iv.card_component(None, None)):
+        assert _by_class(card, "iv-next") == [] and _by_class(card, "iv-coverage") == []
+    assert not hasattr(ui, "iv_next")
 
 
 def test_the_form_and_the_proof_have_their_own_place_on_the_page():
@@ -1602,7 +1570,7 @@ def test_the_card_says_in_which_direction_declared_and_mechanistic_differ():
     c = d.compare(D_BEFORE, [_try("fire_1", 0.9), _try("spill_1", 0.1)])
     assert c["explain"][0] == "Declared most: spill_1. Largest shift: fire_1."
     card = ui_iv.card_component(c, {})
-    assert _flat(_by_class(card, "iv-explain")).startswith("Declared most: spill_1.")
+    assert _by_class(card, "iv-explain") == []           # kept in the data, not drawn (2026-12-07)
     assert "what it says" not in _flat(card)
     assert d.compare(D_BEFORE, [])["explain"] == []                      # nothing removed yet
     assert _by_class(ui_iv.card_component(d.compare(D_BEFORE, []), {}), "iv-explain") == []
@@ -2117,3 +2085,15 @@ def test_the_action_measure_never_waits_on_the_network(monkeypatch):
     # the loader is asked for local files only
     import inspect
     assert "local_files_only=True" in inspect.getsource(g._local_model)
+
+
+def test_the_panel_says_when_ground_truth_is_asked_for_and_missing():
+    """Switch on, no ground truth for the scene: one grey line, nothing else
+    above the take-away (2026-12-07). Nonsense in its place does not crash."""
+    from agentic import declared4 as d
+    c = d.compare(D_BEFORE, [_try("fire_1", 0.6)])
+    (line,) = _by_class(ui_iv.card_component(c, {}, {"available": False}), "iv-gt-line")
+    assert _flat(line).startswith("ground truth: not available")
+    assert _by_class(ui_iv.card_component(c, {}), "iv-gt-line") == []      # switch off
+    for bad in ("x", 3, [], {"available": "no"}, {"available": True, "gt": None}):
+        assert ui_iv.card_component(c, {}, bad) is not None
