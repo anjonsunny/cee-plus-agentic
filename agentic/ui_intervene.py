@@ -3844,24 +3844,29 @@ VERDICT_COL = {3: "#166534", 2: "#16a34a", 1: "#65a30d", 0: "#b91c1c"}
 VERDICT_TIP = ("the recommendation's own row in the table below, word for word: over the "
                "tries about it, how often its action and its urgency moved the right way")
 STRAY_TIP = ("the same row, over the tries UNRELATED to it: spuriously driven = a thing it "
-             "never names moved it; a grey tick = not spuriously driven, it held. Neither = "
-             "no unrelated try yet")
-HELD_TICK = "\u2713"
-HELD_SAYS = "held when an unrelated thing was changed"
+             "never names moved it. No red pill = it held, or no unrelated try yet (hover "
+             "the first pill to see which)")
+HELD_SAYS = "not spuriously driven: it held when an unrelated thing was changed"
+UNTESTED_SAYS = "no unrelated thing was tried yet"
 HELD_COL = "#64748b"                       # tested against an unrelated thing, and it held
+
+
+def _also(r: Any) -> list:
+    return r["also"] if isinstance(r, dict) and isinstance(r.get("also"), list) else []
+
+
+def _stray_says(r: Any) -> str:
+    """For the first pill's hover: what the unrelated tries said about this
+    rec, when there is no red pill to say it."""
+    from agentic import grounding4
+    ranks = [grounding4.level_rank(str(a)) for a in _also(r)]
+    if any(k > 0 for k in ranks):
+        return ""
+    return HELD_SAYS if 0 in ranks else UNTESTED_SAYS
 
 
 def _verdict_pill(word: str, tip: str = "", stray: bool = False) -> Any:
     from agentic import grounding4
-    if stray and grounding4.level_rank(word) == 0:
-        # it was tested against an unrelated thing and it held: a quiet grey
-        # tick, so the red pill is the only second pill on the card (Sunny,
-        # 2026-12-07: "do we need to show not spuriously driven if it does not?").
-        # No tick still means "not tested yet"
-        return html.Span(HELD_TICK, className="iv-take-held", **{"data-word": word},
-                         title=grounding4.driven_word(word) + "  |  " + STRAY_TIP,
-                         style={"fontSize": "13px", "fontWeight": "800", "color": HELD_COL,
-                                "cursor": "help", "marginRight": "4px"})
     colour = (HELD_COL if grounding4.level_rank(word) == 0 else CAUSAL_COL["spurious"][1]) \
         if stray else VERDICT_COL.get(grounding4.level_rank(word), "#94a3b8")
     return html.Span(grounding4.driven_word(word) if stray else word,
@@ -3929,11 +3934,15 @@ def takeaway_block(g: Any) -> list:
                        style={"flex": "0 0 34px", "fontWeight": "800",
                               "fontSize": "12px", "cursor": "help", "paddingTop": "3px"}),
              # its word, in a column of its own so the feature pills line up
-             html.Span([_verdict_pill(str(r.get("word")), str(r.get("phrase") or ""))]
-                       + [_verdict_pill(str(a), stray=True)
-                          for a in (r.get("also") if isinstance(r.get("also"), list) else [])],
+             # a second pill only when a thing it never names moved it. Held, or
+             # not tested: no pill, and the first pill's hover says which (Sunny,
+             # 2026-12-07: the long grey pill, then a tick, were both too much)
+             html.Span([_verdict_pill(str(r.get("word")), "  |  ".join(
+                           x for x in (str(r.get("phrase") or ""), _stray_says(r)) if x))]
+                       + [_verdict_pill(str(a), stray=True) for a in _also(r)
+                          if grounding4.level_rank(str(a)) > 0],
                        className="iv-take-words",
-                       style={"flex": "0 0 280px", "paddingTop": "2px"}),
+                       style={"flex": "0 0 270px", "paddingTop": "2px"}),
              # the feature pills in a column of their own: a pill that does not
              # fit wraps UNDER THE OTHER FEATURE PILLS, never under the word
              # (Sunny, 2026-12-07: "person pill in rec 4 is below the grounded
@@ -3944,13 +3953,6 @@ def takeaway_block(g: Any) -> list:
             className="iv-take-rec", **{"data-word": str(r.get("word"))},
             style={"margin": "3px 0", "display": "flex", "alignItems": "flex-start"}))
     legend = [_take_pill(TAKE_SAYS[w], w, cls="iv-take-key") for w in TAKE_SAYS if w in used]
-    if any(grounding4.level_rank(a) == 0 for r in (t.get("rows") or []) if isinstance(r, dict)
-           for a in (r.get("also") if isinstance(r.get("also"), list) else [])):
-        # the tick is on the card: say what it is
-        legend.append(html.Span(HELD_TICK + " " + HELD_SAYS, className="iv-take-key-held",
-                                title=STRAY_TIP,
-                                style={"fontSize": "10.5px", "fontWeight": "700",
-                                       "color": HELD_COL, "whiteSpace": "nowrap"}))
     foot: list = []
     m = t.get("mover")
     if m:
