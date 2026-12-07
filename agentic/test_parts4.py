@@ -2166,7 +2166,7 @@ def test_the_screen_says_where_the_advice_went_and_what_to_deal_with_next(monkey
     (card,) = ui_iv.rec_card(t)
     assert _flat(_by_class(card, "iv-card-head")[0]) == "0 of 1 recs mechanistically grounded"
     assert _flat(_by_class(card, "iv-card-under")[0]) == "over 1 try"
-    assert [_flat(x) for x in _by_class(card, "iv-take-rec")] == ["#1 house_1 \u2192 house_2"]
+    assert [_flat(x) for x in _by_class(card, "iv-take-rec")] == ["#1 kept house_1 \u2192 house_2"]
     kept = _by_class(card, "iv-card-other")[0]
     assert _flat(kept) == "kept \u00b7 house_1"                 # the feature only, like every chip there
     assert "its advice stands under house_2 now" in _by_class(kept, "iv-card-chip")[0].title
@@ -2665,6 +2665,7 @@ def test_the_takeaway_is_one_row_per_recommendation_with_what_each_tried_feature
         (1, "reversed"), (2, "grounded"), (3, "mixed"), (4, "not tried"), (5, "kept")]
     # a recommendation that moved in one try and not in another is NOT counted as grounded
     assert 3 not in t["grounded"]
+    assert [r["also"] for r in t["rows"]] == [[], [], ["spurious"], [], []]
     assert [(p["index"], p["target"], p["word"]) for p in t["rows"][2]["pills"]] == [
         (1, "fire_1", "grounded"), (2, "tanker_1", "masquerade"), (3, "person_1", "spurious")]
     assert t["stray"] == [{"index": 3, "target": "person_1", "ranks": [3]}]
@@ -2680,8 +2681,14 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
         "1 of 5 recs mechanistically grounded")
     recs = _by_class(card, "iv-take-rec")
     assert [_flat(x) for x in recs] == [
-        "#1 fire_1 \u21ba person_1", "#2 tanker_1 person_1", "#3 fire_1 tanker_1 + person_1",
-        "#4 nothing it declares was tried yet", "#5 fire_1 \u2192 smoke_1"]
+        "#1 reversed fire_1 \u21ba person_1", "#2 grounded tanker_1 person_1",
+        "#3 mixed spurious fire_1 tanker_1 + person_1",
+        "#4 not tried nothing it declares was tried yet", "#5 kept fire_1 \u2192 smoke_1"]
+    # each recommendation's own word is a pill; a second pill when it ALSO moved
+    # for a thing it does not declare
+    assert [[_flat(v) for v in _by_class(x, "iv-take-verdict")] for x in recs] == [
+        ["reversed"], ["grounded"], ["mixed", "spurious"], ["not tried"], ["kept"]]
+    assert "not counted as grounded" in _by_class(recs[2], "iv-take-verdict")[0].title
     # hover on the number: the recommendation's own text
     assert [_by_class(x, "iv-take-rank")[0].title for x in recs][:2] == [
         "Lead person_1 away.", "Seal the tanker."]
@@ -2712,6 +2719,7 @@ def test_the_takeaway_reads_nothing_from_a_broken_gist():
         assert t["grounded"] == [] and t["stray"] == [] and t["mover"] is None
         assert isinstance(ui_iv.takeaway_block(bad), list)
     assert ui_iv.takeaway_block(None) == [] and ui_iv.takeaway_block({"recs": 3}) == []
+    assert _flat(ui_iv._verdict_pill("nonsense")) == "nonsense"         # an unknown word still draws
     assert ui_iv.attention_hover(None).startswith("try #None")
     a = {"index": 2, "by_rec": 5, "object": "tanker_1", "state": "leaking", "intended": "sealed",
          "pills": {"rests": [{"index": 4, "label": "tanker_1 + spill_1"}],

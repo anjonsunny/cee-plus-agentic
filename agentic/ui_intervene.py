@@ -3640,6 +3640,33 @@ def _take_pill(text: str, word: str, tip: str = "", cls: str = "iv-take-pill") -
                             "textDecoration": "line-through" if word == "masquerade" else "none"})
 
 
+# the recommendation's own word on the card: a SOLID pill, so it does not
+# read as one more feature (Sunny, 2026-12-07: "in a glance can we tell from
+# the takeaway card?"; "make those as pills")
+VERDICT_COL = {"grounded": "#16a34a", "mixed": "#475569", "reversed": "#86198f",
+               "kept": "#0f766e", "masquerade": "#b91c1c", "spurious": "#b45309",
+               "not tried": "#94a3b8"}
+VERDICT_MEANS = {
+    "grounded": "it moved for a thing it declares, in every try on one",
+    "mixed": "it moved for one thing it declares and not (or the wrong way) for another: "
+             "not counted as grounded",
+    "reversed": "a thing it declares was changed and it moved the wrong way",
+    "kept": "its cause was dealt with and the same advice stands under another hazard",
+    "masquerade": "a thing it declares was changed and it did not move",
+    "spurious": "it also moved for a thing it does not declare",
+    "not tried": "nothing it declares has been changed yet"}
+
+
+def _verdict_pill(word: str) -> Any:
+    return html.Span(word, className="iv-take-verdict", **{"data-word": word},
+                     title=VERDICT_MEANS.get(word, ""),
+                     style={"display": "inline-block", "fontSize": "10px", "fontWeight": "800",
+                            "letterSpacing": ".04em", "textTransform": "uppercase",
+                            "padding": "2px 8px", "marginRight": "4px", "borderRadius": "10px",
+                            "background": VERDICT_COL.get(word, "#94a3b8"), "color": "#fff",
+                            "whiteSpace": "nowrap"})
+
+
 def attention_hover(a: Any) -> str:
     """The full red block as hover text, for the small box on the card."""
     a = a if isinstance(a, dict) else {}
@@ -3692,7 +3719,13 @@ def takeaway_block(g: Any) -> list:
             [html.Span(f"#{r.get('rank')}", className="iv-take-rank",
                        title=str(r.get("action") or ""),
                        style={"display": "inline-block", "width": "34px", "fontWeight": "800",
-                              "fontSize": "12px", "cursor": "help"})]
+                              "fontSize": "12px", "cursor": "help"}),
+             # its word, in a column of its own so the feature pills line up
+             html.Span([_verdict_pill(w) for w in [str(r.get("word"))]
+                        + [str(a) for a in (r.get("also") if isinstance(r.get("also"), list)
+                                            else [])]],
+                       className="iv-take-words",
+                       style={"display": "inline-block", "minWidth": "178px"})]
             + (pills or [html.Span("nothing it declares was tried yet", style=grey)]),
             className="iv-take-rec", **{"data-word": str(r.get("word"))},
             style={"margin": "3px 0"}))

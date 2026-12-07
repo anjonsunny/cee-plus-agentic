@@ -1615,7 +1615,7 @@ def takeaway(g: Any) -> dict:
     the try did to it, and any feature it does not declare that moved it.
 
     {"recs": n, "tries": n, "grounded": [ranks],
-     "rows": [{"rank", "action", "word",
+     "rows": [{"rank", "action", "word", "also": ["spurious"] or [],
                "pills": [{"index", "target", "word", "amount", "held_by"}]}],
      "mover": {"target", "moved", "of", "index"} or None,
      "stray": [{"index", "target", "ranks"}]}
@@ -1654,7 +1654,11 @@ def takeaway(g: Any) -> dict:
         else:
             word = next((w for w in (REVERSED, KEPT, MASQUERADE) if w in has), UNTRIED_REC)
         rows.append({"rank": x.get("rank"), "action": str(x.get("action") or ""),
-                     "word": word, "pills": sorted(pills, key=order)})
+                     "word": word,
+                     # one word hides a second truth: it ALSO moved for a
+                     # thing it does not declare
+                     "also": [SPURIOUS] if SPURIOUS in has else [],
+                     "pills": sorted(pills, key=order)})
     stray = []
     for f in (g.get("features") if isinstance(g.get("features"), list) else []):
         r = f.get("ranks") if isinstance(f, dict) and isinstance(f.get("ranks"), dict) else {}
