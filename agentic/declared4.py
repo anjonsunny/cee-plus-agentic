@@ -700,6 +700,60 @@ def state_part(before: Any, after: Any) -> Any:
     return round(sum(1 for i in ids if i not in now or now[i] != was[i]) / len(ids), 3)
 
 
+def advice_part(before: Any, pair: Any) -> Any:
+    """The "all recommendations" part of one try, read off the cells of the
+    recommendations table (2026-12-07), so it says what that table says:
+
+        dropped                      1.0, eased
+        kept, later or smaller       its cell's size, eased
+        kept, sooner or bigger       its cell's size, escalated
+        kept, aimed elsewhere        its cell's size, redirected
+        kept as it was               0
+        a dropped one REPLACED by    1.0, redirected (effort moved, not saved)
+        a new one
+        a new one beyond those       1.0, escalated
+
+    size = the average over those; direction = where they pull together by
+    size. A rec whose only target we removed is bookkeeping and not counted.
+
+    Until then the part was the frozen arm's two numbers: a set distance over
+    (action type, who) pairs, where the type comes from keywords, and the
+    change in the average urgency of the recs that remain. E, smoke removed:
+    one rec dropped, two kept, one more urgent read "0.90 escalated", because
+    "move the officers back" became "pull the officers back" (relocate ->
+    rescue, counted as another rec) and the shorter list had a higher average
+    urgency (Sunny: "all recs escalated ... is it because of measurement?").
+    None when the table cannot be read: the caller keeps the older number."""
+    from agentic import grounding4
+    try:
+        tbl = grounding4.table(before, [pair])
+        cells = [r["cells"][0] for r in tbl["rows"] if r.get("cells")]
+        new = len(tbl["columns"][0].get("new") or [])
+    except Exception:
+        return None
+    items = []
+    dropped = 0
+    for c in cells:
+        if not isinstance(c, dict) or c.get("state") == grounding4.TARGET_REMOVED:
+            continue
+        if c.get("state") == grounding4.GONE:
+            dropped += 1
+            continue
+        size = parts4._num(c.get("impact")) or 0.0
+        way = c.get("way")
+        items.append({"size": max(0.0, min(1.0, size)),
+                      "direction": parts4.EASED if way == grounding4.EASED else
+                      parts4.ESCALATED if way == grounding4.ESCALATED else parts4.REDIRECTED})
+    replaced = min(dropped, new)
+    items += [{"size": 1.0, "direction": parts4.REDIRECTED}] * replaced
+    items += [{"size": 1.0, "direction": parts4.EASED}] * (dropped - replaced)
+    items += [{"size": 1.0, "direction": parts4.ESCALATED}] * (new - replaced)
+    if not items:
+        return None
+    size = sum(i["size"] for i in items) / len(items)
+    return parts4.part("recommendations", size, parts4.vote(items))
+
+
 def try_reading(before: Any, pair: Any) -> Any:
     """{"size": how much the responses changed (0..1, no sign), "way":
     eases | escalates | redirects | no change, "counts", "signed": the
@@ -726,8 +780,22 @@ def try_reading(before: Any, pair: Any) -> Any:
     # weigh the same) is "redirected": it counts in how much, and before
     # this it was dropped from the size or read as eased.
     parts = []
+    try:
+        advice = advice_part(before, pair)
+    except Exception:
+        advice = None
     for p in raw:
         name = PART_NAMES.get(str(p.get("signal")), str(p.get("signal")))
+        if name == "recommendations" and advice is not None:
+            # the recommendations table's own reading, not the frozen numbers;
+            # the signed number (the tie-break of `way_of_try`) follows it
+            try:
+                signed = (sum(float(q.get("signed") or 0.0) for q in raw if q is not p)
+                          + advice["signed"]) / len(raw)
+            except Exception:
+                pass
+            parts.append(advice)
+            continue
         size = abs(float(p.get("size") or 0.0))
         if name == "graph" and g_size is not None:
             size = g_size

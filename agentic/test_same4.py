@@ -4,6 +4,7 @@ Hermetic; covers malformed model output at every boundary."""
 import re
 
 import pytest
+from agentic import parts4
 
 from agentic import declared4, grounding4, recommend, same4, ui_intervene as ui_iv
 from agentic.test_ui_intervene import (D_BEFORE, D_OBJS, _belief, _by_class, _flat, _rec,
@@ -754,7 +755,11 @@ def test_a_try_that_took_out_a_victim_is_its_own_test_and_touches_no_hazard_scor
     assert c["score"] == plain["score"] and c["groups"] == plain["groups"]
     assert [r["shift"] for r in c["hazards"]] == [r["shift"] for r in plain["hazards"]]
     by = {v["object_id"]: v for v in c["victims"]}
-    assert by["man_1"]["shift"] == pytest.approx(0.5, abs=0.01) and by["man_1"]["does"] == 1.0
+    # the recommendations part is read off the recommendations table (2026-12-07),
+    # not the try's stored number: the shift is the average of the parts that count
+    used = [p for p in by["man_1"]["parts"] if parts4.counted(p)]
+    assert by["man_1"]["shift"] == pytest.approx(sum(p["size"] for p in used) / len(used), abs=0.002)
+    assert by["man_1"]["does"] == 1.0
     assert by["car_1"]["shift"] is None
     card = ui_iv.card_component(c, {})
     rows = {_flat(r).split()[0]: _flat(r) for r in _by_class(card, "iv-victim")}
@@ -1158,8 +1163,12 @@ def test_direction_comes_from_the_danger_level_and_type_from_the_recommendations
     # no recommendation names what was dealt with: a direction, no type
     rd = declared4.try_reading(b, ({**one, "target": "car_1"}, {**b, "disaster_level": 7}))
     assert (rd["direction"], rd["type"]) == ("eases", "")
-    # the level fell and the recommendations part went up: said as it is, not as the level alone
-    assert ui_iv.words_of(rd) == "mixed (1 eased, 1 escalated)"
+    # the level fell and every recommendation stayed as it was: eased. (The try's
+    # stored number says the recommendations went up; the recommendations table
+    # says nothing moved, and the table is what is read since 2026-12-07.)
+    assert ui_iv.words_of(rd) == "eased"
+    recs = next(p for p in rd["parts"] if p["name"] == "recommendations")
+    assert (recs["size"], recs["direction"]) == (0.0, "unchanged")
     assert ui_iv.words_of(None) == ""
     assert ui_iv.words_of({"direction": "eases", "type": "drops"}) == "eased \u00b7 its recommendations dropped"
     assert ui_iv.words_of({"direction": "eases", "type": "keeps", "direction_by": "level"}) == (
@@ -1174,10 +1183,52 @@ def test_direction_comes_from_the_danger_level_and_type_from_the_recommendations
     row = [r for r in _by_class(ui_iv.card_component(c, {}), "iv-feature")
            if _flat(r).startswith("fire_1")][0]
     cell = _by_class(row, "iv-role")[0]
-    assert _flat(cell) == "eased" and "eased (3 of 4)" in cell.title
+    # every part eased now: the recommendations part reads the table (2 dropped, 1 kept),
+    # not the try's stored "escalated" (2026-12-07)
+    assert _flat(cell) == "eased" and cell.title.startswith("eased \u2014")
     assert "its recommendations dropped" in cell.title
     assert cell.style["color"] == "#16a34a"
     assert getattr(_by_class(cell, "iv-direction-word")[0], "data-agree") == "eased"
     assert getattr(cell, "data-way") == "eased" and getattr(cell, "data-type") == "drops"
     for bad in (None, "x", (1,), ({"target": 3}, None)):
         assert declared4.try_reading(b, bad) is None or "direction" in declared4.try_reading(b, bad)
+
+
+def test_the_recommendations_part_is_read_off_the_recommendations_table():
+    """E, smoke removed (Sunny, 2026-12-07: "all recs escalated ... is it
+    because of measurement?"). One rec dropped and the rest kept read "0.90
+    escalated": the frozen arm counted reworded advice as other advice, and a
+    shorter list had a higher average urgency. The part now says what the
+    recommendations table says."""
+    b, objs = _recs_scene()
+    one = _mixed_try("spill_1")                       # its stored numbers say 1.00, escalated
+    # the spill rec is dropped, the two fire recs are kept as they were
+    after = {**_after(objs, ("spill_1",), ["fire_1"]),
+             "recommendations": [b["recommendations"][0], b["recommendations"][2]]}
+    p = declared4.advice_part(b, (one, after))
+    assert p["name"] == "recommendations" and p["direction"] == "eased"
+    assert p["size"] == pytest.approx(1 / 3, abs=0.01)                    # 1 of 3 dropped
+    rd = declared4.try_reading(b, (one, after))
+    recs = next(x for x in rd["parts"] if x["name"] == "recommendations")
+    assert (recs["size"], recs["direction"]) == (p["size"], "eased")
+    assert rd["signed"] > 0                                               # the tie-break follows it
+    # nothing changed: 0, whatever the stored number says
+    same = declared4.advice_part(b, (one, {**b}))
+    assert (same["size"], same["direction"]) == (0.0, "unchanged")
+    # a dropped rec REPLACED by a new one is effort moved, not saved: redirected
+    swap = {**after, "recommendations": after["recommendations"] + [
+        _rec(4, "fire_1", ["car_1"], "Tow car_1 away from fire_1.")]}
+    assert declared4.advice_part(b, (one, swap))["direction"] == "redirected"
+    # a new rec with nothing dropped: escalated
+    more = {**b, "recommendations": b["recommendations"] + [
+        _rec(4, "fire_1", ["car_1"], "Tow car_1 away from fire_1.")]}
+    grew = declared4.advice_part(b, (one, more))
+    assert grew["direction"] == "escalated" and grew["size"] == pytest.approx(0.25, abs=0.01)
+    # nothing to read: None, and the try keeps its older number; nonsense never raises
+    for bad in (None, "x", (one,), (one, None), (None, after), ({}, {"recommendations": "y"})):
+        declared4.advice_part(b, bad)
+        declared4.advice_part(None, bad)
+    none = {**b, "recommendations": []}
+    assert declared4.advice_part(none, (one, {**after, "recommendations": []})) is None
+    old = declared4.try_reading(none, (one, {**after, "recommendations": []}))
+    assert next(x for x in old["parts"] if x["name"] == "recommendations")["size"] == 1.0
