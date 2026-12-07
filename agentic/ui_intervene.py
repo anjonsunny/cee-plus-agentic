@@ -3177,10 +3177,10 @@ def feature_takeaway(cmp: Any, gt_words: Any = None) -> list:
                                "no try has changed it; this is how much the model's own graph "
                                "says it matters") for u in untried],
                  className="iv-ftake-open", style=row) if untried else None]
-    th = {"fontSize": "10px", "fontWeight": "800", "letterSpacing": ".06em",
-          "color": "#64748b", "textTransform": "uppercase"}
-    grid: list = [html.Span(x, style=th) for x in
-                  ("feature", "says vs does", "explanation", "whole response")]
+    # no header row: it read like the table's own header just below, and the
+    # two looked like one block (Sunny, 2026-12-07: "No separation"). The bars
+    # say "says" / "does" themselves; the two pills explain themselves on hover
+    grid: list = []
     for u in tried:
         r = u["row"]
         gt = [str(gt_words.get(i)) for i in u["ids"] if gt_words.get(i)]
@@ -3203,17 +3203,26 @@ def feature_takeaway(cmp: Any, gt_words: Any = None) -> list:
                                      if u["new"] else ""),
                                   WAY_COL.get(way), "iv-ftake-way",
                                   str(_agreed(r).get("text") or ""), **{"data-way": way})])]
-    return [html.Div([x for x in head if x is not None] + [
-        html.Div(style={"borderTop": "1px solid #e2e8f0", "margin": "8px 0"}),
+    return [html.Div([html.Div(FTAKE_TITLE, className="iv-ftake-title", style=PANEL_TITLE)]
+                     + [x for x in head if x is not None] + [
+        html.Div(style={"borderTop": "1px solid #cbd5e1", "margin": "8px 0"}),
         html.Div(grid, className="iv-ftake-rows",
                  style={"display": "grid", "columnGap": "14px", "rowGap": "6px",
                         "alignItems": "center",
                         "gridTemplateColumns": "minmax(120px, auto) 210px minmax(150px, auto) "
                                                "minmax(110px, 1fr)"})
         if tried else None,
-    ], className="iv-ftake", style={"margin": "8px 0 6px", "padding": "10px 12px",
-                                    "border": "1px solid #e2e8f0", "borderRadius": "10px",
-                                    "background": "#f8fafc", "overflowX": "auto"})]
+    ], className="iv-ftake", style={"margin": "8px 0 18px", "padding": "10px 12px",
+                                    "border": "1px solid #cbd5e1", "borderRadius": "10px",
+                                    "borderLeft": "4px solid #0f766e",
+                                    "background": "#f1f5f9", "overflowX": "auto"})]
+
+
+# the two blocks of the feature panel, each with a title of its own
+FTAKE_TITLE = "TAKE-AWAY"
+FDETAIL_TITLE = "DETAIL \u00b7 every feature and every try"
+PANEL_TITLE = {"fontSize": "10.5px", "fontWeight": "800", "letterSpacing": ".08em",
+               "color": "#334155", "marginBottom": "6px"}
 
 
 SUMMARY_COL = "SUMMARY"
@@ -3514,6 +3523,7 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
                     className="iv-feature unseen"))
         # in a scroller of its own: a wide row (the red block of a try the
         # model did not see) spilled out of the panel (Sunny, 2026-12-03)
+        rows.append(html.Div(FDETAIL_TITLE, className="iv-fdetail-title", style=PANEL_TITLE))
         rows.append(html.Div(html.Table(
             [html.Thead(html.Tr([html.Th(x, style=_TH, title=_HEAD_TIP.get(x, ""))
                                  for x in head])), html.Tbody(body)],

@@ -2097,3 +2097,22 @@ def test_the_panel_says_when_ground_truth_is_asked_for_and_missing():
     assert _by_class(ui_iv.card_component(c, {}), "iv-gt-line") == []      # switch off
     for bad in ("x", 3, [], {"available": "no"}, {"available": True, "gt": None}):
         assert ui_iv.card_component(c, {}, bad) is not None
+
+
+def test_the_take_away_and_the_table_are_two_blocks_each_with_a_title():
+    """Sunny, 2026-12-07: "the takeaway card and detailed feature table are
+    just same. No separation". Each has a title; the take-away has no header
+    row of its own (it read like the table's header)."""
+    from agentic import declared4 as d
+    card = ui_iv.card_component(d.compare(D_BEFORE, [_try("fire_1", 0.6)]), {})
+    (take,) = _by_class(card, "iv-ftake")
+    assert _flat(_by_class(take, "iv-ftake-title")) == "TAKE-AWAY"
+    assert _flat(take).startswith("TAKE-AWAY Rests most on")
+    assert "whole response" not in _flat(take).lower()
+    kinds = [getattr(x, "className", "") for x in _by_class(card, "iv-card")[0].children]
+    assert kinds.index("iv-ftake") < kinds.index("iv-fdetail-title") < kinds.index("iv-features-scroll")
+    assert _flat(_by_class(card, "iv-fdetail-title")).startswith("DETAIL")
+    # nothing tried, or nonsense: no crash, and no title without its block
+    for bad in (d.compare(D_BEFORE, []), None, "x", {"rows": "y"}):
+        out = ui_iv.card_component(bad, {})
+        assert bool(_by_class(out, "iv-fdetail-title")) == bool(_by_class(out, "iv-features-scroll"))
