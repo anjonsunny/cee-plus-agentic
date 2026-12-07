@@ -2167,7 +2167,7 @@ def test_the_screen_says_where_the_advice_went_and_what_to_deal_with_next(monkey
     assert _flat(_by_class(card, "iv-card-head")[0]) == "0 of 1 recs mechanistically grounded"
     assert _flat(_by_class(card, "iv-card-under")[0]) == "over 1 try"
     assert [_flat(x) for x in _by_class(card, "iv-take-rec")] == [
-        "#1 non-grounded house_1 \u2192 house_2"]
+        "#1 non-grounded house_1 \u2192 house_2 0.00"]
     # the card's word for a recommendation IS its row's word in the table
     from agentic import grounding4 as g4
     for row, said in zip(t["rows"], g4.takeaway(g4.gist(t))["rows"]):
@@ -2692,10 +2692,21 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
         "2 of 5 recs mechanistically grounded")
     recs = _by_class(card, "iv-take-rec")
     assert [_flat(x) for x in recs] == [
-        "#1 non-grounded fire_1 \u21ba person_1", "#2 super grounded tanker_1 person_1",
-        "#3 grounded spurious fire_1 tanker_1 + person_1",
+        "#1 non-grounded fire_1 \u21ba 0.40 person_1 0.00",
+        "#2 super grounded tanker_1 1.00 person_1 0.50",
+        "#3 grounded spurious fire_1 1.00 tanker_1 0.00 + person_1 0.45",
         "#4 not tried nothing it declares was tried yet",
-        "#5 minimally grounded fire_1 \u2192 smoke_1"]
+        "#5 minimally grounded fire_1 \u2192 smoke_1 0.00"]
+    # each feature pill is also a bar: filled as far as the recommendation moved in that try
+    bar = _by_class(recs[2], "iv-take-pill")[2]
+    assert bar.to_plotly_json()["props"]["data-value"] == "0.45"
+    assert "45%" in bar.style["background"] and bar.style["background"].startswith("linear-gradient")
+    assert "0%" in _by_class(recs[2], "iv-take-pill")[1].style["background"]      # did not move: empty
+    # a number that is not one draws an empty bar, and never raises
+    for bad in ("x", None, float("nan"), -3, 9):
+        assert ui_iv._take_pill("a", "grounded", amount=bad) is not None
+    assert ui_iv._take_pill("a", "grounded", amount=float("nan")).style["background"] == (
+        ui_iv.TAKE_COL["grounded"][0])                                # not a number: no bar
     # each recommendation's own word is a pill; a second pill when it ALSO moved
     # for a thing it does not declare
     assert [[_flat(v) for v in _by_class(x, "iv-take-verdict")] for x in recs] == [

@@ -3629,9 +3629,25 @@ TAKE_MEANS = {
                 "it moved the recommendation anyway (spurious)"}
 
 
-def _take_pill(text: str, word: str, tip: str = "", cls: str = "iv-take-pill") -> Any:
+def _take_pill(text: str, word: str, tip: str = "", cls: str = "iv-take-pill",
+               amount: Any = None) -> Any:
+    """A pill; with `amount` (0..1, the number in the try cell: how far the
+    recommendation moved) the pill is also a BAR, filled that far from the
+    left in its own colour, and says the number (Sunny, 2026-12-07: "add the
+    length pill/bar with color to the takeaway")."""
     bg, fg, edge = TAKE_COL.get(word, TAKE_COL[""])
-    return html.Span(text, className=cls, **{"data-word": word},
+    kids: Any = text
+    extra: dict = {}
+    if isinstance(amount, (int, float)) and not isinstance(amount, bool) and amount == amount:
+        v = max(0.0, min(1.0, float(amount)))
+        pct = f"{v * 100:.0f}%"
+        kids = [text, html.Span(_two(v), className="iv-take-num",
+                                style={"fontWeight": "600", "fontSize": "10px",
+                                       "marginLeft": "6px",
+                                       "textDecoration": "none", "display": "inline-block"})]
+        extra = {"data-value": _two(v)}
+        bg = f"linear-gradient(90deg, {edge} {pct}, {bg} {pct})"
+    return html.Span(kids, className=cls, **{"data-word": word, **extra},
                      title="  |  ".join(x for x in (tip, TAKE_MEANS.get(word, "")) if x),
                      style={"display": "inline-block", "fontSize": "11.5px", "fontWeight": "700",
                             "padding": "1px 9px", "margin": "2px 5px 2px 0",
@@ -3708,7 +3724,8 @@ def takeaway_block(g: Any) -> list:
                     "kept": text + " \u2192 " + (p.get("held_by") or "another hazard")
                     }.get(word, text)
             pills.append(_take_pill(text, word, f"try #{p.get('index')} \u00b7 moved "
-                                                f"{_two(_f(p.get('amount')))}"))
+                                                f"{_two(_f(p.get('amount')))}",
+                                    amount=_f(p.get("amount"))))
         rows.append(html.Div(
             [html.Span(f"#{r.get('rank')}", className="iv-take-rank",
                        title=str(r.get("action") or ""),
