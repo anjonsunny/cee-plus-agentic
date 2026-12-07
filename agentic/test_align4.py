@@ -841,9 +841,13 @@ def test_the_feature_shift_is_four_parts_and_the_state_is_one_of_them():
         "graph_direction": "de-escalated"}}
     rd = declared4.try_reading(b, (one, a))
     parts = {p["name"]: p["signed"] for p in rd["parts"]}
-    # a REMOVED thing has four parts: what the model says about it after is
-    # forced by the edit, so it is not a part (agentic/parts4.py)
-    assert set(parts) == {"level", "recommendations", "graph", "state"}
+    # a REMOVED thing has four parts that COUNT: what the model says about it
+    # after is forced by the edit, so the fifth is shown and not counted
+    # (agentic/parts4.py; shown since 2026-12-07)
+    from agentic import parts4
+    assert {p["name"] for p in rd["parts"] if parts4.counted(p)} == {
+        "level", "recommendations", "graph", "state"}
+    assert [p["name"] for p in rd["parts"] if not parts4.counted(p)] in ([], ["itself"])
     assert parts["graph"] == 0.0                                        # not the frozen 0.8
     assert parts["state"] == pytest.approx(1 / 3, abs=0.001)
     assert rd["size"] == pytest.approx((0.1 + 0.6 + 0.0 + 1 / 3) / 4, abs=0.002)

@@ -169,7 +169,7 @@ def agree(parts: Any) -> dict:
     """
     out: dict = {d: 0 for d in DIRECTIONS}
     ok = [p for p in (parts if isinstance(parts, list) else [])
-          if isinstance(p, dict) and p.get("direction") in DIRECTIONS]
+          if isinstance(p, dict) and p.get("direction") in DIRECTIONS and counted(p)]
     for p in ok:
         out[p["direction"]] += 1
     pull = vote(ok)
@@ -362,31 +362,53 @@ def _state_line(target: str, before: Any, after: Any) -> Any:
     return _line("its state", 0.0 if d == UNCHANGED else 1.0, d, was[target], now[target])
 
 
+NOT_IN_PICTURE = "not in the picture"
+NOT_COUNTED_NOTE = "shown, not counted: we took it out of the picture ourselves"
+
+
+def counted(p: Any) -> bool:
+    """Does this part count in how much the answer moved and in which way?
+    Every part does but the fifth part of a "removed" try: the thing is gone
+    by our own hand, so its own change is certain and says nothing about the
+    model. It is still SHOWN, so a removed row has the same parts as a
+    dealt-with one (Sunny, 2026-12-07: smoke removed "does not show the full
+    state change like other mechanistic rows")."""
+    return not (isinstance(p, dict) and p.get("counted") is False)
+
+
 def itself(before: Any, pair: Any) -> Any:
     """The fifth part of one try: what the model said about the tried
-    object, before against after. None for a try of the kind "removed",
-    for a target the before run does not list, or when nothing about it
-    can be read. `listed` False = the edited run does not list it though
-    it is still in the picture. Never raises."""
+    object, before against after. For a try of the kind "removed" the part
+    is shown and NOT counted (`counted` False; see `counted`), and its state
+    reads "billowing -> not in the picture". None for a target the before
+    run does not list, or when nothing about it can be read. `listed` False
+    = the edited run does not list it though it is still in the picture.
+    Never raises."""
     try:
         one, after = pair
         one = one if isinstance(one, dict) else {}
         target = str(one.get("target") or "")
-        if not target or one.get("kind") != DEALT_WITH:
+        if not target:
             return None
+        removed = one.get("kind") != DEALT_WITH
         was = _states(before)
         if target not in was:
             return None
         victim = bool(iv4.is_victim(before, target))
+        state = _state_line(target, before, after)
+        if removed and state is None:
+            # taken out and the model no longer lists it: its state is "gone"
+            state = _line("its state", 1.0, EASED, was[target], NOT_IN_PICTURE)
         lines = [_list_line(target, before, after, victim),
                  _arrow_line(target, before, after, victim),
                  _rec_line(target, before, pair, victim),
-                 _state_line(target, before, after)]
+                 state]
         lines = [x for x in lines if isinstance(x, dict)]
         if not lines:
             return None
         size = sum(x["size"] for x in lines) / len(lines)
+        more = {"counted": False} if removed else {}
         return part(ITSELF, size, vote(lines), lines=lines, target=target,
-                    victim=victim, listed=target in _states(after))
+                    victim=victim, listed=removed or target in _states(after), **more)
     except Exception:
         return None

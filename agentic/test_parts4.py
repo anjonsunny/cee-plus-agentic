@@ -157,15 +157,62 @@ def test_a_hazard_dealt_with_reads_its_own_four_lines():
     assert _lines(p)["in the threats list"]["direction"] == "eased"
 
 
-def test_a_removed_thing_has_no_such_part():
+def test_a_removed_thing_shows_its_own_change_and_it_is_not_counted():
+    """Sunny, 2026-12-07 (E, smoke removed): the row "does not show the full
+    state change like other mechanistic rows". A removed thing now has the
+    fifth part too, SHOWN and NOT COUNTED: we took it out ourselves, so its
+    own change says nothing about the model."""
     b, a = _scene(), _scene(man_listed=False, man_at_risk=False, man_arrows=False, man_rec=False)
-    assert parts4.itself(b, (_one("person_1", "removed"), a)) is None
-    assert parts4.itself(b, ({"target": "person_1", "signals": SIGNALS}, a)) is None   # an older try
-    # and the shift is the average of the other four
+    p = parts4.itself(b, (_one("person_1", "removed"), a))
+    assert p["name"] == "itself" and p["counted"] is False and parts4.counted(p) is False
+    state = _lines(p)["its state"]
+    assert state["after"] == parts4.NOT_IN_PICTURE and state["direction"] == "eased"
+    assert state["before"] and state["size"] == 1.0
+    assert p["listed"] is True                       # not "the model lost it": we removed it
+    # an older try has no kind: it was a removal
+    old = parts4.itself(b, ({"target": "person_1", "signals": SIGNALS}, a))
+    assert old["counted"] is False
+    # a dealt-with try is counted, as before
+    assert parts4.counted(parts4.itself(b, (_one("person_1"), a))) is True
+    # removed, but the model still lists it: its own state words, not "not in the picture"
+    still = parts4.itself(b, (_one("person_1", "removed"), _scene()))
+    assert still["counted"] is False
+    assert _lines(still)["its state"]["after"] != parts4.NOT_IN_PICTURE
+    # how much and which way: the other four only
     rd = declared4.try_reading(b, (_one("person_1", "removed"), a))
-    assert "itself" not in [p["name"] for p in rd["parts"]]
-    assert rd["size"] == pytest.approx(sum(p["size"] for p in rd["parts"]) / len(rd["parts"]),
-                                       abs=0.002)
+    used = [x for x in rd["parts"] if parts4.counted(x)]
+    assert [x["name"] for x in rd["parts"] if not parts4.counted(x)] == ["itself"]
+    assert rd["size"] == pytest.approx(sum(x["size"] for x in used) / len(used), abs=0.002)
+    assert rd["agree"]["of"] == len(used)
+    assert parts4.agree(rd["parts"]) == parts4.agree(used)
+    # nonsense: counted unless it says otherwise; no crash
+    for bad in (None, "x", 3, [], {}, {"counted": None}, {"counted": "no"}):
+        assert parts4.counted(bad) is True
+    for bad in (None, "x", ({}, None), ({"target": ""}, a), ({"target": "ghost_9"}, a),
+                ({"target": "person_1", "kind": "removed"}, "x")):
+        parts4.itself(b, bad)
+    assert parts4.itself(b, ({"target": "ghost_9", "kind": "removed"}, a)) is None
+
+
+def test_the_part_that_is_not_counted_is_drawn_as_an_outline_and_said():
+    import json
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class
+    b, a = _scene(), _scene(man_listed=False, man_at_risk=False, man_arrows=False, man_rec=False)
+    rd = declared4.try_reading(b, (_one("person_1", "removed"), a))
+    row = {"object_id": "person_1", "parts": rd["parts"], "shift": rd["size"], "agree": rd["agree"]}
+    blocks = _by_class(ui_iv.part_blocks(row), "iv-block")
+    assert [getattr(x, "data-counted") for x in blocks][-1] == "no"
+    assert [getattr(x, "data-counted") for x in blocks][:-1] == ["yes"] * (len(blocks) - 1)
+    last = blocks[-1]
+    assert last.style["background"] == "transparent" and "border" in last.style
+    assert parts4.NOT_COUNTED_NOTE in last.title
+    bars = json.loads(ui_iv.bars_of(row))
+    assert bars["rows"][-1]["note"] == parts4.NOT_COUNTED_NOTE
+    assert f"the average of the {len(blocks) - 1} parts" in bars["foot"]
+    assert any(x["now"] == parts4.NOT_IN_PICTURE for x in bars["rows"][-1]["lines"])
+    for bad in (None, "x", {"parts": "y"}, {"parts": [None, {"counted": False}]}):
+        ui_iv.part_blocks(bad); ui_iv.bars_of(bad)
 
 
 def test_dealt_with_but_not_listed_after_is_read_and_marked():

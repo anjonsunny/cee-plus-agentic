@@ -29,6 +29,7 @@ from typing import Any
 from dash import html
 
 from agentic import intervention4 as iv4
+from agentic import parts4
 
 MODE = "retrospective"          # "the hazard never happened": the mode of a "removed" try
 
@@ -2566,6 +2567,8 @@ def bars_of(r: Any, note: str = "") -> str:
             row["lines"] = lines
         if p.get("name") == "itself" and p.get("listed") is False:
             row["note"] = "not listed in the after picture"
+        if not parts4.counted(p):
+            row["note"] = parts4.NOT_COUNTED_NOTE
         rows.append(row)
     if not rows:
         return ""
@@ -2574,7 +2577,8 @@ def bars_of(r: Any, note: str = "") -> str:
                                                "unchanged")
                      if isinstance(ag.get(d), int) and not isinstance(ag.get(d), bool) and ag[d])
     sh = r.get("shift")
-    foot = ((f"changed {sh:.2f} = the average of the {len(rows)} parts"
+    n_used = sum(1 for x in rows if x.get("note") != parts4.NOT_COUNTED_NOTE)
+    foot = ((f"changed {sh:.2f} = the average of the {n_used} parts"
              if isinstance(sh, (int, float)) and not isinstance(sh, bool) else "")
             + (f" \u00b7 {said}" if said else ""))
     return json.dumps({"rows": rows, "foot": foot, "note": str(note or "")})
@@ -2713,12 +2717,19 @@ def part_blocks(r: Any) -> Any:
             continue
         size = max(0.0, min(1.0, float(p["size"])))
         name = part_label(p, r.get("object_id"))
+        used = parts4.counted(p)
+        colour = BLOCK_COL.get(p["direction"], "#94a3b8")
         blocks.append(html.Span(
-            className="iv-block", title=f"{name}: {size:.2f} {p['direction']}",
-            **{"data-direction": p["direction"], "data-part": name},
+            className="iv-block" + ("" if used else " iv-block-shown"),
+            title=f"{name}: {size:.2f} {p['direction']}"
+                  + ("" if used else "  |  " + parts4.NOT_COUNTED_NOTE),
+            **{"data-direction": p["direction"], "data-part": name,
+               "data-counted": "yes" if used else "no"},
+            # a part that is shown and not counted is an outline, not a fill
             style={"display": "inline-block", "width": f"{BLOCK_W}px", "borderRadius": "2px",
-                   "height": f"{max(2, round(size * BLOCK_H))}px",
-                   "background": BLOCK_COL.get(p["direction"], "#94a3b8")}))
+                   "height": f"{max(2, round(size * BLOCK_H))}px", "boxSizing": "border-box",
+                   **({"background": colour} if used else
+                      {"background": "transparent", "border": f"1.5px solid {colour}"})}))
     if not blocks:
         return None
     return html.Span(blocks, className="iv-blocks",

@@ -740,15 +740,17 @@ def try_reading(before: Any, pair: Any) -> Any:
         except Exception:
             s_dir = parts4.CHANGED
         parts.append(parts4.part("state", s_size, s_dir))
-    # the tried object itself: only for "dealt with" (see agentic/parts4.py)
+    # the tried object itself: counted for "dealt with", shown and not
+    # counted for "removed" (see agentic/parts4.py)
     try:
         own = own_part(before, pair)
     except Exception:
         own = None
     if own is not None:
         parts.append(own)
-    size = (round(sum(p["size"] for p in parts) / len(parts), 3)
-            if parts else abs(signed))
+    used = [p for p in parts if parts4.counted(p)]
+    size = (round(sum(p["size"] for p in used) / len(used), 3)
+            if used else abs(signed))
     w = way_of_try(before, pair, signed)
     return {"size": size, "way": w["way"], "counts": w["counts"],
             "direction": w["direction"], "type": w["type"],
