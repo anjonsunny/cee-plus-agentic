@@ -3730,17 +3730,23 @@ def takeaway_block(g: Any) -> list:
         rows.append(html.Div(
             [html.Span(f"#{r.get('rank')}", className="iv-take-rank",
                        title=str(r.get("action") or ""),
-                       style={"display": "inline-block", "width": "34px", "fontWeight": "800",
-                              "fontSize": "12px", "cursor": "help"}),
+                       style={"flex": "0 0 34px", "fontWeight": "800",
+                              "fontSize": "12px", "cursor": "help", "paddingTop": "3px"}),
              # its word, in a column of its own so the feature pills line up
              html.Span([_verdict_pill(str(r.get("word")), str(r.get("phrase") or ""))]
                        + [_verdict_pill(str(a), stray=True)
                           for a in (r.get("also") if isinstance(r.get("also"), list) else [])],
                        className="iv-take-words",
-                       style={"display": "inline-block", "minWidth": "178px"})]
-            + (pills or [html.Span("nothing it declares was tried yet", style=grey)]),
+                       style={"flex": "0 0 178px", "paddingTop": "2px"}),
+             # the feature pills in a column of their own: a pill that does not
+             # fit wraps UNDER THE OTHER FEATURE PILLS, never under the word
+             # (Sunny, 2026-12-07: "person pill in rec 4 is below the grounded
+             # label in a new row")
+             html.Span(pills or [html.Span("nothing it declares was tried yet", style=grey)],
+                       className="iv-take-feats",
+                       style={"flex": "1 1 0", "minWidth": "0"})],
             className="iv-take-rec", **{"data-word": str(r.get("word"))},
-            style={"margin": "3px 0"}))
+            style={"margin": "3px 0", "display": "flex", "alignItems": "flex-start"}))
     legend = [_take_pill(TAKE_SAYS[w], w, cls="iv-take-key") for w in TAKE_SAYS if w in used]
     foot: list = []
     m = t.get("mover")

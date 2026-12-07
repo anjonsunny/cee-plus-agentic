@@ -2715,6 +2715,11 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
     # hover: the row's own phrase
     assert _by_class(recs[0], "iv-take-verdict")[0].title.startswith(
         "action: non-grounded \u00b7 urgency: non-grounded")
+    # three columns per row: number, its word, its features (which wrap among themselves)
+    for x in recs:
+        assert [k.className for k in x.children] == [
+            "iv-take-rank", "iv-take-words", "iv-take-feats"]
+        assert x.style["display"] == "flex"
     # hover on the number: the recommendation's own text
     assert [_by_class(x, "iv-take-rank")[0].title for x in recs][:2] == [
         "Lead person_1 away.", "Seal the tanker."]
