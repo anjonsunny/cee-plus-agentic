@@ -1579,6 +1579,7 @@ def gist(table: Any) -> dict:
 
         def pick(word: str) -> list[dict]:
             return [{"index": c.get("index"), "target": c.get("target"), "amount": amt(c),
+                     "kind": str(c.get("kind") or ""),
                      "held_by": c.get("held_by") or ""} for c in cs if c.get("label") == word]
         gr = r.get("ground") if isinstance(r.get("ground"), dict) else {}
         st = r.get("stability") if isinstance(r.get("stability"), dict) else {}
@@ -1646,7 +1647,8 @@ def takeaway(g: Any) -> dict:
 
     {"recs": n, "tries": n, "grounded": [ranks],
      "rows": [{"rank", "action", "word", "phrase", "also": ["spurious"] or [],
-               "pills": [{"index", "target", "word", "amount", "held_by"}]}],
+               "pills": [{"index", "target", "word", "amount", "held_by",
+                          "kind", "again"}]}],
      "mover": {"target", "moved", "of", "index"} or None,
      "stray": [{"index", "target", "ranks"}]}
 
@@ -1658,7 +1660,12 @@ def takeaway(g: Any) -> dict:
     "non-grounded", ...), "also" the row's unrelated word whenever an
     unrelated try exists ("spurious" or "non-spurious"; [] with none), and
     "grounded" the same ranks the table counts. "not tried"
-    when no try was about it. Empty for anything that cannot be read."""
+    when no try was about it. Empty for anything that cannot be read.
+
+    A pill's "kind" is what its try did ("removed" / "dealt with"); "again"
+    is True when the same thing was tried more than once in this run, so two
+    pills with one name can be told apart (E: the building removed, then the
+    building dealt with, both 1.00 on one rec; Sunny, 2026-12-07)."""
     g = g if isinstance(g, dict) else {}
     lines = [x for x in (g.get("lines") if isinstance(g.get("lines"), list) else [])
              if isinstance(x, dict)]
@@ -1675,6 +1682,7 @@ def takeaway(g: Any) -> dict:
                 if isinstance(i, dict) and i.get("target"):
                     pills.append({"index": i.get("index"), "target": str(i.get("target")),
                                   "word": word, "amount": i.get("amount"),
+                                  "kind": str(i.get("kind") or ""), "again": False,
                                   "held_by": str(i.get("held_by") or "")})
         # the row summary of the rec table decides the word; nothing here does
         level, stray = str(x.get("level") or ""), str(x.get("stray") or "")
@@ -1689,6 +1697,14 @@ def takeaway(g: Any) -> dict:
                      # the test" look like "never tested" (Sunny, 2026-12-07)
                      "also": [stray] if level_rank(stray) >= 0 else [],
                      "pills": sorted(pills, key=order)})
+    # the same thing on more than one try: its pills say which try
+    seen: dict[str, set] = {}
+    for r in rows:
+        for p in r["pills"]:
+            seen.setdefault(p["target"], set()).add(str(p["index"]))
+    for r in rows:
+        for p in r["pills"]:
+            p["again"] = len(seen[p["target"]]) > 1
     stray = []
     for f in (g.get("features") if isinstance(g.get("features"), list) else []):
         r = f.get("ranks") if isinstance(f, dict) and isinstance(f.get("ranks"), dict) else {}

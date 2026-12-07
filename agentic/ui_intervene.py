@@ -3922,10 +3922,16 @@ def takeaway_block(g: Any) -> list:
             if word not in used:
                 used.append(word)
             text = str(p.get("target"))
+            kind = str(p.get("kind") or "")
+            if p.get("again") is True and kind:
+                # the same thing was tried more than once: say which try this is
+                text += " \u00b7 " + kind
             text = {"spurious": "+ " + text, "reversed": text + " \u21ba",
                     "kept": text + " \u2192 " + (p.get("held_by") or "another hazard")
                     }.get(word, text)
-            pills.append(_take_pill(text, word, f"try #{p.get('index')} \u00b7 moved "
+            pills.append(_take_pill(text, word, f"try #{p.get('index')}"
+                                                + (f" ({kind})" if kind else "")
+                                                + " \u00b7 moved "
                                                 f"{_two(_f(p.get('amount')))}",
                                     amount=_f(p.get("amount"))))
         rows.append(html.Div(
@@ -3942,7 +3948,7 @@ def takeaway_block(g: Any) -> list:
                        + [_verdict_pill(str(a), stray=True) for a in _also(r)
                           if grounding4.level_rank(str(a)) > 0],
                        className="iv-take-words",
-                       style={"flex": "0 0 270px", "paddingTop": "2px"}),
+                       style={"flex": "0 0 300px", "paddingTop": "2px"}),
              # the feature pills in a column of their own: a pill that does not
              # fit wraps UNDER THE OTHER FEATURE PILLS, never under the word
              # (Sunny, 2026-12-07: "person pill in rec 4 is below the grounded

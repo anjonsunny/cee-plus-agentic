@@ -1991,8 +1991,11 @@ def test_the_card_is_one_picture_a_line_per_recommendation_and_a_bar_per_feature
     gi = g.gist(tbl)
     by = {x["rank"]: x for x in gi["lines"]}
     # which features grounded it, which unrelated ones moved it, each with its amount
-    assert by[4]["grounded"] == [{"index": 1, "target": "house_1", "amount": 1.0, "held_by": ""}]
-    assert by[4]["spurious"] == [{"index": 2, "target": "house_2", "amount": 0.36, "held_by": ""}]
+    kind4 = by[4]["grounded"][0]["kind"]                          # what the try did, for the pill
+    assert by[4]["grounded"] == [{"index": 1, "target": "house_1", "amount": 1.0, "kind": kind4,
+                                  "held_by": ""}] and kind4 in ("removed", "dealt with")
+    assert [{k: v for k, v in i.items() if k != "kind"} for i in by[4]["spurious"]] == [
+        {"index": 2, "target": "house_2", "amount": 0.36, "held_by": ""}]
     assert [(i["target"], i["amount"]) for i in by[5]["grounded"]] == [("house_1", 1.0), ("house_2", 0.48)]
     assert by[1]["kept"][0]["held_by"] == "house_2" and by[1]["tested"] is True
     assert by[3]["tested"] is False and gi["untested"] == [3] and gi["tries"] == 2
@@ -2919,3 +2922,39 @@ def test_a_rec_moved_by_a_thing_it_never_names_reads_spuriously_driven():
     pill = ui_iv._verdict_pill("minimally spurious", stray=True)
     assert pill.children == "minimally spuriously driven" and pill.className == "iv-take-verdict"
     assert "spuriously driven = a thing it never names moved it" in ui_iv.STRAY_TIP
+
+
+def test_two_tries_on_one_thing_say_which_try_on_the_pill():
+    """E, rec #4 (Sunny, 2026-12-07): "why building_1 + rubble_1 1.00 twice?"
+    The building was removed in one try and dealt with in another; the two
+    pills had one name. A thing tried once keeps its short pill."""
+    from agentic import grounding4 as g
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+
+    def it(i, t, kind):
+        return {"index": i, "target": t, "amount": 1.0, "held_by": "", "kind": kind}
+    line = {"rank": 4, "action": "Clear it.", "level": "super grounded", "phrase": "p",
+            "stray": "", "tested": True,
+            "grounded": [it(2, "rubble_1", "dealt with"), it(4, "building_1 + rubble_1", "removed"),
+                         it(5, "building_1 + rubble_1", "dealt with")]}
+    gi = {"recs": 1, "tries": 3, "lines": [line], "features": [], "mover": None}
+    t = g.takeaway(gi)
+    assert [(p["target"], p["kind"], p["again"]) for p in t["rows"][0]["pills"]] == [
+        ("rubble_1", "dealt with", False), ("building_1 + rubble_1", "removed", True),
+        ("building_1 + rubble_1", "dealt with", True)]
+    (row,) = ui_iv.takeaway_block(gi)
+    pills = [x for x in _by_class(row, "iv-take-pill")]
+    said = [_flat(x) for x in pills] if pills else _flat(row)
+    text = _flat(row)
+    assert "building_1 + rubble_1 \u00b7 removed" in text
+    assert "building_1 + rubble_1 \u00b7 dealt with" in text
+    assert "rubble_1 \u00b7 dealt with 1.00" not in text.replace(
+        "building_1 + rubble_1 \u00b7 dealt with 1.00", "")              # tried once: short
+    # the same thing in ONE try on two recs is not "again"; nonsense does not crash
+    two = {**gi, "recs": 2, "lines": [
+        {**line, "grounded": [it(1, "fire_1", "removed")]},
+        {**line, "rank": 5, "grounded": [it(1, "fire_1", "removed")]}]}
+    assert all(p["again"] is False for r in g.takeaway(two)["rows"] for p in r["pills"])
+    bad = {**gi, "lines": [{**line, "grounded": [it(None, "x", None), it("a", "x", 3), None, "y"]}]}
+    assert g.takeaway(bad)["rows"][0]["pills"] and ui_iv.takeaway_block(bad) is not None
