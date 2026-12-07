@@ -2166,7 +2166,14 @@ def test_the_screen_says_where_the_advice_went_and_what_to_deal_with_next(monkey
     (card,) = ui_iv.rec_card(t)
     assert _flat(_by_class(card, "iv-card-head")[0]) == "0 of 1 recs mechanistically grounded"
     assert _flat(_by_class(card, "iv-card-under")[0]) == "over 1 try"
-    assert [_flat(x) for x in _by_class(card, "iv-take-rec")] == ["#1 kept house_1 \u2192 house_2"]
+    assert [_flat(x) for x in _by_class(card, "iv-take-rec")] == [
+        "#1 non-grounded house_1 \u2192 house_2"]
+    # the card's word for a recommendation IS its row's word in the table
+    from agentic import grounding4 as g4
+    for row, said in zip(t["rows"], g4.takeaway(g4.gist(t))["rows"]):
+        levels = [row["ground"]["action_level"], row["ground"]["urgency_level"]]
+        assert said["word"] in levels and said["phrase"] == row["ground"]["phrase"]
+        assert g4.level_rank(said["word"]) == max(g4.level_rank(x) for x in levels)
     kept = _by_class(card, "iv-card-other")[0]
     assert _flat(kept) == "kept \u00b7 house_1"                 # the feature only, like every chip there
     assert "its advice stands under house_2 now" in _by_class(kept, "iv-card-chip")[0].title
@@ -2641,15 +2648,18 @@ def _gist_for_takeaway():
     def it(i, t, amount=1.0, held=""):
         return {"index": i, "target": t, "amount": amount, "held_by": held}
     lines = [
-        {"rank": 1, "action": "Lead person_1 away.", "tested": True,
+        {"rank": 1, "action": "Lead person_1 away.", "tested": True, "level": "non-grounded",
+         "phrase": "action: non-grounded \u00b7 urgency: non-grounded",
          "masquerade": [it(3, "person_1", 0)], "reversed": [it(1, "fire_1", 0.4)]},
-        {"rank": 2, "action": "Seal the tanker.", "tested": True,
+        {"rank": 2, "action": "Seal the tanker.", "tested": True, "level": "super grounded",
          "grounded": [it(2, "tanker_1"), it(3, "person_1", 0.5)]},
-        {"rank": 3, "action": "Attack the brush fire.", "tested": True,
+        {"rank": 3, "action": "Attack the brush fire.", "tested": True, "level": "grounded",
+         "stray": "spurious",
          "grounded": [it(1, "fire_1")], "masquerade": [it(2, "tanker_1", 0)],
          "spurious": [it(3, "person_1", 0.45)]},
         {"rank": 4, "action": "Close the road.", "tested": False},
-        {"rank": 5, "action": "Cool the house.", "tested": True,
+        {"rank": 5, "action": "Cool the house.", "tested": True, "level": "minimally grounded",
+         "stray": "non-spurious",
          "kept": [it(1, "fire_1", 0, "smoke_1")]}]
     feats = [{"index": 3, "target": "person_1", "ranks": {"spurious": [3], "grounded": [2]}},
              {"index": 1, "target": "fire_1", "ranks": {"grounded": [3]}}]
@@ -2660,11 +2670,12 @@ def _gist_for_takeaway():
 def test_the_takeaway_is_one_row_per_recommendation_with_what_each_tried_feature_did():
     from agentic import grounding4 as g
     t = g.takeaway(_gist_for_takeaway())
-    assert t["grounded"] == [2]                       # moved for what it declares, never failed
+    # THE WORD IS THE REC TABLE'S ROW SUMMARY, never worked out a second time
+    # (Sunny, 2026-12-07: "the takeaway card should be consistent with rec table")
+    assert t["grounded"] == [2, 3]                    # "grounded" or better in the row
     assert [(r["rank"], r["word"]) for r in t["rows"]] == [
-        (1, "reversed"), (2, "grounded"), (3, "mixed"), (4, "not tried"), (5, "kept")]
-    # a recommendation that moved in one try and not in another is NOT counted as grounded
-    assert 3 not in t["grounded"]
+        (1, "non-grounded"), (2, "super grounded"), (3, "grounded"), (4, "not tried"),
+        (5, "minimally grounded")]
     assert [r["also"] for r in t["rows"]] == [[], [], ["spurious"], [], []]
     assert [(p["index"], p["target"], p["word"]) for p in t["rows"][2]["pills"]] == [
         (1, "fire_1", "grounded"), (2, "tanker_1", "masquerade"), (3, "person_1", "spurious")]
@@ -2678,17 +2689,21 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
     (row,) = ui_iv.takeaway_block(_gist_for_takeaway())
     (card,) = _by_class(row, "iv-take")
     assert _flat(_by_class(card, "iv-card-head")[0]).replace("  ", " ") == (
-        "1 of 5 recs mechanistically grounded")
+        "2 of 5 recs mechanistically grounded")
     recs = _by_class(card, "iv-take-rec")
     assert [_flat(x) for x in recs] == [
-        "#1 reversed fire_1 \u21ba person_1", "#2 grounded tanker_1 person_1",
-        "#3 mixed spurious fire_1 tanker_1 + person_1",
-        "#4 not tried nothing it declares was tried yet", "#5 kept fire_1 \u2192 smoke_1"]
+        "#1 non-grounded fire_1 \u21ba person_1", "#2 super grounded tanker_1 person_1",
+        "#3 grounded spurious fire_1 tanker_1 + person_1",
+        "#4 not tried nothing it declares was tried yet",
+        "#5 minimally grounded fire_1 \u2192 smoke_1"]
     # each recommendation's own word is a pill; a second pill when it ALSO moved
     # for a thing it does not declare
     assert [[_flat(v) for v in _by_class(x, "iv-take-verdict")] for x in recs] == [
-        ["reversed"], ["grounded"], ["mixed", "spurious"], ["not tried"], ["kept"]]
-    assert "not counted as grounded" in _by_class(recs[2], "iv-take-verdict")[0].title
+        ["non-grounded"], ["super grounded"], ["grounded", "spurious"], ["not tried"],
+        ["minimally grounded"]]
+    # hover: the row's own phrase
+    assert _by_class(recs[0], "iv-take-verdict")[0].title.startswith(
+        "action: non-grounded \u00b7 urgency: non-grounded")
     # hover on the number: the recommendation's own text
     assert [_by_class(x, "iv-take-rank")[0].title for x in recs][:2] == [
         "Lead person_1 away.", "Seal the tanker."]

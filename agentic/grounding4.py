@@ -1563,7 +1563,20 @@ def gist(table: Any) -> dict:
         def pick(word: str) -> list[dict]:
             return [{"index": c.get("index"), "target": c.get("target"), "amount": amt(c),
                      "held_by": c.get("held_by") or ""} for c in cs if c.get("label") == word]
+        gr = r.get("ground") if isinstance(r.get("ground"), dict) else {}
+        st = r.get("stability") if isinstance(r.get("stability"), dict) else {}
+        of = gr.get("of")
+        tried = isinstance(of, int) and not isinstance(of, bool) and of > 0
+        row_word = max((str(gr.get(k) or "") for k in ("action_level", "urgency_level")),
+                       key=level_rank) if tried else ""
         lines.append({"rank": r.get("rank"), "action": str(r.get("action") or ""),
+                      # THE ROW'S OWN SUMMARY, word for word: every card reads
+                      # this and decides nothing of its own (Sunny, 2026-12-07:
+                      # "rec table, card on top of rec table, and takeaway card
+                      # all should be consistent with each other")
+                      "level": row_word if level_rank(row_word) >= 0 else "",
+                      "phrase": str(gr.get("phrase") or "") if tried else "",
+                      "stray": str(st.get("word") or ""),
                       "tested": bool(named),
                       "grounded": pick(GROUNDED), "spurious": pick(SPURIOUS),
                       "kept": pick(KEPT), "reversed": pick(REVERSED),
@@ -1602,7 +1615,7 @@ def gist(table: Any) -> dict:
             "mover": best(False), "stray": best(True)}
 
 
-MIXED_REC, UNTRIED_REC = "mixed", "not tried"
+UNTRIED_REC = "not tried"
 # the pills of a recommendation on the take-away card, in this order
 TAKEAWAY_WORDS = (GROUNDED, MASQUERADE, REVERSED, KEPT, SPURIOUS)
 
@@ -1615,7 +1628,7 @@ def takeaway(g: Any) -> dict:
     the try did to it, and any feature it does not declare that moved it.
 
     {"recs": n, "tries": n, "grounded": [ranks],
-     "rows": [{"rank", "action", "word", "also": ["spurious"] or [],
+     "rows": [{"rank", "action", "word", "phrase", "also": ["spurious"] or [],
                "pills": [{"index", "target", "word", "amount", "held_by"}]}],
      "mover": {"target", "moved", "of", "index"} or None,
      "stray": [{"index", "target", "ranks"}]}
@@ -1623,11 +1636,11 @@ def takeaway(g: Any) -> dict:
     A pill's word: grounded (declared, moved it), masquerade (declared, did
     not), reversed (declared, moved the wrong way), kept (declared, dealt
     with, the advice stands under another hazard), spurious (not declared,
-    moved it). The row's word, over its tries: grounded only when it moved
-    for a declared thing and never failed to (a recommendation that moved in
-    one try and not in another is "mixed", NOT counted as grounded);
-    "not tried" when nothing it declares was changed. Empty for anything
-    that cannot be read."""
+    moved it). THE ROW'S WORD IS THE REC TABLE'S: the higher of the row
+    summary's action and urgency levels ("grounded", "super grounded",
+    "non-grounded", ...), "also" the row's unrelated word when it is
+    spurious, and "grounded" the same ranks the table counts. "not tried"
+    when no try was about it. Empty for anything that cannot be read."""
     g = g if isinstance(g, dict) else {}
     lines = [x for x in (g.get("lines") if isinstance(g.get("lines"), list) else [])
              if isinstance(x, dict)]
@@ -1645,19 +1658,15 @@ def takeaway(g: Any) -> dict:
                     pills.append({"index": i.get("index"), "target": str(i.get("target")),
                                   "word": word, "amount": i.get("amount"),
                                   "held_by": str(i.get("held_by") or "")})
-        has = {p["word"] for p in pills}
-        if GROUNDED in has and not has & {MASQUERADE, REVERSED}:
-            word = GROUNDED
+        # the row summary of the rec table decides the word; nothing here does
+        level, stray = str(x.get("level") or ""), str(x.get("stray") or "")
+        word = level or UNTRIED_REC
+        if level_rank(level) >= 2:
             grounded.append(x.get("rank"))
-        elif GROUNDED in has:
-            word = MIXED_REC
-        else:
-            word = next((w for w in (REVERSED, KEPT, MASQUERADE) if w in has), UNTRIED_REC)
         rows.append({"rank": x.get("rank"), "action": str(x.get("action") or ""),
-                     "word": word,
-                     # one word hides a second truth: it ALSO moved for a
-                     # thing it does not declare
-                     "also": [SPURIOUS] if SPURIOUS in has else [],
+                     "word": word, "phrase": str(x.get("phrase") or ""),
+                     # it ALSO moved in tries unrelated to it: the row's own word
+                     "also": [stray] if level_rank(stray) >= 1 else [],
                      "pills": sorted(pills, key=order)})
     stray = []
     for f in (g.get("features") if isinstance(g.get("features"), list) else []):
