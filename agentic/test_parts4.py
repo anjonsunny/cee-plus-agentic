@@ -2768,3 +2768,70 @@ def test_the_takeaway_reads_nothing_from_a_broken_gist():
         "try #2 \u00b7 rec #5  |  We changed: tanker_1 \u00b7 leaking \u2192 sealed  |  "
         "State unchanged: tanker_1 \u00b7 leaking  |  Rests on: tanker_1 + spill_1 #4  |  "
         "Not on: spill_1 #3")
+
+
+# ── SAYS and DOES as the same kind of number, and one word per feature
+#    (Sunny, 2026-12-07: "says is the importances from declaration, mechanistic
+#    is the shift score and shares... how do we make them consistent?"; "we
+#    should do a takeaway card for feature table... and label core, spurious,
+#    irrelevant, masquerade") ────────────────────────────────────────────────
+
+def test_a_feature_gets_one_of_four_words_from_said_and_moved():
+    line = declared4.MATTERS_LINE
+    assert declared4.feature_word(True, line) == "core"
+    assert declared4.feature_word(True, line - 0.01) == "masquerade"
+    assert declared4.feature_word(False, 0.9) == "spurious"
+    assert declared4.feature_word(False, 0.0) == "irrelevant"
+    assert declared4.feature_word(True, -0.8) == "core"            # the size, whichever way
+    # nothing on the mechanistic side: not tried, whatever was said; never raises
+    for bad in (None, "x", True, float("nan"), [], {}):
+        assert declared4.feature_word(True, bad) == "not tried"
+        assert declared4.feature_word(False, bad) == "not tried"
+    # the says amount: a part of the graph's whole danger, 0..1
+    assert declared4.says_amount(5, 20) == 0.25 and declared4.says_amount(30, 20) == 1.0
+    for w, t in ((None, 3), (3, None), ("x", 2), (1, 0), (1, -4), (float("nan"), 2)):
+        assert declared4.says_amount(w, t) == 0.0
+    for bad in (None, "x", 3, {"detected_objects": "no"}, {"graph_b": 7}):
+        assert declared4.total_danger(bad) == 0.0
+
+
+def test_the_feature_takeaway_is_a_word_and_two_bars_per_feature():
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    cmp = {"hazards": [
+        {"object_id": "house_1", "says_amount": 0.36, "says_amount_advice": 0.6,
+         "does_amount": 0.37, "label": "core", "says_tested": 0.57, "does": 0.43},
+        {"object_id": "smoke_1", "says_amount": 0.55, "does_amount": None, "label": "not tried"},
+        {"object_id": "car_1", "says_amount": 0.0, "does_amount": 0.8, "label": "spurious"},
+        {"object_id": "tree_1", "says_amount": 0.2, "does_amount": 0.05, "label": "masquerade"}],
+        "victims": [{"object_id": "man_1", "victim": True, "says_amount": 0.0,
+                     "does_amount": 0.1, "label": "irrelevant"}]}
+    (card,) = ui_iv.feature_takeaway(cmp)
+    assert _flat(_by_class(card, "iv-ftake-head")[0]).replace("  ", " ") == (
+        "1 of 4 tried features are core")
+    rows = _by_class(card, "iv-ftake-row")
+    # core first, then spurious, masquerade, irrelevant, and what was not tried last
+    assert [getattr(r, "data-word") for r in rows] == [
+        "core", "spurious", "masquerade", "irrelevant", "not tried"]
+    assert _flat(rows[0]) == "core house_1 says 0.36 does 0.37"
+    assert _flat(rows[4]) == "not tried smoke_1 says 0.55 does not tried"
+    # two bars on ONE scale: the lengths are the amounts
+    says, does = _by_class(rows[0], "iv-pair-says")[0], _by_class(rows[0], "iv-pair-does")[0]
+    assert (getattr(says, "data-value"), getattr(does, "data-value")) == ("0.36", "0.37")
+    # the recommendations' graph and the shares are on hover, not on the row
+    assert "by the graph of its recommendations: 0.60" in says.title
+    assert "share among the tried: 0.57" in says.title and "share among the tried: 0.43" in does.title
+    # with ground truth: a second pill, the same four words
+    (card,) = ui_iv.feature_takeaway(cmp, {"house_1": "core", "car_1": "spurious"})
+    assert [_flat(p) for p in _by_class(_by_class(card, "iv-ftake-row")[0], "iv-feature-word")] == [
+        "core", "core"]
+    # nothing to read: nothing drawn, never raises
+    for bad in (None, "x", {}, {"hazards": "no"}, {"hazards": [None, 3, {}]},
+                {"hazards": [{"object_id": "a", "says_amount": "x", "does_amount": [],
+                              "label": 7}]}):
+        assert isinstance(ui_iv.feature_takeaway(bad), list)
+    assert ui_iv.feature_takeaway(None) == [] and ui_iv.pair_bars(None)
+    assert ui_iv.gt_feature_word(None, None) == ("", "")
+    assert ui_iv.gt_feature_word({"is_core": True, "should": "x"}, {"does_amount": 0.9})[0] == "core"
+    assert ui_iv.gt_feature_word({"should": 0}, {"does_amount": 0.9})[0] == "spurious"
+    assert ui_iv.gt_feature_word({"should": 0}, {"does_amount": 0.1})[0] == "irrelevant"

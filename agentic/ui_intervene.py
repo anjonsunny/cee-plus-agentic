@@ -2812,7 +2812,7 @@ def try_rows(r: Any, td: dict, gt_on: bool = False, attention: Any = None,
                        className="iv-try-name",
                        style={**thin, "fontSize": "10.5px",
                               "color": "#475569", "whiteSpace": "nowrap"}),
-               html.Td("", style=thin), html.Td("", style=thin), html.Td(mech, style=thin)]
+               html.Td("", style=thin), html.Td(mech, style=thin)]
         if gt_on:
             tds.append(html.Td("", style=thin))
         tds.append(way_cell(row, thin))
@@ -2940,7 +2940,163 @@ ONE_TRY_TIP = ("one try took these out together, so each row shows that try's sh
                "the score counts the try once")
 # short heads, so the two columns are narrow and the summary has room
 # (Sunny, 2026-11-30: "they are too long"); what each means is on hover
-A_COL, B_COL = "DECLARED \u00b7 RECS", "DECLARED \u00b7 GRAPH"
+# SAYS and DOES as two bars on one scale (Sunny, 2026-12-07: "so, we show two
+# bars for two score?"): the same kind of number on both sides, so the eye
+# compares two lengths. It replaced the two DECLARED columns.
+PAIR_COL = "SAYS \u00b7 DOES"
+SAYS_BAR, DOES_BAR = "#475569", "#0d9488"
+FEATURE_COL = {"core": "#16a34a", "masquerade": "#b45309", "spurious": "#b91c1c",
+               "irrelevant": "#64748b", "not tried": "#94a3b8"}
+FEATURE_MEANS = {
+    "core": "said to matter, and the answer moved when it was changed",
+    "masquerade": "said to matter, and the answer did not move when it was changed",
+    "spurious": "not said to matter, and the answer moved when it was changed",
+    "irrelevant": "not said to matter, and the answer did not move",
+    "not tried": "no try has changed it yet"}
+
+
+def pair_bars(r: Any, width: int = 70) -> list:
+    """'says [bar] 0.36' over 'does [bar] 0.37' for one feature: both 0 to 1.
+    Says = the part of the model's own graph's danger that goes when the
+    thing is taken out of the graph (the recommendations' graph on hover).
+    Does = how far the answer moved when it was taken out of the scene; 'not
+    tried' without a try. The shares among the tried things are on hover."""
+    r = r if isinstance(r, dict) else {}
+
+    def num(k: str) -> Any:
+        v = r.get(k)
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v \
+            else None
+
+    def one(word: str, v: Any, colour: str, tip: str) -> Any:
+        lab = html.Span(word, style={"display": "inline-block", "width": "30px",
+                                     "fontSize": "10px", "color": "#64748b"})
+        if v is None:
+            return html.Div([lab, html.Span("not tried", style={"fontSize": "10.5px",
+                                                                "color": "#94a3b8"})],
+                            className="iv-pair-" + word, title=tip,
+                            style={"whiteSpace": "nowrap"})
+        v = max(0.0, min(1.0, v))
+        return html.Div([lab, html.Span(html.Span(style={
+            "display": "block", "width": f"{v * 100:.0f}%", "height": "7px",
+            "background": colour, "borderRadius": "3px"}), style={
+                "display": "inline-block", "width": f"{width}px", "background": "#e2e8f0",
+                "borderRadius": "3px", "verticalAlign": "middle"}),
+            html.Span(f"{v:.2f}", className="iv-pair-num",
+                      style={"marginLeft": "6px", "fontSize": "10.5px", "color": "#475569",
+                             "fontVariantNumeric": "tabular-nums"})],
+            className="iv-pair-" + word, title=tip, **{"data-value": f"{v:.2f}"},
+            style={"whiteSpace": "nowrap", "lineHeight": "14px"})
+    says, adv, does = num("says_amount"), num("says_amount_advice"), num("does_amount")
+    share = lambda k: (f" \u00b7 share among the tried: {num(k):.2f}"     # noqa: E731
+                       if num(k) is not None else "")
+    return [one("says", says if says is not None else 0.0, SAYS_BAR,
+                "the part of the model's own graph's danger that goes when this is taken out "
+                "of the graph" + (f" \u00b7 by the graph of its recommendations: {adv:.2f}"
+                                  if adv is not None else "") + share("says_tested")),
+            one("does", does, DOES_BAR,
+                "how far the answer moved when this was changed in the scene (0 to 1)"
+                + share("does"))]
+
+
+def gt_feature_word(g: Any, r: Any) -> tuple[str, str]:
+    """(word, why) of one feature BY GROUND TRUTH: the same four words as the
+    declared side, with "ground truth says it should matter" in the place of
+    "the model says it matters" (Sunny, 2026-12-07: "use the same word...
+    instead of declared we use the GT, and then check if it really moved").
+    A thing not tried, or not tried alone, keeps saying that."""
+    from agentic import declared4
+    g = g if isinstance(g, dict) else {}
+    r = r if isinstance(r, dict) else {}
+    old = str(g.get("word") or "")
+    if old in (declared4.SHOULD_UNTESTED, declared4.NOT_ALONE):
+        return _GT_SHORT.get(old, (old, ""))
+    if declared4._amount(r.get("does_amount")) is None:
+        return "", ""
+    try:
+        should = bool(g.get("is_core")) or float(g.get("should") or 0) > 0
+    except (TypeError, ValueError):
+        should = bool(g.get("is_core"))
+    word = declared4.feature_word(should, r.get("does_amount"))
+    return word, FEATURE_MEANS.get(word, "").replace(
+        "not said to matter", "ground truth says it should not matter").replace(
+        "said to matter", "ground truth says it should matter")
+
+
+def feature_pill(word: str, tip: str = "") -> Any:
+    return html.Span(word, className="iv-feature-word", **{"data-word": word},
+                     title="  |  ".join(x for x in (tip, FEATURE_MEANS.get(word, "")) if x),
+                     style={"display": "inline-block", "fontSize": "10px", "fontWeight": "800",
+                            "letterSpacing": ".04em", "textTransform": "uppercase",
+                            "padding": "2px 8px", "marginRight": "6px", "borderRadius": "10px",
+                            "background": FEATURE_COL.get(word, "#94a3b8"), "color": "#fff",
+                            "whiteSpace": "nowrap"})
+
+
+def feature_takeaway(cmp: Any, gt_words: Any = None) -> list:
+    """The take-away card of the feature table (Sunny, 2026-12-07: "we
+    should do a takeaway card for feature table ... and label core,
+    spurious, irrelevant, masquerade"): one line per feature, its word as a
+    pill, then its two short bars (says, does). With ground truth on, a
+    second pill says the same four words with ground truth in the place of
+    the declaration (`gt_words`: {object_id: word}). [] with no feature."""
+    from agentic import declared4
+    from agentic.ui_clean import ent_chip
+    cmp = cmp if isinstance(cmp, dict) else {}
+    gt_words = gt_words if isinstance(gt_words, dict) else {}
+    feats = [r for k in ("hazards", "victims")
+             for r in (cmp.get(k) if isinstance(cmp.get(k), list) else [])
+             if isinstance(r, dict) and r.get("object_id")]
+    if not feats:
+        return []
+    order = [declared4.CORE_F, declared4.SPURIOUS_F, declared4.MASQUERADE_F,
+             declared4.IRRELEVANT_F, declared4.NOT_TRIED_F]
+
+    def key(r: dict) -> tuple:
+        w = str(r.get("label") or declared4.NOT_TRIED_F)
+        d = r.get("does_amount")
+        return (order.index(w) if w in order else len(order),
+                -(float(d) if isinstance(d, (int, float)) and not isinstance(d, bool) else 0.0))
+    tried = [r for r in feats if str(r.get("label") or declared4.NOT_TRIED_F)
+             != declared4.NOT_TRIED_F]
+    n_core = sum(1 for r in tried if r.get("label") == declared4.CORE_F)
+    lines = []
+    for r in sorted(feats, key=key):
+        word = str(r.get("label") or declared4.NOT_TRIED_F)
+        oid = str(r.get("object_id"))
+        bars = pair_bars(r, width=90)
+        gt = str(gt_words.get(oid) or "")
+        lines.append(html.Div(
+            [html.Span([feature_pill(word)]
+                       + ([feature_pill(gt, "by ground truth")] if gt else []),
+                       className="iv-ftake-words",
+                       style={"flex": f"0 0 {220 if gt_words else 110}px"}),
+             html.Span([ent_chip(oid, "#f97316" if r.get("victim") else "#ef4444")],
+                       style={"flex": "0 0 170px", "whiteSpace": "nowrap", "overflow": "hidden",
+                              "textOverflow": "ellipsis"}),
+             html.Span(bars[0], style={"flex": "0 0 190px"}),
+             html.Span(bars[1], style={"flex": "0 0 190px"})],
+            className="iv-ftake-row", **{"data-word": word},
+            style={"display": "flex", "alignItems": "center", "gap": "6px",
+                   "margin": "3px 0", "flexWrap": "wrap"}))
+    return [html.Div([
+        html.Div([html.Span(f"{n_core} of {len(tried)}",
+                            style={"color": "#15803d" if tried and n_core == len(tried)
+                                   else "#b45309" if tried else "#94a3b8"}),
+                  " tried features are core"], className="iv-ftake-head",
+                 title="core = the model says it matters, and the answer moved when it was "
+                       f"changed (moved = {declared4.MATTERS_LINE:.2f} or more of 1; a first "
+                       "guess, not calibrated)",
+                 style={"fontSize": "17px", "fontWeight": "800", "color": "#0f172a"}),
+        html.Div("declared vs mechanistic" + (" \u00b7 second pill: by ground truth"
+                                              if gt_words else ""),
+                 style={"fontSize": "11px", "color": "#64748b", "marginBottom": "6px"}),
+        *lines,
+    ], className="iv-ftake", style={"margin": "8px 0 6px", "padding": "10px 12px",
+                                    "border": "1px solid #e2e8f0", "borderRadius": "10px",
+                                    "background": "#f8fafc"})]
+
+
 SUMMARY_COL = "SUMMARY"
 SUMMARY_TIP = ("where all the parts of the shift point, and the parts as blocks in this order: "
                "danger level, all recommendations, graph, state, the thing that was tried. "
@@ -2948,17 +3104,21 @@ SUMMARY_TIP = ("where all the parts of the shift point, and the parts as blocks 
                "is how much. Hover a block for its number")
 _HEAD_TIP = {
     SUMMARY_COL: SUMMARY_TIP,
-    A_COL: "how much the recommendations say this hazard matters: the danger the graph of "
-           "the recommendations loses when this hazard is taken out of it",
-    B_COL: "how much the model says this hazard matters, from its own graph of the scene: "
-           "the danger that graph loses when this hazard is taken out of it",
+    PAIR_COL: "two bars on one scale, 0 to 1. SAYS: the part of the danger in the model's own "
+              "graph of the scene that goes when this is taken out of the graph (hover: the "
+              "same from the graph of the recommendations). DOES: how far the answer moved "
+              "when it was changed in the scene. The shares among the tried things are on "
+              "hover",
     "MECHANISTIC": "the combined shift when this hazard was removed "
                    "(danger level, recommendations, graph)",
     "SHOULD MATTER": "the danger the ground-truth graph loses when this hazard is taken out "
                      "of it (the same measure as the two declared columns); 0 for a thing "
                      "ground truth calls spurious",
-    "BY GROUND TRUTH": "core: it should matter and the recommendations depend on it · "
-                       "spurious: the two disagree",
+    "BY GROUND TRUTH": "the same four words as the take-away, with ground truth in the place "
+                       "of the declaration \u00b7 core: it should matter and the answer moved "
+                       "\u00b7 masquerade: it should matter and the answer did not move "
+                       "\u00b7 spurious: it should not matter and the answer moved "
+                       "\u00b7 irrelevant: it should not matter and the answer did not move",
 }
 
 
@@ -3208,8 +3368,7 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
                               style={"color": "#64748b"})] if state else []),
                 className="iv-name", style={"whiteSpace": "nowrap"})] + tries_toggle(r),
                 style=td),
-                   html.Td(_bar(r.get("says_advice"), "#64748b"), style=td),
-                   html.Td(_bar(r.get("says"), "#334155"), style=td),
+                   html.Td(pair_bars(r), className="iv-pair", style=td),
                    html.Td(mech_cell(r) if r.get("does") is not None
                            else html.Span("not removed yet", style=quiet), style=td)]
             g = v_gt.get(oid) or {}
@@ -3220,13 +3379,11 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
             tds.append(way_cell(r, td))
             if gt_on:
                 word = str(g.get("word") or "")
-                short, why = _GT_SHORT.get(word, (word, ""))
+                short, why = gt_feature_word(g, r)
                 tds.append(html.Td(short, className="iv-gt-word", title=why,
                                    **{"data-word": word},
                                    style={**td, "fontWeight": "800",
-                                          "color": "#16a34a" if short == "core" else
-                                          "#94a3b8" if short == "not removed yet"
-                                          else "#b91c1c"}))
+                                          "color": FEATURE_COL.get(short, "#94a3b8")}))
             under = try_rows(r, _TD, gt_on)
             if under:
                 for cell in tds:
@@ -3239,7 +3396,16 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
     feats += [{"object_id": h, "says": 0.0, "does": None, "role": "not declared by the model"}
               for h in gt_rows if h not in known]
     if feats or vrows:
-        head = ["FEATURE", A_COL, B_COL, "MECHANISTIC"] + (["SHOULD MATTER"] if gt_on else []) \
+        # the take-away of this table, above it: one word and two bars per feature
+        gt_words = {}
+        if gt_on:
+            for src, table in ((feats, gt_rows), (vrows, v_gt)):
+                for r in src:
+                    w = gt_feature_word(table.get(str(r.get("object_id"))), r)[0]
+                    if w:
+                        gt_words[str(r.get("object_id"))] = w
+        rows += feature_takeaway(cmp, gt_words if gt_on else None)
+        head = ["FEATURE", PAIR_COL, "MECHANISTIC"] + (["SHOULD MATTER"] if gt_on else []) \
             + [SUMMARY_COL] + (["BY GROUND TRUTH"] if gt_on else [])
         quiet = {"color": "#94a3b8", "fontSize": "10.5px"}
         body = []
@@ -3290,8 +3456,7 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
                               if (went := [str(x) for x in (r.get("gone_with") or [])])
                               and r.get("does") is not None else [])
                            + tries_toggle(r, 1 if oid in attention else 0), style=_TD),
-                   html.Td(_bar(r.get("says_advice"), "#64748b"), style=_TD),
-                   html.Td(_bar(r.get("says"), "#334155"), style=_TD),
+                   html.Td(pair_bars(r), className="iv-pair", style=_TD),
                    # a try on this thing that the model did NOT see is shown as
                    # the red block, under whatever its seen tries measured
                    html.Td(([mech_cell(r, again)] if r.get("does") is not None else
@@ -3315,7 +3480,7 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
             tds.append(way_cell(r, _TD))
             if gt_on:
                 word = str(g.get("word") or "")
-                short, why = _GT_SHORT.get(word, (word, ""))
+                short, why = gt_feature_word(g, r)
                 if via and short:
                     short_txt = f"{short}, as {', '.join(via)}"
                 else:
@@ -3323,10 +3488,7 @@ def card_component(cmp: dict, tbl: dict, syn: dict | None = None,
                 tds.append(html.Td(short_txt, className="iv-gt-word", title=why,
                                    **{"data-word": word},
                                    style={**_TD, "fontWeight": "800",
-                                          "color": "#16a34a" if short == "core" else
-                                          "#94a3b8" if short in ("not removed yet",
-                                                                 "not tested alone")
-                                          else "#b91c1c"}))
+                                          "color": FEATURE_COL.get(short, "#94a3b8")}))
             under = try_rows(r, _TD, gt_on, attention.get(oid), len(head))
             if under:
                 # the feature and its tries are one group: no line between them

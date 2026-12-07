@@ -116,6 +116,70 @@ def against_ground_truth(cmp: dict, should: dict[str, float], core: Any,
 
 GRAPH_B, GRAPH_A = "graph_b", "causal_graph"     # its own graph / the graph of its recommendations
 
+# ── SAYS and DOES as the same kind of number, and one word per feature ───────
+# (Sunny, 2026-12-07: "says is the importances from declaration, mechanistic
+# is the shift score and shares ... how do we make them consistent?").
+# Both sides answer "how much goes when this thing goes", 0 to 1:
+#   says amount = the part of the graph's danger that goes when it is taken
+#                 out of the graph
+#   does amount = how far the answer moved when it was taken out of the scene
+# The SHARES (among the things tried) rank them; the AMOUNTS say whether a
+# thing matters at all, and the word is read off the amounts:
+#                        it moved the answer     it did not
+#   said to matter       core                    masquerade
+#   not said to matter   spurious                irrelevant
+# "Said" is the model's declaration, or ground truth when that is asked for:
+# the same four words either way.
+CORE_F, MASQUERADE_F, SPURIOUS_F, IRRELEVANT_F = "core", "masquerade", "spurious", "irrelevant"
+NOT_TRIED_F = "not tried"
+MATTERS_LINE = 0.30        # a prior, not calibrated: an answer that moved this far "moved"
+
+
+def _amount(v: Any) -> Any:
+    """A number as an amount 0..1 (its size, no sign); None for anything else."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool) or v != v:
+        return None
+    return round(max(0.0, min(1.0, abs(float(v)))), 3)
+
+
+def feature_word(said: Any, does_amount: Any) -> str:
+    """One of the four words for a thing that was tried; "not tried" when it
+    has no amount on the mechanistic side."""
+    d = _amount(does_amount)
+    if d is None:
+        return NOT_TRIED_F
+    moved = d >= MATTERS_LINE
+    return (CORE_F if moved else MASQUERADE_F) if said else (
+        SPURIOUS_F if moved else IRRELEVANT_F)
+
+
+def total_danger(result: Any, graph: str = GRAPH_B) -> float:
+    """All the danger one of the model's graphs holds (the number a hazard's
+    weight is a part of). 0.0 for a graph that cannot be read."""
+    try:
+        result = iv4.clean_result(result)
+        labels = {str(o.get("object_id") or ""): str(o.get("label") or "")
+                  for o in result["detected_objects"]}
+        links = chain4.links_of(result)
+        edges = chain4._edges(result.get(graph))
+        try:
+            weights = iv4._frozen()._EFFECT_THREAT
+        except Exception:
+            weights = {}
+        return float(_danger(edges, links, labels, weights,
+                             fields=chain4.fields_of(result.get(graph))))
+    except Exception:
+        return 0.0
+
+
+def says_amount(weight: Any, total: Any) -> float:
+    """A declared weight as a part of the graph's whole danger, 0..1."""
+    try:
+        w, t = float(weight), float(total)
+    except (TypeError, ValueError):
+        return 0.0
+    return round(max(0.0, min(1.0, w / t)), 3) if t > 0 and w == w else 0.0
+
 
 def _danger(edges: list, links: dict, labels: dict, weights: dict, without: str = "",
             fields: Any = None) -> float:
@@ -855,6 +919,7 @@ def compare(before: Any, tries: list[tuple[dict, dict]]) -> dict:
     says_t = {h: _us[unit_of(h)] for h in tested}
     does = {h: _ud[unit_of(h)] for h in tested}
     stated, drives = _high(says_all), _high(does)
+    tot_b, tot_a = total_danger(before, GRAPH_B), total_danger(before, GRAPH_A)
     for h in sorted(every, key=lambda x: (-says_all.get(x, 0.0), x)):
         if h not in mech:
             reading = role = UNTESTED
@@ -871,8 +936,16 @@ def compare(before: Any, tries: list[tuple[dict, dict]]) -> dict:
                         DRIVES_MORE if gap < -APART else DRIVES_STATED)
             else:
                 role = STATED_ONLY if h in stated else MINOR
+        s_amt = says_amount(dec.get(h, 0.0), tot_b)
+        s_adv = says_amount(dec_a.get(h, 0.0), tot_a)
+        d_amt = _amount(mech.get(h)) if h in mech else None
         rows.append({"object_id": h, "says": round(says_all.get(h, 0.0), 3),
                      "says_advice": round(says_adv.get(h, 0.0), 3),
+                     # the two sides as the same kind of number, and its word
+                     "says_amount": s_amt, "says_amount_advice": s_adv,
+                     "does_amount": d_amt,
+                     "declared": s_amt > 0 or s_adv > 0,
+                     "label": feature_word(s_amt > 0 or s_adv > 0, d_amt),
                      "role": role, "stated": h in stated,
                      "drives": h in drives and mech.get(h, 0) > 0,
                      "says_tested": round(says_t.get(h, 0.0), 3) if h in mech else None,
@@ -956,6 +1029,12 @@ def compare(before: Any, tries: list[tuple[dict, dict]]) -> dict:
     victims = [{"object_id": h, "state": states.get(h, ""), "victim": True,
                 "says": round(v_says.get(h, 0.0), 3),
                 "says_advice": round(v_adv.get(h, 0.0), 3),
+                "says_amount": says_amount(v_b.get(h, 0.0), tot_b),
+                "says_amount_advice": says_amount(v_a.get(h, 0.0), tot_a),
+                "does_amount": _amount(v_mech.get(h)) if h in v_mech else None,
+                "declared": v_b.get(h, 0.0) > 0 or v_a.get(h, 0.0) > 0,
+                "label": feature_word(v_b.get(h, 0.0) > 0 or v_a.get(h, 0.0) > 0,
+                                      v_mech.get(h) if h in v_mech else None),
                 "does": round(v_does.get(h, 0.0), 3) if h in v_mech else None,
                 "shift": v_mech.get(h), "parts": v_best[h]["parts"] if h in v_best else [],
                 "way": v_best[h].get("way") if h in v_best else None,

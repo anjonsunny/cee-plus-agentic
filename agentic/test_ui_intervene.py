@@ -699,8 +699,12 @@ def test_ground_truth_shows_only_when_the_switch_is_on(gt):
                  "ground truth: verified · push_09.jpg"):
         assert word in text, word
     heads = {h.children: h.title for h in _by_class(on, "iv-features")[0].children[0].children.children}
-    assert "core: it should matter and the recommendations depend on it" in heads["BY GROUND TRUTH"]
-    assert "spurious: the two disagree" in heads["BY GROUND TRUTH"]
+    # the same four words as by declaration, with ground truth in its place (2026-12-07)
+    for said in ("core: it should matter and the answer moved",
+                 "masquerade: it should matter and the answer did not move",
+                 "spurious: it should not matter and the answer moved",
+                 "irrelevant: it should not matter and the answer did not move"):
+        assert said in heads["BY GROUND TRUTH"], said
     assert len(_by_class(on, "iv-gt-line")) == 1
     words = {_flat(r).split()[0]: _flat(_by_class(r, "iv-gt-word"))
              for r in _by_class(on, "iv-feature")}
@@ -1270,18 +1274,24 @@ def test_the_card_has_two_halves_recommendations_and_features(tmp_path):
     assert "Agreeing with itself is not the same as being right" in tiles[1].title
     # two declarations and the shift, side by side
     # (short heads, 2026-11-30: the long ones made the two columns wide; the meaning is on hover)
-    assert "FEATURE DECLARED \u00b7 RECS DECLARED \u00b7 GRAPH MECHANISTIC SUMMARY" in text
+    # SAYS and DOES as two bars on one scale, in one column (2026-12-07; it was two
+    # DECLARED columns of shares beside a mechanistic share: not the same kind of number)
+    assert "FEATURE SAYS \u00b7 DOES MECHANISTIC SUMMARY" in text
     assert _by_class(card, "iv-bar-num")                 # every bar carries its number
     heads = {h.children: h.title for h in _by_class(card, "iv-features")[0].children[0].children.children}
-    assert "from its own graph of the scene" in heads["DECLARED \u00b7 GRAPH"]
-    assert "the graph of the recommendations" in heads["DECLARED \u00b7 RECS"]
+    assert "own graph of the scene" in heads["SAYS \u00b7 DOES"]
+    assert "the graph of the recommendations" in heads["SAYS \u00b7 DOES"]
+    assert "how far the answer moved" in heads["SAYS \u00b7 DOES"]
     assert "danger level, recommendations, graph" in heads["MECHANISTIC"]
     assert text.endswith("one ask per try")
-    assert len(text) < 760                               # the explanations are on hover
+    assert len(text) < 1000                              # the explanations are on hover
     import re
-    for verdict_word in ("ground truth", "spurious", "SHOULD"):
-        assert verdict_word not in text, verdict_word    # no verdict words without the switch
-    assert not re.search(r"\bcore\b", text)
+    for verdict_word in ("ground truth", "SHOULD"):
+        assert verdict_word not in text, verdict_word    # nothing of ground truth without the switch
+    # "core" and "spurious" are words of the DECLARED side since 2026-12-07 (the feature
+    # take-away); the ground-truth cells are what must not be there
+    assert not _by_class(card, "iv-gt-word")
+    assert re.search(r"\bcore\b", text)
     # the proof is in folds, said once; the first is open while there is one try
     folds = _by_class(comp, "iv-evidence")
     assert [_flat(f.children[0]) for f in folds] == [
@@ -1413,9 +1423,12 @@ def test_the_card_shows_each_feature_declared_beside_mechanistic():
     assert "not removed yet" in _flat(by["tanker_1"])    # declared bars, no mechanistic bar
     assert _flat(_by_class(by["tanker_1"], "iv-role")) == ""
     assert "what ALL the parts of the shift say together" in _by_class(by["spill_1"], "iv-role")[0].title
-    # two declared bars and one mechanistic bar, each with its number
-    assert len(_by_class(by["fire_1"], "iv-bar-num")) == 3
-    assert len(_by_class(by["tanker_1"], "iv-bar-num")) == 2
+    # the pair (says, does) and the mechanistic bar, each with its number; a thing
+    # not tried has a says bar only, and "not tried" where its does bar would be
+    assert len(_by_class(by["fire_1"], "iv-pair-num")) == 2
+    assert len(_by_class(by["fire_1"], "iv-bar-num")) == 1
+    assert len(_by_class(by["tanker_1"], "iv-pair-num")) == 1
+    assert _flat(_by_class(by["tanker_1"], "iv-pair-does")) == "does not tried"
     text = _flat(card)
     assert "recommendations grounded 1 of 1 · 1 not tested" in text
     assert "declared vs mechanistic" in text
@@ -1428,10 +1441,18 @@ def test_the_card_shows_each_feature_declared_beside_mechanistic():
     by = {_flat(r).split()[0]: _flat(_by_class(r, "iv-gt-word"))
           for r in _by_class(card, "iv-feature")}
     assert by["fire_1"] == "core"
-    assert by["spill_1"] == "spurious"                   # short; the reason is on hover
+    # ground truth says the spill should matter and the answer did not move: MASQUERADE,
+    # the same word a declared thing gets when it does not move (it read "spurious"
+    # until 2026-12-07, when the four words became one table for both sources)
+    assert by["spill_1"] == "masquerade"
     (cell,) = [c for r in _by_class(card, "iv-feature") if _flat(r).startswith("spill_1")
                for c in _by_class(r, "iv-gt-word")]
-    assert cell.title == "it should matter, but the recommendations do not depend on it"
+    assert cell.title == ("ground truth says it should matter, and the answer did not move "
+                          "when it was changed")
+    # the take-away of the feature table: a second pill per feature, by ground truth
+    assert len(_by_class(card, "iv-ftake")) == 1
+    (spill_row,) = [x for x in _by_class(card, "iv-ftake-row") if "spill_1" in _flat(x)]
+    assert [_flat(p) for p in _by_class(spill_row, "iv-feature-word")][1] == "masquerade"
     assert by["tanker_1"] == "" and by["brush_1"] == ""
     tanker = next(r for r in _by_class(card, "iv-feature") if _flat(r).startswith("tanker_1"))
     assert "not in ground truth" in _flat(tanker)         # said, not an empty bar
@@ -1607,7 +1628,8 @@ def test_the_feature_row_says_one_phrase_coloured_by_the_direction_of_the_shift(
     assert _flat(brush) == "unchanged"
     assert _flat(_by_class(rows["tanker_1"], "iv-role")) == ""            # not removed yet
     assert _by_class(card, "iv-part") == []                             # no separate parts
-    assert len(_by_class(rows["fire_1"], "iv-bar-num")) == 3            # two declared + combined
+    assert len(_by_class(rows["fire_1"], "iv-bar-num")) == 1            # the combined shift
+    assert len(_by_class(rows["fire_1"], "iv-pair-num")) == 2           # says and does
     # the parts stay in the data for later use
     by = {r["object_id"]: r for r in c["hazards"]}
     assert [p["name"] for p in by["fire_1"]["parts"]] == ["level", "recommendations", "graph"]
