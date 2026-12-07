@@ -2676,7 +2676,8 @@ def test_the_takeaway_is_one_row_per_recommendation_with_what_each_tried_feature
     assert [(r["rank"], r["word"]) for r in t["rows"]] == [
         (1, "non-grounded"), (2, "super grounded"), (3, "grounded"), (4, "not tried"),
         (5, "minimally grounded")]
-    assert [r["also"] for r in t["rows"]] == [[], [], ["spurious"], [], []]
+    # the unrelated word shows whenever an unrelated try exists: the good one too
+    assert [r["also"] for r in t["rows"]] == [[], [], ["spurious"], [], ["non-spurious"]]
     assert [(p["index"], p["target"], p["word"]) for p in t["rows"][2]["pills"]] == [
         (1, "fire_1", "grounded"), (2, "tanker_1", "masquerade"), (3, "person_1", "spurious")]
     assert t["stray"] == [{"index": 3, "target": "person_1", "ranks": [3]}]
@@ -2696,7 +2697,7 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
         "#2 super grounded tanker_1 1.00 person_1 0.50",
         "#3 grounded spurious fire_1 1.00 tanker_1 0.00 + person_1 0.45",
         "#4 not tried nothing it declares was tried yet",
-        "#5 minimally grounded fire_1 \u2192 smoke_1 0.00"]
+        "#5 minimally grounded non-spurious fire_1 \u2192 smoke_1 0.00"]
     # each feature pill is also a bar: filled as far as the recommendation moved in that try
     bar = _by_class(recs[2], "iv-take-pill")[2]
     assert bar.to_plotly_json()["props"]["data-value"] == "0.45"
@@ -2711,7 +2712,12 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
     # for a thing it does not declare
     assert [[_flat(v) for v in _by_class(x, "iv-take-verdict")] for x in recs] == [
         ["non-grounded"], ["super grounded"], ["grounded", "spurious"], ["not tried"],
-        ["minimally grounded"]]
+        ["minimally grounded", "non-spurious"]]
+    # tested against an unrelated thing: red when it moved, grey when it held;
+    # no second pill = no unrelated try yet
+    held, moved = _by_class(recs[4], "iv-take-verdict")[1], _by_class(recs[2], "iv-take-verdict")[1]
+    assert held.style["background"] == ui_iv.HELD_COL
+    assert moved.style["background"] == ui_iv.CAUSAL_COL["spurious"][1]
     # hover: the row's own phrase
     assert _by_class(recs[0], "iv-take-verdict")[0].title.startswith(
         "action: non-grounded \u00b7 urgency: non-grounded")

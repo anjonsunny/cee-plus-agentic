@@ -3662,12 +3662,15 @@ def _take_pill(text: str, word: str, tip: str = "", cls: str = "iv-take-pill",
 VERDICT_COL = {3: "#166534", 2: "#16a34a", 1: "#65a30d", 0: "#b91c1c"}
 VERDICT_TIP = ("the recommendation's own row in the table below, word for word: over the "
                "tries about it, how often its action and its urgency moved the right way")
-STRAY_TIP = ("the same row: it also moved in tries unrelated to it")
+STRAY_TIP = ("the same row, over the tries UNRELATED to it: spurious = it moved anyway, "
+             "non-spurious = it held. No such pill = no unrelated try yet")
+HELD_COL = "#64748b"                       # tested against an unrelated thing, and it held
 
 
 def _verdict_pill(word: str, tip: str = "", stray: bool = False) -> Any:
     from agentic import grounding4
-    colour = CAUSAL_COL["spurious"][1] if stray else VERDICT_COL.get(grounding4.level_rank(word), "#94a3b8")
+    colour = (HELD_COL if grounding4.level_rank(word) == 0 else CAUSAL_COL["spurious"][1]) \
+        if stray else VERDICT_COL.get(grounding4.level_rank(word), "#94a3b8")
     return html.Span(word, className="iv-take-verdict", **{"data-word": word},
                      title="  |  ".join(x for x in (tip, STRAY_TIP if stray else VERDICT_TIP)
                                         if x),

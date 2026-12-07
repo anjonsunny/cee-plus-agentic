@@ -1638,8 +1638,9 @@ def takeaway(g: Any) -> dict:
     with, the advice stands under another hazard), spurious (not declared,
     moved it). THE ROW'S WORD IS THE REC TABLE'S: the higher of the row
     summary's action and urgency levels ("grounded", "super grounded",
-    "non-grounded", ...), "also" the row's unrelated word when it is
-    spurious, and "grounded" the same ranks the table counts. "not tried"
+    "non-grounded", ...), "also" the row's unrelated word whenever an
+    unrelated try exists ("spurious" or "non-spurious"; [] with none), and
+    "grounded" the same ranks the table counts. "not tried"
     when no try was about it. Empty for anything that cannot be read."""
     g = g if isinstance(g, dict) else {}
     lines = [x for x in (g.get("lines") if isinstance(g.get("lines"), list) else [])
@@ -1665,8 +1666,11 @@ def takeaway(g: Any) -> dict:
             grounded.append(x.get("rank"))
         rows.append({"rank": x.get("rank"), "action": str(x.get("action") or ""),
                      "word": word, "phrase": str(x.get("phrase") or ""),
-                     # it ALSO moved in tries unrelated to it: the row's own word
-                     "also": [stray] if level_rank(stray) >= 1 else [],
+                     # the row's own word over the tries UNRELATED to it, whenever
+                     # there was one: "spurious" (it moved anyway) or
+                     # "non-spurious" (it held). Hiding the good word made "passed
+                     # the test" look like "never tested" (Sunny, 2026-12-07)
+                     "also": [stray] if level_rank(stray) >= 0 else [],
                      "pills": sorted(pills, key=order)})
     stray = []
     for f in (g.get("features") if isinstance(g.get("features"), list) else []):
