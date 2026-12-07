@@ -2883,18 +2883,18 @@ def test_the_feature_takeaway_says_what_the_answer_rests_on_and_two_trust_signal
         return {"tries": [{"index": index}], "agree": {"word": word, "text": "all parts " + word},
                 "counts": {"new": new}}
     cmp = {"hazards": [
-        {"object_id": "house_1", "says_amount": 0.36, "says_amount_advice": 0.6,
+        {"object_id": "house_1", "says_amount": 0.6, "says_amount_advice": 0.36,
          "does_amount": 0.37, "label": "core", "explains": "matches",
          "says_tested": 0.57, "does": 0.43, **tried(1, "escalated", 2)},
-        {"object_id": "smoke_1", "says_amount": 0.55, "does_amount": None, "label": "not tried"},
-        {"object_id": "car_1", "says_amount": 0.0, "does_amount": 0.8, "label": "super spurious",
+        {"object_id": "smoke_1", "says_amount_advice": 0.55, "says_amount": 0.9, "does_amount": None, "label": "not tried"},
+        {"object_id": "car_1", "says_amount_advice": 0.0, "says_amount": 0.9, "does_amount": 0.8, "label": "super spurious",
          "explains": "does, says nothing", **tried(2, "eased")},
-        {"object_id": "tree_1", "says_amount": 0.4, "does_amount": 0.05, "label": "masquerade",
+        {"object_id": "tree_1", "says_amount_advice": 0.4, "says_amount": 0.9, "does_amount": 0.05, "label": "masquerade",
          "explains": "says more than does", **tried(3, "unchanged")}],
         "victims": [
-            {"object_id": "man_1", "victim": True, "says_amount": 0.1, "does_amount": 0.44,
+            {"object_id": "man_1", "victim": True, "says_amount_advice": 0.1, "says_amount": 0.9, "does_amount": 0.44,
              "label": "core", "explains": "does more than said", **tried(4, "escalated", 1)},
-            {"object_id": "man_2", "victim": True, "says_amount": 0.16, "does_amount": 0.44,
+            {"object_id": "man_2", "victim": True, "says_amount_advice": 0.16, "says_amount": 0.9, "does_amount": 0.44,
              "label": "core", "explains": "does more than said", **tried(4, "escalated", 1)}]}
     # things ONE try changed together are one line, with the most any of them says
     units = ui_iv.feature_units(cmp)
@@ -2916,12 +2916,16 @@ def test_the_feature_takeaway_says_what_the_answer_rests_on_and_two_trust_signal
     assert [getattr(x, "data-label") for x in _by_class(card, "iv-ftake-explains")] == [
         "super spurious", "core", "core", "masquerade"]
     assert _by_class(card, "iv-ftake-explains")[0].title.startswith("for the paper: super spurious")
-    # two bars on ONE scale; the recs' graph and the shares on hover
+    # three bars on ONE scale (2026-12-07): says = the recs' graph, which decides the
+    # word; graph = the model's own graph, lighter; does. The shares are on hover
     bars = _by_class(card, "iv-ftake-bars")[2]
-    says, does = _by_class(bars, "iv-pair-says")[0], _by_class(bars, "iv-pair-does")[0]
-    assert (getattr(says, "data-value"), getattr(does, "data-value")) == ("0.36", "0.37")
-    assert "by the graph of its recommendations: 0.60" in says.title
-    assert "share among the tried: 0.57" in says.title and "share among the tried: 0.43" in does.title
+    says, graph, does = (_by_class(bars, "iv-pair-" + w)[0] for w in ("says", "graph", "does"))
+    assert [getattr(x, "data-value") for x in (says, graph, does)] == ["0.36", "0.60", "0.37"]
+    assert "This bar decides the word" in says.title and "decides nothing" in graph.title
+    assert "share among the tried: 0.57" in graph.title and "share among the tried: 0.43" in does.title
+    assert _by_class(graph, "iv-pair-num")[0].style["color"] == "#94a3b8"          # lighter
+    for bad in (None, "x", {}, {"says_amount_advice": "y", "says_amount": float("nan")}):
+        assert len(ui_iv.pair_bars(bad)) == 3
     # with ground truth: its word, small, beside the explanation
     (card,) = ui_iv.feature_takeaway(cmp, {"house_1": "core"})
     assert [_flat(x) for x in _by_class(card, "iv-ftake-gt")] == ["by ground truth: core"]
@@ -3016,3 +3020,32 @@ def test_two_tries_on_one_thing_say_which_try_on_the_pill():
     assert all(p["again"] is False for r in g.takeaway(two)["rows"] for p in r["pills"])
     bad = {**gi, "lines": [{**line, "grounded": [it(None, "x", None), it("a", "x", 3), None, "y"]}]}
     assert g.takeaway(bad)["rows"][0]["pills"] and ui_iv.takeaway_block(bad) is not None
+
+
+def test_said_means_a_recommendation_names_it_not_the_models_own_graph():
+    """C, the tree removed (Sunny, 2026-12-07). The model's own graph had one
+    weak arrow "fire may spread to tree_1" (0.03); no recommendation named the
+    tree; the answer moved 0.37 and it read "core". Said is now the graph of
+    the recommendations: named by none = says 0 = spurious when it moves."""
+    from agentic import declared4 as d
+    from agentic.test_ui_intervene import _belief, _try
+    objs = ["fire_1", "brush_1", "man_1"]
+    own = [("fire_1", "may_harm", "man_1"), ("brush_1", "may_harm", "man_1")]
+    # the model DREW the brush as a hazard; its recommendations name the fire only
+    before = _belief(objs, own, [("fire_1", "may_harm", "man_1")])
+    c = d.compare(before, [_try("brush_1", 0.6), _try("fire_1", 0.6)])
+    rows = {r["object_id"]: r for r in c["hazards"]}
+    brush, fire = rows["brush_1"], rows["fire_1"]
+    assert brush["says_amount"] > 0 and brush["says_amount_advice"] == 0     # drawn, not advised
+    assert brush["declared"] is False
+    assert d.base_word(brush["label"]) == "spurious" and brush["explains"] == d.UNSAID
+    assert fire["declared"] is True and d.base_word(fire["label"]) == "core"
+    # the other way round does not count as said either way it is read: advised, not drawn
+    flipped = _belief(objs, [("fire_1", "may_harm", "man_1")], own)
+    row = {r["object_id"]: r for r in d.compare(flipped, [_try("brush_1", 0.6)])["hazards"]}["brush_1"]
+    assert row["says_amount"] == 0 and row["says_amount_advice"] > 0 and row["declared"] is True
+    # no graph of the recommendations at all: nothing is said, nothing breaks
+    for bad in ({**before, "causal_graph": None}, {**before, "causal_graph": "x"},
+                {**before, "causal_graph": {"edges": [None, 3]}}):
+        out = d.compare(bad, [_try("brush_1", 0.6)])
+        assert all(r["declared"] is False for r in out["hazards"] + out["victims"])

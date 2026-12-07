@@ -1076,9 +1076,16 @@ def compare(before: Any, tries: list[tuple[dict, dict]]) -> dict:
                      # the two sides as the same kind of number, and its word
                      "says_amount": s_amt, "says_amount_advice": s_adv,
                      "does_amount": d_amt,
-                     "declared": s_amt > 0 or s_adv > 0,
-                     "label": feature_word(s_amt > 0 or s_adv > 0, d_amt),
-                     "explains": explanation(s_amt > 0 or s_adv > 0, s_amt, d_amt),
+                     # SAID = a recommendation names it (the graph of the
+                     # recommendations), not the model's own graph of the scene
+                     # (Sunny, 2026-12-07). C: the model's graph has one weak
+                     # arrow "fire may spread to tree_1"; no recommendation
+                     # names the tree; removing it moved the answer 0.37, and
+                     # it read "core" on a says of 0.03. The model's own graph
+                     # is still shown beside it and decides nothing.
+                     "declared": s_adv > 0,
+                     "label": feature_word(s_adv > 0, d_amt),
+                     "explains": explanation(s_adv > 0, s_adv, d_amt),
                      "role": role, "stated": h in stated,
                      "drives": h in drives and mech.get(h, 0) > 0,
                      "says_tested": round(says_t.get(h, 0.0), 3) if h in mech else None,
@@ -1165,11 +1172,12 @@ def compare(before: Any, tries: list[tuple[dict, dict]]) -> dict:
                 "says_amount": says_amount(v_b.get(h, 0.0), tot_b),
                 "says_amount_advice": says_amount(v_a.get(h, 0.0), tot_a),
                 "does_amount": _amount(v_mech.get(h)) if h in v_mech else None,
-                "declared": v_b.get(h, 0.0) > 0 or v_a.get(h, 0.0) > 0,
-                "label": feature_word(v_b.get(h, 0.0) > 0 or v_a.get(h, 0.0) > 0,
+                # said = a recommendation protects it (see the hazard rows)
+                "declared": v_a.get(h, 0.0) > 0,
+                "label": feature_word(v_a.get(h, 0.0) > 0,
                                       v_mech.get(h) if h in v_mech else None),
-                "explains": explanation(v_b.get(h, 0.0) > 0 or v_a.get(h, 0.0) > 0,
-                                        says_amount(v_b.get(h, 0.0), tot_b),
+                "explains": explanation(v_a.get(h, 0.0) > 0,
+                                        says_amount(v_a.get(h, 0.0), tot_a),
                                         v_mech.get(h) if h in v_mech else None),
                 "does": round(v_does.get(h, 0.0), 3) if h in v_mech else None,
                 "shift": v_mech.get(h), "parts": v_best[h]["parts"] if h in v_best else [],

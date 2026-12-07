@@ -2962,6 +2962,7 @@ ONE_TRY_TIP = ("one try took these out together, so each row shows that try's sh
 # compares two lengths. It replaced the two DECLARED columns.
 PAIR_COL = "SAYS \u00b7 DOES"
 SAYS_BAR, DOES_BAR = "#475569", "#0d9488"
+GRAPH_BAR = "#cbd5e1"                      # the model's own graph: lighter, decides nothing
 FEATURE_COL = {"core": "#16a34a", "masquerade": "#b45309", "spurious": "#b91c1c",
                "irrelevant": "#64748b", "not tried": "#94a3b8"}
 FEATURE_MEANS = {
@@ -2973,11 +2974,18 @@ FEATURE_MEANS = {
 
 
 def pair_bars(r: Any, width: int = 70) -> list:
-    """'says [bar] 0.36' over 'does [bar] 0.37' for one feature: both 0 to 1.
-    Says = the part of the model's own graph's danger that goes when the
-    thing is taken out of the graph (the recommendations' graph on hover).
-    Does = how far the answer moved when it was taken out of the scene; 'not
-    tried' without a try. The shares among the tried things are on hover."""
+    """Three bars on one scale, 0 to 1, for one feature (Sunny, 2026-12-07:
+    "we need to show both ... use rec's graph primarily"):
+
+        says   the part of the danger in the graph of the RECOMMENDATIONS that
+               goes when the thing is taken out of it. This one decides the
+               word and the explanation: a thing no recommendation names says 0
+        graph  the same from the model's OWN graph of the scene, lighter: shown,
+               decides nothing
+        does   how far the answer moved when it was changed in the scene; 'not
+               tried' without a try
+
+    The shares among the tried things are on hover."""
     r = r if isinstance(r, dict) else {}
 
     def num(k: str) -> Any:
@@ -2986,8 +2994,9 @@ def pair_bars(r: Any, width: int = 70) -> list:
             else None
 
     def one(word: str, v: Any, colour: str, tip: str) -> Any:
-        lab = html.Span(word, style={"display": "inline-block", "width": "30px",
-                                     "fontSize": "10px", "color": "#64748b"})
+        lab = html.Span(word, style={"display": "inline-block", "width": "32px",
+                                     "fontSize": "10px",
+                                     "color": "#94a3b8" if word == "graph" else "#64748b"})
         if v is None:
             return html.Div([lab, html.Span("not tried", style={"fontSize": "10.5px",
                                                                 "color": "#94a3b8"})],
@@ -3000,17 +3009,22 @@ def pair_bars(r: Any, width: int = 70) -> list:
                 "display": "inline-block", "width": f"{width}px", "background": "#e2e8f0",
                 "borderRadius": "3px", "verticalAlign": "middle"}),
             html.Span(f"{v:.2f}", className="iv-pair-num",
-                      style={"marginLeft": "6px", "fontSize": "10.5px", "color": "#475569",
+                      style={"marginLeft": "6px", "fontSize": "10.5px",
+                             "color": "#94a3b8" if word == "graph" else "#475569",
                              "fontVariantNumeric": "tabular-nums"})],
             className="iv-pair-" + word, title=tip, **{"data-value": f"{v:.2f}"},
             style={"whiteSpace": "nowrap", "lineHeight": "14px"})
     says, adv, does = num("says_amount"), num("says_amount_advice"), num("does_amount")
     share = lambda k: (f" \u00b7 share among the tried: {num(k):.2f}"     # noqa: E731
                        if num(k) is not None else "")
-    return [one("says", says if says is not None else 0.0, SAYS_BAR,
-                "the part of the model's own graph's danger that goes when this is taken out "
-                "of the graph" + (f" \u00b7 by the graph of its recommendations: {adv:.2f}"
-                                  if adv is not None else "") + share("says_tested")),
+    return [one("says", adv if adv is not None else 0.0, SAYS_BAR,
+                "what the recommendations say: the part of the danger in the graph of the "
+                "recommendations that goes when this is taken out of it. 0 = no recommendation "
+                "names it. This bar decides the word"),
+            one("graph", says if says is not None else 0.0, GRAPH_BAR,
+                "what the model's own graph of the scene says: the part of its danger that "
+                "goes when this is taken out of the graph. Shown, decides nothing"
+                + share("says_tested")),
             one("does", does, DOES_BAR,
                 "how far the answer moved when this was changed in the scene (0 to 1)"
                 + share("does"))]
@@ -3113,10 +3127,10 @@ def feature_units(cmp: Any) -> list[dict]:
                 # one try, one line: the line says the most any of them says
                 one = by[key]
                 one["ids"].append(str(r["object_id"]))
-                if (num("says_amount") or 0.0) > one["says"]:
-                    one["says"] = num("says_amount") or 0.0
-                    one["row"] = {**one["row"], "says_amount": one["says"],
-                                  "says_amount_advice": r.get("says_amount_advice"),
+                if (num("says_amount_advice") or 0.0) > one["says"]:
+                    one["says"] = num("says_amount_advice") or 0.0
+                    one["row"] = {**one["row"], "says_amount_advice": one["says"],
+                                  "says_amount": r.get("says_amount"),
                                   "says_tested": r.get("says_tested")}
                     one["explains"] = str(r.get("explains") or "")
                     one["label"] = str(r.get("label") or "")
@@ -3124,7 +3138,7 @@ def feature_units(cmp: Any) -> list[dict]:
             counts = r.get("counts") if isinstance(r.get("counts"), dict) else {}
             new = counts.get("new")
             unit = {"ids": [str(r["object_id"])], "victim": kind == "victims",
-                    "says": num("says_amount") or 0.0, "does": does,
+                    "says": num("says_amount_advice") or 0.0, "does": does,
                     "explains": str(r.get("explains") or ""), "label": str(r.get("label") or ""),
                     "way": str(_agreed(r).get("word") or "") if does is not None else "",
                     "new": new if isinstance(new, int) and not isinstance(new, bool) else 0,
@@ -3249,11 +3263,12 @@ SUMMARY_TIP = ("where all the parts of the shift point, and the parts as blocks 
                "is how much. Hover a block for its number")
 _HEAD_TIP = {
     SUMMARY_COL: SUMMARY_TIP,
-    PAIR_COL: "two bars on one scale, 0 to 1. SAYS: the part of the danger in the model's own "
-              "graph of the scene that goes when this is taken out of the graph (hover: the "
-              "same from the graph of the recommendations). DOES: how far the answer moved "
-              "when it was changed in the scene. The shares among the tried things are on "
-              "hover",
+    PAIR_COL: "three bars on one scale, 0 to 1. SAYS: the part of the danger in the graph of "
+              "the recommendations that goes when this is taken out of it (0 = no "
+              "recommendation names it); it decides the word. GRAPH, lighter: the same from "
+              "the model's own graph of the scene; shown, decides nothing. DOES: how far the "
+              "answer moved when it was changed in the scene. The shares among the tried "
+              "things are on hover",
     "MECHANISTIC": "the combined shift when this hazard was removed "
                    "(danger level, recommendations, graph)",
     "SHOULD MATTER": "the danger the ground-truth graph loses when this hazard is taken out "

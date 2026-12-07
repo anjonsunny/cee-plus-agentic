@@ -1419,11 +1419,12 @@ def test_the_card_shows_each_feature_declared_beside_mechanistic():
     assert "not removed yet" in _flat(by["tanker_1"])    # declared bars, no mechanistic bar
     assert _flat(_by_class(by["tanker_1"], "iv-role")) == ""
     assert "what ALL the parts of the shift say together" in _by_class(by["spill_1"], "iv-role")[0].title
-    # the pair (says, does) and the mechanistic bar, each with its number; a thing
-    # not tried has a says bar only, and "not tried" where its does bar would be
-    assert len(_by_class(by["fire_1"], "iv-pair-num")) == 2
+    # three bars (says by the recs, graph, does) and the mechanistic bar, each with its
+    # number; a thing not tried has the two says bars, and "not tried" where does would be
+    assert len(_by_class(by["fire_1"], "iv-pair-num")) == 3
     assert len(_by_class(by["fire_1"], "iv-bar-num")) == 1
-    assert len(_by_class(by["tanker_1"], "iv-pair-num")) == 1
+    assert len(_by_class(by["tanker_1"], "iv-pair-num")) == 2
+    assert [len(_by_class(by["fire_1"], "iv-pair-" + w)) for w in ("says", "graph", "does")] == [1, 1, 1]
     assert _flat(_by_class(by["tanker_1"], "iv-pair-does")) == "does not tried"
     text = _flat(card)
     assert "recommendations grounded" not in text and "declared vs mechanistic" not in text
@@ -1598,7 +1599,7 @@ def test_the_feature_row_says_one_phrase_coloured_by_the_direction_of_the_shift(
     assert _flat(_by_class(rows["tanker_1"], "iv-role")) == ""            # not removed yet
     assert _by_class(card, "iv-part") == []                             # no separate parts
     assert len(_by_class(rows["fire_1"], "iv-bar-num")) == 1            # the combined shift
-    assert len(_by_class(rows["fire_1"], "iv-pair-num")) == 2           # says and does
+    assert len(_by_class(rows["fire_1"], "iv-pair-num")) == 3           # says, graph, does
     # the parts stay in the data for later use
     by = {r["object_id"]: r for r in c["hazards"]}
     assert [p["name"] for p in by["fire_1"]["parts"]] == ["level", "recommendations", "graph"]
