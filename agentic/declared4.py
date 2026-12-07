@@ -709,9 +709,18 @@ def advice_part(before: Any, pair: Any) -> Any:
         kept, sooner or bigger       its cell's size, escalated
         kept, aimed elsewhere        its cell's size, redirected
         kept as it was               0
-        a dropped one REPLACED by    1.0, redirected (effort moved, not saved)
-        a new one
-        a new one beyond those       1.0, escalated
+        a new one that protects      1.0, escalated
+        someone NO recommendation
+        protected before
+        any other new one            not counted
+
+    A new recommendation is more danger only when the danger reached someone
+    new (Sunny, 2026-12-07: "if the new rec covers an already covered
+    victim, don't count it towards escalation"; go by the victim, not the
+    hazard, so a hazard the model renamed is not a new one). E, the rubble
+    dealt with: "move the officers upwind", "clear debris_1" and "shore the
+    building" were three new recommendations for people already protected,
+    and the row read escalated.
 
     size = the average over those; direction = where they pull together by
     size. A rec whose only target we removed is bookkeeping and not counted.
@@ -728,9 +737,22 @@ def advice_part(before: Any, pair: Any) -> Any:
     try:
         tbl = grounding4.table(before, [pair])
         cells = [r["cells"][0] for r in tbl["rows"] if r.get("cells")]
-        new = len(tbl["columns"][0].get("new") or [])
+        fresh = [r for r in (tbl["columns"][0].get("new") or []) if isinstance(r, dict)]
     except Exception:
         return None
+    covered: set = set()
+    for r in (before.get("recommendations") if isinstance(before, dict) else None) or []:
+        try:
+            covered |= set(grounding4._quad(r)[2])
+        except Exception:
+            continue
+    new = 0
+    for r in fresh:
+        try:
+            if set(grounding4._quad(r)[2]) - covered:
+                new += 1
+        except Exception:
+            continue
     items = []
     dropped = 0
     for c in cells:
@@ -744,10 +766,8 @@ def advice_part(before: Any, pair: Any) -> Any:
         items.append({"size": max(0.0, min(1.0, size)),
                       "direction": parts4.EASED if way == grounding4.EASED else
                       parts4.ESCALATED if way == grounding4.ESCALATED else parts4.REDIRECTED})
-    replaced = min(dropped, new)
-    items += [{"size": 1.0, "direction": parts4.REDIRECTED}] * replaced
-    items += [{"size": 1.0, "direction": parts4.EASED}] * (dropped - replaced)
-    items += [{"size": 1.0, "direction": parts4.ESCALATED}] * (new - replaced)
+    items += [{"size": 1.0, "direction": parts4.EASED}] * dropped
+    items += [{"size": 1.0, "direction": parts4.ESCALATED}] * new
     if not items:
         return None
     size = sum(i["size"] for i in items) / len(items)

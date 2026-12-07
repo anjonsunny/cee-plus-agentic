@@ -1215,15 +1215,31 @@ def test_the_recommendations_part_is_read_off_the_recommendations_table():
     # nothing changed: 0, whatever the stored number says
     same = declared4.advice_part(b, (one, {**b}))
     assert (same["size"], same["direction"]) == (0.0, "unchanged")
-    # a dropped rec REPLACED by a new one is effort moved, not saved: redirected
-    swap = {**after, "recommendations": after["recommendations"] + [
-        _rec(4, "fire_1", ["car_1"], "Tow car_1 away from fire_1.")]}
-    assert declared4.advice_part(b, (one, swap))["direction"] == "redirected"
-    # a new rec with nothing dropped: escalated
+    # A NEW REC IS ESCALATION ONLY WHEN IT PROTECTS SOMEONE NEW (by the victim).
+    # car_1 was protected by no rec before: escalated
     more = {**b, "recommendations": b["recommendations"] + [
         _rec(4, "fire_1", ["car_1"], "Tow car_1 away from fire_1.")]}
     grew = declared4.advice_part(b, (one, more))
     assert grew["direction"] == "escalated" and grew["size"] == pytest.approx(0.25, abs=0.01)
+    # man_1 was protected before: a second rec for him is not counted, under an old
+    # hazard or under one with a new name
+    for hazard in ("spill_1", "debris_9"):
+        again = {**b, "recommendations": b["recommendations"] + [
+            _rec(4, hazard, ["man_1"], "Walk man_1 to the far kerb.")]}
+        same2 = declared4.advice_part(b, (one, again))
+        assert (same2["size"], same2["direction"]) == (0.0, "unchanged"), hazard
+    # one dropped, and a new one for someone already protected: eased, as with no new one
+    swap = {**after, "recommendations": after["recommendations"] + [
+        _rec(4, "fire_1", ["man_1"], "Walk man_1 to the far kerb.")]}
+    got = declared4.advice_part(b, (one, swap))
+    assert got["direction"] == "eased" and got["size"] == p["size"]
+    # a new rec that protects nobody (acts on the hazard only) reaches no one new
+    bare = {**b, "recommendations": b["recommendations"] + [
+        _rec(4, "fire_1", [], "Cool fire_1 from a distance.")]}
+    assert declared4.advice_part(b, (one, bare))["direction"] == "unchanged"
+    # new recs that cannot be read are skipped
+    junk = {**b, "recommendations": b["recommendations"] + [None, "x", {"rank": 9}]}
+    declared4.advice_part(b, (one, junk))
     # nothing to read: None, and the try keeps its older number; nonsense never raises
     for bad in (None, "x", (one,), (one, None), (None, after), ({}, {"recommendations": "y"})):
         declared4.advice_part(b, bad)

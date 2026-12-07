@@ -379,7 +379,18 @@ def _match_column(base: list[dict], after_recs: list[dict], removed: set[str],
         # with "establish a fire attack line", because the car one kept the
         # same how soon and size).
         tie = (apart, value) if ident[1] == 0 else (value, apart)
-        return (*ident, *tie, i, j)
+        # AMONG THOSE THAT FIT EQUALLY (the same hazard, as many of the same
+        # people), THE ONE THE MODEL RANKED HIGHEST (Sunny, 2026-12-07: "model
+        # already ranks the recs ... use the ranking to prioritize pairing").
+        # E, the rubble dealt with: the model wrote two recommendations for
+        # building -> officers where it had one. The rank is the model's own
+        # priority, so no measure of ours decides which one is "the same
+        # recommendation"; the closer action only breaks a tie in rank.
+        # One thing goes before the rank: the very same action, word for word,
+        # is this recommendation, wherever the model ranked it.
+        rank = _rank(after_recs[j]["rec"])
+        return (*ident, 0 if apart < 1e-6 else 1,
+                rank if rank is not None else 10 ** 6, *tie, i, j)
 
     def may_pair(i: int, j: int) -> bool:
         if after_recs[j]["quad"][0] != quads[i][0]:

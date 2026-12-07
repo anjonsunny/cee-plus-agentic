@@ -556,11 +556,22 @@ def test_the_closest_pair_is_given_out_first():
                      _rec(2, "Extricate person_1.", "building_1", ["person_1"])])
     got = _paired(grounding4.table(b, [({"target": "road_1"}, a)]))
     assert got == {1: (2, "stays"), 2: (1, "stays")}
-    # the same things protected: the same effect word is closer
+    # the same hazard and the same people twice: the one the MODEL ranked highest is its
+    # counterpart (Sunny, 2026-12-07: "use the ranking to prioritize pairing"). Until then
+    # the closer one by our own measure won (here #2, the same effect word)
     b = _pair_scene([_rec(1, "Extricate person_1.", "building_1", ["person_1"], effect="traps")])
     a = _pair_scene([_rec(1, "Watch person_1.", "building_1", ["person_1"], effect="may_harm"),
                      _rec(2, "Free person_1.", "building_1", ["person_1"], effect="traps")])
+    assert _paired(grounding4.table(b, [({"target": "road_1"}, a)]))[1][0] == 1
+    # ... but the very same action, word for word, is it, wherever it is ranked
+    a = _pair_scene([_rec(1, "Watch person_1.", "building_1", ["person_1"], effect="traps"),
+                     _rec(2, "Extricate person_1.", "building_1", ["person_1"], effect="traps")])
     assert _paired(grounding4.table(b, [({"target": "road_1"}, a)]))[1] == (2, "stays")
+    # a rank that cannot be read goes last, and nothing breaks
+    a = _pair_scene([{**_rec(1, "Watch person_1.", "building_1", ["person_1"]), "rank": "x"},
+                     {**_rec(2, "Free person_1.", "building_1", ["person_1"]), "rank": None},
+                     _rec(3, "Guard person_1.", "building_1", ["person_1"])])
+    assert _paired(grounding4.table(b, [({"target": "road_1"}, a)]))[1][0] == 3
     # nothing in common but the hazard: still its counterpart (hazard first), re-aimed in full
     b = _pair_scene([_rec(1, "Extricate person_1.", "building_1", ["person_1"])])
     a = _pair_scene([_rec(1, "Close road_1.", "building_1", ["road_1"])])
