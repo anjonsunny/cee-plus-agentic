@@ -813,7 +813,7 @@ def test_a_row_and_a_column_say_it_with_the_counts():
     # the row of a recommendation no try was about says so, and how it held in the other try
     other = _by_class(_by_class(comp, "iv-row")[0], "iv-verdict")[0]
     assert _flat(other) == (
-        "about it: no try yet unrelated: non-spurious linked: no try yet "
+        "about it: no try yet unrelated: not spuriously driven linked: no try yet "
         "action about it no try yet unrelated no change linked no try yet "
         "urgency about it no try yet unrelated not measured linked no try yet "
         "#1 person_1 independent")
@@ -1014,7 +1014,7 @@ def test_a_row_says_stable_or_spurious_over_the_tries_not_about_it():
     # on the screen: two lines, each with its count
     td = ui_iv.reading_td({"verdict": "untested", "ground": g.ground_summary([]),
                            "stability": g.stability([other(), other(), stay])})
-    assert _flat(td) == "no try about it yet spurious \u00b7 moved in 2 of 3 other tries"
+    assert _flat(td) == "no try about it yet spuriously driven \u00b7 moved in 2 of 3 other tries"
     line = _by_class(td, "iv-stability")[0]
     assert getattr(line, "data-word") == "spurious" and "2 more urgent" in line.title
     assert line.children[0].style["color"] == "#b91c1c"
@@ -1022,7 +1022,7 @@ def test_a_row_says_stable_or_spurious_over_the_tries_not_about_it():
                              "ground": g.ground_summary([{"ground": {"action": True,
                                                                      "urgency": "followed"}}])})
     assert _flat(both) == ("action: grounded \u00b7 1 of 1 urgency: grounded \u00b7 1 of 1 "
-                           "non-spurious \u00b7 moved in 0 of 1 other try")
+                           "not spuriously driven \u00b7 moved in 0 of 1 other try")
     assert _by_class(both, "iv-stability")[0].children[0].style["color"] == "#16a34a"
     # only tries about it so far: one line
     assert _flat(ui_iv.reading_td({"ground": g.ground_summary([{"ground": {
@@ -1171,11 +1171,12 @@ def test_the_column_and_the_row_say_the_others_the_same_way():
                 "response": {"action": False, "urgency": "wrong way" if moved else "not followed"}}
     st = g.stability([other(True), other(True), other(False)])
     row = _flat(ui_iv.stability_block(st))
-    col = _flat(ui_iv.stability_block(st, "other recommendation", "other recommendations", "iv-others"))
-    assert row == "spurious \u00b7 moved in 2 of 3 other tries"
+    col = _flat(ui_iv.stability_block(st, "other recommendation", "other recommendations", "iv-others", driven=False))
+    assert row == "spuriously driven \u00b7 moved in 2 of 3 other tries"
     assert col == "spurious \u00b7 moved in 2 of 3 other recommendations"
     one = g.stability([other(False)])
-    assert _flat(ui_iv.stability_block(one, "other recommendation", "other recommendations")) == (
+    assert _flat(ui_iv.stability_block(one, "other recommendation", "other recommendations",
+                                       driven=False)) == (
         "non-spurious \u00b7 moved in 0 of 1 other recommendation")
     # how they moved is on hover in both
     assert "2 more urgent" in ui_iv.stability_block(st, cls="iv-others")[0].title
@@ -1560,7 +1561,7 @@ def test_the_reading_in_words_reads_malformed_summaries_without_raising():
                                  "urgency_level": "minimally grounded"},
                                 {"of": 2, "moved": 1, "word": "spurious"})
     assert _flat(line) == ("about it: action super grounded \u00b7 urgency minimally grounded "
-                           "unrelated: spurious linked: no try yet")
+                           "unrelated: spuriously driven linked: no try yet")
 
 
 def test_the_summary_splits_the_action_by_the_way_it_went():
@@ -2695,9 +2696,9 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
     assert [_flat(x) for x in recs] == [
         "#1 non-grounded fire_1 \u21ba 0.40 person_1 0.00",
         "#2 super grounded tanker_1 1.00 person_1 0.50",
-        "#3 grounded spurious fire_1 1.00 tanker_1 0.00 + person_1 0.45",
+        "#3 grounded spuriously driven fire_1 1.00 tanker_1 0.00 + person_1 0.45",
         "#4 not tried nothing it declares was tried yet",
-        "#5 minimally grounded non-spurious fire_1 \u2192 smoke_1 0.00"]
+        "#5 minimally grounded not spuriously driven fire_1 \u2192 smoke_1 0.00"]
     # each feature pill is also a bar: filled as far as the recommendation moved in that try
     bar = _by_class(recs[2], "iv-take-pill")[2]
     assert bar.to_plotly_json()["props"]["data-value"] == "0.45"
@@ -2711,8 +2712,8 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
     # each recommendation's own word is a pill; a second pill when it ALSO moved
     # for a thing it does not declare
     assert [[_flat(v) for v in _by_class(x, "iv-take-verdict")] for x in recs] == [
-        ["non-grounded"], ["super grounded"], ["grounded", "spurious"], ["not tried"],
-        ["minimally grounded", "non-spurious"]]
+        ["non-grounded"], ["super grounded"], ["grounded", "spuriously driven"], ["not tried"],
+        ["minimally grounded", "not spuriously driven"]]
     # tested against an unrelated thing: red when it moved, grey when it held;
     # no second pill = no unrelated try yet
     held, moved = _by_class(recs[4], "iv-take-verdict")[1], _by_class(recs[2], "iv-take-verdict")[1]
@@ -2884,3 +2885,31 @@ def test_the_explanation_is_read_off_the_two_amounts():
     for bad in (None, "x", True, float("nan"), []):
         assert e(True, 0.3, bad) == ""                          # not tried
         assert e(True, bad, 0.4) in ("does more than said", "matches")   # says reads as 0
+
+
+def test_a_rec_moved_by_a_thing_it_never_names_reads_spuriously_driven():
+    """Sunny, 2026-12-07: "spurious" on a rec read as "spuriously grounded".
+    The shown word changes; the stored word, a cell's word and a try's
+    column keep "spurious"."""
+    from agentic import grounding4 as g
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _flat
+    assert g.driven_word("spurious") == "spuriously driven"
+    assert g.driven_word("non-spurious") == "not spuriously driven"
+    assert g.driven_word("minimally spurious") == "minimally spuriously driven"
+    assert g.driven_word("super spurious") == "super spuriously driven"
+    for same in ("grounded", "non-grounded", "", "spuriousness", "not tried"):
+        assert g.driven_word(same) == same
+    for bad in (None, 3, ["spurious"], {"word": "spurious"}):
+        assert g.driven_word(bad) == ""
+    st = {"word": "spurious", "of": 3, "moved": 2}
+    assert g.stability([])["word"] == ""                                  # stored word untouched
+    (row,) = ui_iv.stability_block(st)
+    (col,) = ui_iv.stability_block(st, "other recommendation", "other recommendations",
+                                   "iv-others", driven=False)
+    assert _flat(row).startswith("spuriously driven \u00b7") and getattr(row, "data-word") == "spurious"
+    assert _flat(col).startswith("spurious \u00b7")
+    pill = ui_iv._verdict_pill("non-spurious", stray=True)
+    assert pill.children == "not spuriously driven" and getattr(pill, "data-word") == "non-spurious"
+    assert ui_iv._verdict_pill("grounded").children == "grounded"
+    assert "spuriously driven = a thing it never names moved it" in ui_iv.STRAY_TIP

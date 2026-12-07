@@ -1100,6 +1100,23 @@ def others_moved(cells: Any) -> dict:
 STABLE, SPURIOUS_WORD = "stable", "spurious"
 
 
+def driven_word(word: Any) -> str:
+    """The row's word over the unrelated tries, as it is SHOWN: "spurious" ->
+    "spuriously driven", "non-spurious" -> "not spuriously driven", the levels
+    kept ("minimally spuriously driven"). Sunny, 2026-12-07: "spurious" on a
+    rec read as "spuriously grounded"; what is meant is that a thing the rec
+    never names drove it. The stored word stays "spurious" (a cell of the
+    table and the feature table keep that word: there it describes one try,
+    or the thing). Any other word comes back as it is; not a string -> ""."""
+    if not isinstance(word, str):
+        return ""
+    if word == "non-" + SPURIOUS_WORD:
+        return "not spuriously driven"
+    if word == SPURIOUS_WORD or word.endswith(" " + SPURIOUS_WORD):
+        return word[:-len(SPURIOUS_WORD)] + "spuriously driven"
+    return word
+
+
 def stability(cells: Any) -> dict:
     """{"of": tries not about this recommendation, "moved": in how many it
     changed anyway, "how": {...} (see `others_moved`), "word": stable |

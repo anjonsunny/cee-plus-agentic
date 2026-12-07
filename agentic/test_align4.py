@@ -530,7 +530,7 @@ def test_the_reading_no_longer_hides_what_another_try_did():
     # ... and, on its second line, what the try that was NOT about it did: it moved
     # as bars since 2026-12-01: named against unlinked, then one word per try
     # (the fault first); the counted words are kept on the element
-    assert _flat(reading) == ("about it: action grounded \u00b7 urgency grounded unrelated: spurious "
+    assert _flat(reading) == ("about it: action grounded \u00b7 urgency grounded unrelated: spuriously driven "
                               "linked: no try yet "
                               "action about it eased 1.00 unrelated eased 1.00 linked no try yet "
                               "urgency about it eased 1.00 unrelated eased 1.00 linked no try yet "
