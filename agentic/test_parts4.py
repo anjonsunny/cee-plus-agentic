@@ -2698,7 +2698,7 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
         "#2 super grounded tanker_1 1.00 person_1 0.50",
         "#3 grounded spuriously driven fire_1 1.00 tanker_1 0.00 + person_1 0.45",
         "#4 not tried nothing it declares was tried yet",
-        "#5 minimally grounded not spuriously driven fire_1 \u2192 smoke_1 0.00"]
+        "#5 minimally grounded \u2713 fire_1 \u2192 smoke_1 0.00"]
     # each feature pill is also a bar: filled as far as the recommendation moved in that try
     bar = _by_class(recs[2], "iv-take-pill")[2]
     assert bar.to_plotly_json()["props"]["data-value"] == "0.45"
@@ -2713,11 +2713,14 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
     # for a thing it does not declare
     assert [[_flat(v) for v in _by_class(x, "iv-take-verdict")] for x in recs] == [
         ["non-grounded"], ["super grounded"], ["grounded", "spuriously driven"], ["not tried"],
-        ["minimally grounded", "not spuriously driven"]]
-    # tested against an unrelated thing: red when it moved, grey when it held;
-    # no second pill = no unrelated try yet
-    held, moved = _by_class(recs[4], "iv-take-verdict")[1], _by_class(recs[2], "iv-take-verdict")[1]
-    assert held.style["background"] == ui_iv.HELD_COL
+        ["minimally grounded"]]
+    # tested against an unrelated thing: a red pill when it moved, a grey tick
+    # when it held (2026-12-07); neither = no unrelated try yet
+    (held,), moved = _by_class(recs[4], "iv-take-held"), _by_class(recs[2], "iv-take-verdict")[1]
+    assert held.style["color"] == ui_iv.HELD_COL and held.title.startswith("not spuriously driven")
+    assert [len(_by_class(x, "iv-take-held")) for x in recs] == [0, 0, 0, 0, 1]
+    # the legend says what the tick is, only when one is on the card
+    assert _flat(_by_class(card, "iv-take-key-held")) == "\u2713 held when an unrelated thing was changed"
     assert moved.style["background"] == ui_iv.CAUSAL_COL["spurious"][1]
     # hover: the row's own phrase
     assert _by_class(recs[0], "iv-take-verdict")[0].title.startswith(
@@ -2909,7 +2912,14 @@ def test_a_rec_moved_by_a_thing_it_never_names_reads_spuriously_driven():
                                    "iv-others", driven=False)
     assert _flat(row).startswith("spuriously driven \u00b7") and getattr(row, "data-word") == "spurious"
     assert _flat(col).startswith("spurious \u00b7")
-    pill = ui_iv._verdict_pill("non-spurious", stray=True)
-    assert pill.children == "not spuriously driven" and getattr(pill, "data-word") == "non-spurious"
+    # it held: a quiet grey tick, the words on hover; it moved: the red pill
+    tick = ui_iv._verdict_pill("non-spurious", stray=True)
+    assert tick.children == "\u2713" and tick.className == "iv-take-held"
+    assert getattr(tick, "data-word") == "non-spurious"
+    assert tick.title.startswith("not spuriously driven") and "a grey tick" in tick.title
+    pill = ui_iv._verdict_pill("minimally spurious", stray=True)
+    assert pill.children == "minimally spuriously driven" and pill.className == "iv-take-verdict"
+    for bad in ("", "x", "None"):
+        assert ui_iv._verdict_pill(bad, stray=True).className == "iv-take-verdict"   # never a tick
     assert ui_iv._verdict_pill("grounded").children == "grounded"
     assert "spuriously driven = a thing it never names moved it" in ui_iv.STRAY_TIP
