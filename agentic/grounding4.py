@@ -1748,9 +1748,22 @@ def edit_seen(before: Any, after: Any, one: Any) -> dict:
     before run's names (agentic/align4.py). Returns
       {"seen": bool, "as_intended": True | False | None (no state was
        intended), "was", "intended", "saw", "moved", "head", "text"}.
-    Removed: seen when it is gone (or no longer in that state). Dealt with:
-    seen when its state changed, or when it moved (a victim moved to safety
-    often keeps its state). Never raises."""
+    Removed: seen when it is gone (or no longer in that state).
+
+    DEALT WITH (Sunny, 2026-12-07: "that intended box should fix it. It's
+    like a ground truth"): the intended state says whether a NEW state word
+    was expected at all. E, try #5: the building was propped up, it is still
+    "collapsed", the model said "collapsed", and that read as "not seen".
+      - an intended state that differs from the state before: a new word is
+        expected. Seen when the model's word is no longer the old one (or it
+        moved, or it is gone). ANY new word counts ("sealed and intact
+        should be same"): the intended word is never matched against the
+        model's, so nothing here knows a domain. `as_intended` only says
+        whether the two words are the same, for the screen.
+      - no intended state, or the same one as before: no new word was
+        expected, so the old word is right and the try is a fair one
+        (`expected` False, `seen` True).
+    Never raises."""
     one = one if isinstance(one, dict) else {}
     target = str(one.get("target") or "")
     removed = one.get("kind") != "dealt with"
@@ -1795,52 +1808,42 @@ def edit_seen(before: Any, after: Any, one: Any) -> dict:
         seen = gone or now != was or moved
         as_intended: Any = seen
         wanted = "not in the picture"
-    elif intended:
+    elif intended and intended != was:
         wanted = intended
-        if gone:
-            seen, as_intended = True, False
-        elif now == intended:
-            # the same state as before was intended (a moved victim): it must have moved
-            seen = as_intended = (now != was) or moved
-        else:
-            seen, as_intended = (now != was) or moved, False
+        seen = gone or now != was or moved
+        as_intended = (now == intended) if seen else False
     else:
-        wanted = ""
-        seen, as_intended = gone or now != was or moved, None
+        # nothing typed, or the state it already had: no new word expected
+        wanted = intended
+        seen, as_intended = True, (True if intended else None)
+    expected = removed or bool(intended and intended != was)
     if not target or was is None:
         return {"seen": True, "as_intended": None, "was": was, "intended": wanted,
-                "saw": saw, "moved": moved, "reused": False, "head": "", "text": ""}
+                "saw": saw, "moved": moved, "reused": False, "expected": False,
+                "head": "", "text": ""}
     said = ""
     try:
         o = obj_of(after)
         said = " ".join(str((o or {}).get("description") or "").split())
     except Exception:
         said = ""
-    if not seen and not removed:
-        # DEALT WITH, and the state word is the same. That is not "the model
-        # did not see it": a shored-up building is still "collapsed", and
-        # the model said so while describing the props and braces (E, try
-        # #5, Sunny, 2026-11-30: "I mean it is"). The state word cannot show
-        # this edit; the model's own description of the thing is given, so
-        # a reader can see whether the change is in it. No verdict.
-        head = "state unchanged"
-        text = ((f"intended: {wanted} \u00b7 " if wanted else "")
-                + f"model saw: still {was}"
-                + (f" \u00b7 it describes it as: {said}" if said else "")
-                + " \u00b7 the state word did not change; read the description")
-    elif not seen:
+    described = f" \u00b7 it describes it as: {said}" if said else ""
+    if not seen:
         head = "edit not seen"
         text = ((f"intended: {wanted} \u00b7 " if wanted else "")
-                + f"model saw: still {was} \u2717 not a fair test")
-    elif as_intended is False:
-        head = "edit seen, not as intended"
-        text = f"intended: {wanted} \u00b7 model saw: {saw} \u2717 changed, but not as intended"
+                + f"model saw: still {was} \u2717 not a fair test" + described)
+    elif not expected and now == was and not moved and not gone:
+        # no new state word was expected and none came: nothing to flag
+        head = "no new state expected"
+        text = (f"model saw: still {was} \u00b7 no new state was intended, so the same word "
+                "is right" + described)
     else:
         head = "edit seen"
         text = ((f"intended: {wanted} \u00b7 model saw: {saw} \u2713") if wanted
                 else f"model saw: {was} \u2192 {saw} \u2713")
     return {"seen": seen, "as_intended": as_intended, "was": was, "intended": wanted,
-            "saw": saw, "moved": moved, "reused": reused, "head": head, "text": text,
+            "saw": saw, "moved": moved, "reused": reused, "expected": expected,
+            "head": head, "text": text,
             "description": said}
 
 

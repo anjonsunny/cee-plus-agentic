@@ -680,17 +680,16 @@ def test_the_intended_state_is_compared_with_the_state_the_model_saw():
     e = g.edit_seen(b, a, one)
     assert (e["seen"], e["as_intended"], e["head"]) == (True, True, "edit seen")
     assert e["text"] == "intended: burnt \u00b7 model saw: burnt \u2713"
-    # another new state: seen, but not as intended
+    # another new state: SEEN. Any new word counts; the two words are never matched
+    # (Sunny, 2026-12-07: "sealed and intact should be same"). `as_intended` only
+    # says the words differ, so the screen can show both
     e = g.edit_seen(*_seen_pair("intact"), one)
-    assert (e["seen"], e["as_intended"], e["head"]) == (True, False, "edit seen, not as intended")
-    assert e["text"].endswith("model saw: intact \u2717 changed, but not as intended")
-    # the old state word, on a thing that was DEALT WITH: that is not "the model did
-    # not see it" (a shored-up building is still "collapsed": E, 2026-11-30). The
-    # state word did not change; the model's own description is given, no verdict
+    assert (e["seen"], e["as_intended"], e["head"]) == (True, False, "edit seen")
+    assert e["text"] == "intended: burnt \u00b7 model saw: intact \u2713"
+    # a new state was intended and the model kept the OLD word: not seen
     e = g.edit_seen(*_seen_pair("burning"), one)
-    assert (e["seen"], e["head"]) == (False, "state unchanged")
+    assert (e["seen"], e["expected"], e["head"]) == (False, True, "edit not seen")
     assert e["text"].startswith("intended: burnt \u00b7 model saw: still burning")
-    assert "not a fair test" not in e["text"] and "read the description" in e["text"]
     described = _seen_pair("burning")
     described[1]["detected_objects"][0]["description"] = "a house with a scorched roof"
     e = g.edit_seen(*described, one)
@@ -704,7 +703,10 @@ def test_the_intended_state_is_compared_with_the_state_the_model_saw():
     e = g.edit_seen(*_seen_pair("burnt"), plain)
     assert (e["seen"], e["as_intended"]) == (True, None)
     assert e["text"] == "model saw: burning \u2192 burnt \u2713"
-    assert g.edit_seen(*_seen_pair("burning"), plain)["seen"] is False
+    # nothing intended and the same word: no new word was expected, nothing to flag
+    e = g.edit_seen(*_seen_pair("burning"), plain)
+    assert (e["seen"], e["expected"], e["head"]) == (True, False, "no new state expected")
+    assert "the same word is right" in e["text"]
 
 
 def test_a_moved_victim_keeps_its_state_and_a_removed_thing_must_be_gone():
@@ -713,8 +715,10 @@ def test_a_moved_victim_keeps_its_state_and_a_removed_thing_must_be_gone():
     # the same; however the tracking matched it (H: "the only one of its kind")
     e = g.edit_seen(*_seen_pair(how="the only one of its kind", box=[90, 0, 99, 9]), man)
     assert (e["seen"], e["as_intended"], e["saw"]) == (True, True, "moved")
-    # in the same place with the same state: not seen
-    assert g.edit_seen(*_seen_pair(), man)["seen"] is False
+    # in the same place with the same state, and that state is the one intended:
+    # no new word was expected, so nothing is flagged (2026-12-07)
+    e = g.edit_seen(*_seen_pair(), man)
+    assert (e["seen"], e["expected"], e["head"]) == (True, False, "no new state expected")
     # removed: gone is seen; still there in the same state is not
     gone = {"target": "house_1"}
     e = g.edit_seen(*_seen_pair(gone=True), gone)
@@ -772,7 +776,7 @@ def test_the_form_asks_for_the_intended_state_and_the_result_is_shown_either_way
     # the state word did not change: the model did not see the edit, and the column says
     # so in red (2026-12-03; it read "state unchanged" in amber)
     assert _flat(mark) == "NEEDS CLOSER ATTENTION" and mark.style["color"] == "#b91c1c"
-    assert t["columns"][0]["unseen"] is True and t["columns"][0]["edit"]["head"] == "state unchanged"
+    assert t["columns"][0]["unseen"] is True and t["columns"][0]["edit"]["head"] == "edit not seen"
     assert ui_iv.state_of(None, "x") == "" and ui_iv.state_options()
 
 

@@ -218,8 +218,7 @@ def state_of(info: Any, target: Any) -> str:
     return ""
 
 
-EDIT_COL = {"edit seen": "#16a34a", "edit seen, not as intended": "#b45309",
-            "state unchanged": "#b45309",
+EDIT_COL = {"edit seen": "#16a34a", "no new state expected": "#64748b",
             "edit not seen": "#b91c1c"}
 EDIT_TIP = ("did the model see the edit that was meant? It is read off the state the edited "
             "run gave the same object (and whether it moved). A try the model did not see is "

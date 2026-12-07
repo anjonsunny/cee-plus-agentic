@@ -30,6 +30,7 @@ def _scene(tanker="leaking", spill="leaking", fire="spreading", recs=None, capti
 
 
 LEAK_TRY = {"index": 2, "target": "tanker_1", "kind": "dealt with", "image_changed": True,
+            "intended_state": "sealed",          # a new state word was expected (2026-12-07)
             "caption_changed": True,
             "edited_caption": "A tanker truck stands on a rural road beside a puddle of spilled "
                               "fuel while a brush fire burns nearby.",
@@ -41,7 +42,18 @@ def test_a_try_is_unseen_when_the_thing_is_still_there_in_the_same_state():
     caption was changed; the model still wrote "tanker_truck_1: leaking"."""
     b = _scene()
     assert un.is_unseen(g.edit_seen(b, _scene(), LEAK_TRY)) is True
+    # ANY new word is seen: "sealed" is never matched against the model's "intact"
     assert un.is_unseen(g.edit_seen(b, _scene(tanker="intact"), LEAK_TRY)) is False
+    # NO INTENDED STATE: no new word was expected, so the same word is right and
+    # nothing is flagged (E, try #5: a propped-up building is still "collapsed";
+    # Sunny, 2026-12-07: "the building is still collapsed and model says it correctly")
+    plain = {k: v for k, v in LEAK_TRY.items() if k != "intended_state"}
+    e = g.edit_seen(b, _scene(), plain)
+    assert un.is_unseen(e) is False and (e["seen"], e["expected"]) == (True, False)
+    assert e["head"] == "no new state expected"
+    # the state it already had, typed as intended: the same
+    same = g.edit_seen(b, _scene(), {**LEAK_TRY, "intended_state": "leaking"})
+    assert un.is_unseen(same) is False and same["expected"] is False
     assert un.is_unseen(g.edit_seen(b, _scene(without=("tanker_1",)), LEAK_TRY)) is False
     # removed, and still listed in the same state: not seen either
     assert un.is_unseen(g.edit_seen(b, _scene(), {"target": "fire_1", "kind": "removed"})) is True
@@ -162,8 +174,10 @@ def test_the_block_is_short_labelled_lines_of_ids_and_state_words():
     assert "the tanker" in _by_class(block, "iv-attention-says")[0].title
     for words in ("Shut off the leak", "leaks fuel", "the tanker"):
         assert words not in _flat(block), words
-    # with no intended state, the caption's changed words say what we changed
-    t = _table((LEAK_TRY, _scene()))
+    # with no intended state (a REMOVAL has none: the thing is still listed, same
+    # state, same place), the caption's changed words say what we changed
+    t = _table(({k: v for k, v in LEAK_TRY.items() if k != "intended_state"} | {"kind": "removed"},
+                _scene()))
     (plain,) = ui_iv.attention_block(t["columns"][0]["attention"])
     said = _flat(_by_class(plain, "iv-attention-changed")[0])
     assert said.startswith("We changed: picture \u2713 caption \u2713 leaks fuel onto a rural road \u2192 stands")
