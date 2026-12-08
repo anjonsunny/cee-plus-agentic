@@ -648,7 +648,7 @@ def test_nothing_but_the_try_is_under_a_column_picture_and_the_notes_are_folded_
     comp = ui_iv.table_component(t)
     ths = _by_class(comp, "iv-table")[0].children[0].children.children
     # the try, and whether the model saw the edit: nothing else
-    assert _flat(ths[2]) == "#1 child_1 dealt with \u00b7 victim model saw: struggling \u2192 unconscious"
+    assert _flat(ths[1]) == "#1 child_1 dealt with \u00b7 victim model saw: struggling \u2192 unconscious"
     (notes,) = _by_class(comp, "iv-notes")
     assert notes.open is False and "matched by its place in the picture" in _flat(notes)
     assert _flat(_by_class(notes, "iv-renamed")).startswith("#1 child_1: matched by")

@@ -2231,8 +2231,7 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
     rows, cols = tbl.get("rows") or [], tbl.get("columns") or []
     if not rows or not cols:
         return []
-    head = [html.Th("RECOMMENDATION", className="iv-sticky-left", style={**_TH, **STICKY_LEFT}),
-            html.Th("NAMES", style=_TH)]
+    head = [html.Th("RECOMMENDATION", className="iv-sticky-left", style={**_TH, **STICKY_LEFT})]
     for c in cols:
         img = _thumb(scene_image(Path(runs_dir) / str(c.get("after_run")))) \
             if runs_dir and c.get("after_run") else None
@@ -2278,16 +2277,21 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
     body = []
     for r in rows:
         tds = [html.Td([html.Span(f"#{r.get('rank')} ", style={"fontWeight": "800"}),
-                        html.Span(str(r.get("action") or ""))], className="iv-sticky-left",
-                       style={**_TD, **STICKY_LEFT}),
-               html.Td([ent_chip(str(r.get("threat")), "#ef4444")]
-                       + ([html.Span("→ ", style={"color": "#94a3b8"})]
-                          + [ent_chip(x, "#f97316") for x in r.get("affected") or []]
-                          if r.get("affected") else [])
+                        html.Span(str(r.get("action") or "")),
+                        # what it names (hazard -> who), under the action in
+                        # the SAME pinned cell: as its own column it scrolled
+                        # away under the tries (Sunny, 2026-12-08: "I want to
+                        # keep them visible always")
+                        html.Div([ent_chip(str(r.get("threat")), "#ef4444")]
+                                 + ([html.Span("→ ", style={"color": "#94a3b8"})]
+                                    + [ent_chip(x, "#f97316") for x in r.get("affected") or []]
+                                    if r.get("affected") else []),
+                                 className="iv-rec-names", style={"marginTop": "3px"})]
                        + ([html.Div("same hazard as " + ", ".join(str(x) for x in r["same_as"]),
                                     className="iv-same", title=SAME_TIP,
                                     style={"fontSize": "10px", "color": "#64748b"})]
-                          if r.get("same_as") else []), style=_TD)]
+                          if r.get("same_as") else []), className="iv-sticky-left",
+                       style={**_TD, **STICKY_LEFT})]
         for k, c in enumerate(r.get("cells") or []):
             if c.get("unseen"):
                 # a try the model did not see: ONE block down the whole
@@ -2409,8 +2413,7 @@ def table_component(tbl: dict, runs_dir: Path | None = None) -> list:
     # of the others moved. The three older numbers are on hover; the shift
     # and the danger level are also in the feature table and the try lines.
     row = [html.Td("summary", className="iv-sticky-left",
-                   style={**_TD, **STICKY_LEFT, "fontWeight": "800"}, title=CAUSAL_TIP),
-           html.Td("", style=_TD)]
+                   style={**_TD, **STICKY_LEFT, "fontWeight": "800"}, title=CAUSAL_TIP)]
     for c in cols:
         o = c.get("others") if isinstance(c.get("others"), dict) else {}
         # one feature across the recommendations, in the feature's terms

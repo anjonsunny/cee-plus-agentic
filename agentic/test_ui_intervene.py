@@ -533,7 +533,7 @@ def test_the_result_shows_the_table_above_the_tries_with_hoverable_ids(tmp_path)
     comp = ui_iv.result_component(base, tmp_path, {"target": "tanker_1", "progress": "x"})
     text = _flat(comp)
     assert "decoration" not in text and "hidden dependence" not in text
-    for word in ("RECOMMENDATION", "NAMES", "#1 removed", "READING (ONE ASK)", "grounded",
+    for word in ("RECOMMENDATION", "#1 removed", "READING (ONE ASK)", "grounded",
                  "stayed", "no try yet", "independent",
                  "summary", "level -3", "the tries · 2",
                  "not measured — boom", "running the edited scene: removed tanker_1"):
@@ -2117,3 +2117,29 @@ def test_the_take_away_and_the_table_are_two_blocks_each_with_a_title():
     for bad in (d.compare(D_BEFORE, []), None, "x", {"rows": "y"}):
         out = ui_iv.card_component(bad, {})
         assert bool(_by_class(out, "iv-fdetail-title")) == bool(_by_class(out, "iv-features-scroll"))
+
+
+def test_what_a_rec_names_sits_in_the_pinned_recommendation_cell():
+    """Sunny, 2026-12-08: the names column scrolled away under the tries;
+    "I want to keep them visible always". The hazard -> who line is inside
+    the pinned RECOMMENDATION cell, and there is no NAMES column."""
+    from agentic import ui_intervene as ui_iv
+    col = {"index": 1, "target": "fire_1"}
+    tbl = {"columns": [col],
+           "rows": [{"rank": 1, "action": "move the man", "threat": "fire_1",
+                     "affected": ["man_1"], "same_as": ["#2"], "cells": []},
+                    # malformed: no threat, affected not a list of names
+                    {"rank": 2, "action": None, "threat": None, "affected": None,
+                     "cells": []}]}
+    comp = ui_iv.table_component(tbl)
+    assert "NAMES" not in _flat(comp)
+    table = _by_class(comp, "iv-table")[0]
+    first = table.children[1].children[0].children[0]
+    assert "iv-sticky-left" in first.className
+    assert first.style.get("position") == "sticky"
+    text = _flat(first)
+    for word in ("#1", "move the man", "fire_1", "man_1", "same hazard as #2"):
+        assert word in text, word
+    assert _by_class(first, "iv-rec-names")
+    # one header per body cell: RECOMMENDATION, the try, READING
+    assert len(table.children[0].children.children) == 3
