@@ -1965,7 +1965,7 @@ def test_a_cell_carries_its_change_field_by_field():
     assert data["top"] == ["before: Move officer_1 back.", "after: Retreat everyone."]
     assert [r["name"] for r in data["rows"]][:4] == ["who it protects", "effect", "hazard it blames",
                                                        "how soon"]
-    assert data["rows"][2] == {"name": "how soon", "size": 0.5, "direction": "escalated",
+    assert data["rows"][3] == {"name": "how soon", "size": 0.5, "direction": "escalated",
                                "was": "minutes", "now": "now"}
     assert data["foot"].startswith(f"changed {det['value']:.2f}. the bar is these")
     assert data["note"] == "meaning"
