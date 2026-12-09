@@ -3908,6 +3908,61 @@ def _verdict_pill(word: str, tip: str = "", stray: bool = False) -> Any:
                             "background": colour, "color": "#fff", "whiteSpace": "nowrap"})
 
 
+# WHAT TO DO, as a solid pill in front of the evidence (Sunny, 2026-12-09)
+DO_COL = {"ACT": "#15803d", "CONFIRM FIRST": "#b45309", "CHECK IT STILL APPLIES": "#475569",
+          "NOT TESTED": "#94a3b8", "DO NOT RELY": "#b91c1c"}
+BAR_COL = {"grounded": "#16a34a", "spurious": "#dc2626", "trust": "#1d4ed8"}
+BAR_TIP = {
+    "grounded": "how much it moved the right way when ITS OWN thing was changed, averaged "
+                "over the tries about it (0 to 1; a try that did not move it counts 0)",
+    "spurious": "how much it moved when an UNRELATED thing was changed, averaged over the "
+                "unrelated tries (0 to 1; a try it held in counts 0)",
+    "trust": "grounded x (1 - spurious): high only when it moved for its own thing and "
+             "held for unrelated ones. Not the model's own trust number on the rec"}
+
+
+def _take_bar(name: str, value: Any, word: Any = None, tip: str = "") -> Any:
+    """One labelled bar of a recommendation: name, a track filled 0..1, the
+    number, and the word beside it. With no number the track is empty and
+    says "not tested"."""
+    has = isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
+    v = _f(value) if has else 0.0
+    return html.Span(
+        [html.Span(name, style={"flex": "0 0 54px", "fontSize": "10.5px", "color": "#64748b"}),
+         html.Span(html.Span(style={"display": "block", "height": "100%",
+                                    "width": f"{v * 100:.0f}%", "borderRadius": "4px",
+                                    "background": BAR_COL.get(name, "#64748b")}),
+                   className="iv-take-track",
+                   style={"flex": "0 0 90px", "height": "8px", "borderRadius": "4px",
+                          "background": "#e2e8f0", "overflow": "hidden"}),
+         html.Span(_two(v) if has else "not tested", className="iv-take-barnum",
+                   style={"fontSize": "10.5px", "fontWeight": "700", "margin": "0 6px",
+                          "color": "#0f172a" if has else "#94a3b8"})]
+        + ([word] if word is not None else []),
+        className="iv-take-bar", title="  |  ".join(x for x in (tip, BAR_TIP.get(name, "")) if x),
+        **{"data-bar": name, "data-value": _two(v) if has else ""},
+        style={"display": "inline-flex", "alignItems": "center", "marginRight": "14px",
+               "cursor": "help"})
+
+
+def _do_line(r: Any) -> Any:
+    """The instruction of one recommendation: a solid word, then what to do."""
+    d = r.get("instruction") if isinstance(r, dict) and isinstance(r.get("instruction"), dict) \
+        else {}
+    word = str(d.get("word") or "")
+    if not word:
+        return None
+    return html.Div(
+        [html.Span(word, className="iv-do-word", **{"data-do": word},
+                   style={"display": "inline-block", "fontSize": "10.5px", "fontWeight": "800",
+                          "letterSpacing": ".04em", "padding": "2px 9px", "borderRadius": "4px",
+                          "background": DO_COL.get(word, "#94a3b8"), "color": "#fff",
+                          "marginRight": "7px"}),
+         html.Span(str(d.get("text") or ""), style={"fontSize": "12px", "fontWeight": "600"})],
+        className="iv-do", title=str(d.get("why") or ""),
+        style={"margin": "2px 0 3px", "cursor": "help"})
+
+
 def attention_hover(a: Any) -> str:
     """The full red block as hover text, for the small box on the card."""
     a = a if isinstance(a, dict) else {}
@@ -3963,30 +4018,41 @@ def takeaway_block(g: Any) -> list:
                                                 + " \u00b7 moved "
                                                 f"{_two(_f(p.get('amount')))}",
                                     amount=_f(p.get("amount"))))
+        bars = r.get("bars") if isinstance(r.get("bars"), dict) else {}
+        strays = [_verdict_pill(str(a), stray=True) for a in _also(r)
+                  if grounding4.level_rank(str(a)) > 0]
+        tw = str(r.get("trust_word") or "")
+        do = _do_line(r)
         rows.append(html.Div(
-            [html.Span(f"#{r.get('rank')}", className="iv-take-rank",
-                       title=str(r.get("action") or ""),
-                       style={"flex": "0 0 34px", "fontWeight": "800",
-                              "fontSize": "12px", "cursor": "help", "paddingTop": "3px"}),
-             # its word, in a column of its own so the feature pills line up
-             # a second pill only when a thing it never names moved it. Held, or
-             # not tested: no pill, and the first pill's hover says which (Sunny,
-             # 2026-12-07: the long grey pill, then a tick, were both too much)
-             html.Span([_verdict_pill(str(r.get("word")), "  |  ".join(
-                           x for x in (str(r.get("phrase") or ""), _stray_says(r)) if x))]
-                       + [_verdict_pill(str(a), stray=True) for a in _also(r)
-                          if grounding4.level_rank(str(a)) > 0],
-                       className="iv-take-words",
-                       style={"flex": "0 0 300px", "paddingTop": "2px"}),
-             # the feature pills in a column of their own: a pill that does not
-             # fit wraps UNDER THE OTHER FEATURE PILLS, never under the word
-             # (Sunny, 2026-12-07: "person pill in rec 4 is below the grounded
-             # label in a new row")
-             html.Span(pills or [html.Span("nothing it declares was tried yet", style=grey)],
-                       className="iv-take-feats",
-                       style={"flex": "1 1 0", "minWidth": "0"})],
+            # THE REC FIRST, then what to do, then the evidence (Sunny,
+            # 2026-12-09: "I want to put the rec first, then instruction,
+            # what to do, based on evidence")
+            [html.Div([html.Span(f"#{r.get('rank')} ", className="iv-take-rank",
+                                 title=str(r.get("action") or ""),
+                                 style={"fontWeight": "800"}),
+                       html.Span(str(r.get("action") or ""), className="iv-take-action")],
+                      style={"fontSize": "12.5px", "fontWeight": "600", "color": "#0f172a"})]
+            + ([do] if do is not None else [])
+            # the two words of the row, each beside its bar; trust is the third.
+            # A red word only when a thing it never names moved it; held, or
+            # not tested: no word, and the first word's hover says which
+            + [html.Div(
+                [_take_bar("grounded", bars.get("grounded"),
+                           _verdict_pill(str(r.get("word")), "  |  ".join(
+                               x for x in (str(r.get("phrase") or ""), _stray_says(r)) if x))),
+                 _take_bar("spurious", bars.get("spurious"), html.Span(strays) if strays else None,
+                           "" if strays else _stray_says(r)),
+                 _take_bar("trust", bars.get("trust"),
+                           html.Span(tw, className="iv-take-trust", **{"data-trust": tw},
+                                     style={"fontSize": "10.5px", "fontWeight": "800",
+                                            "color": BAR_COL["trust"]}) if tw else None)],
+                className="iv-take-words",
+                style={"display": "flex", "flexWrap": "wrap", "rowGap": "2px"}),
+               # the features behind the bars
+               html.Div(pills or [html.Span("nothing it declares was tried yet", style=grey)],
+                        className="iv-take-feats", style={"marginTop": "2px"})],
             className="iv-take-rec", **{"data-word": str(r.get("word"))},
-            style={"margin": "3px 0", "display": "flex", "alignItems": "flex-start"}))
+            style={"margin": "0", "padding": "7px 0", "borderTop": "1px solid #e2e8f0"}))
     legend = [_take_pill(TAKE_SAYS[w], w, cls="iv-take-key") for w in TAKE_SAYS if w in used]
     foot: list = []
     m = t.get("mover")

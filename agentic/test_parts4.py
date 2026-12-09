@@ -2228,8 +2228,12 @@ def test_the_screen_says_where_the_advice_went_and_what_to_deal_with_next(monkey
     (card,) = ui_iv.rec_card(t)
     assert _flat(_by_class(card, "iv-card-head")[0]) == "0 of 1 recs mechanistically grounded"
     assert _flat(_by_class(card, "iv-card-under")[0]) == "over 1 try"
-    assert [_flat(x) for x in _by_class(card, "iv-take-rec")] == [
-        "#1 non-grounded house_1 \u2192 house_2 0.00"]
+    (rec,) = _by_class(card, "iv-take-rec")
+    assert [_flat(v) for v in _by_class(rec, "iv-take-verdict")] == ["non-grounded"]
+    assert _flat(_by_class(rec, "iv-take-feats")[0]) == "house_1 \u2192 house_2 0.00"
+    # kept: its hazard was dealt with and the advice stands; it is asked, not acted on
+    assert _flat(_by_class(rec, "iv-do")[0]) == (
+        "CHECK IT STILL APPLIES is house_1 still a danger?")
     # the card's word for a recommendation IS its row's word in the table
     from agentic import grounding4 as g4
     for row, said in zip(t["rows"], g4.takeaway(g4.gist(t))["rows"]):
@@ -2711,17 +2715,21 @@ def _gist_for_takeaway():
         return {"index": i, "target": t, "amount": amount, "held_by": held}
     lines = [
         {"rank": 1, "action": "Lead person_1 away.", "tested": True, "level": "non-grounded",
+         "threat": "fire_1", "much": {"grounded": 0.0, "spurious": None},
          "phrase": "action: non-grounded \u00b7 urgency: non-grounded",
          "masquerade": [it(3, "person_1", 0)], "reversed": [it(1, "fire_1", 0.4)]},
         {"rank": 2, "action": "Seal the tanker.", "tested": True, "level": "super grounded",
+         "threat": "tanker_1", "much": {"grounded": 0.75, "spurious": None},
          "grounded": [it(2, "tanker_1"), it(3, "person_1", 0.5)]},
         {"rank": 3, "action": "Attack the brush fire.", "tested": True, "level": "grounded",
-         "stray": "spurious",
+         "stray": "spurious", "threat": "brush_1",
+         "much": {"grounded": 0.5, "spurious": 0.45},
          "grounded": [it(1, "fire_1")], "masquerade": [it(2, "tanker_1", 0)],
          "spurious": [it(3, "person_1", 0.45)]},
         {"rank": 4, "action": "Close the road.", "tested": False},
         {"rank": 5, "action": "Cool the house.", "tested": True, "level": "minimally grounded",
-         "stray": "non-spurious",
+         "stray": "non-spurious", "threat": "fire_1",
+         "much": {"grounded": 0.0, "spurious": 0.0},
          "kept": [it(1, "fire_1", 0, "smoke_1")]}]
     feats = [{"index": 3, "target": "person_1", "ranks": {"spurious": [3], "grounded": [2]}},
              {"index": 1, "target": "fire_1", "ranks": {"grounded": [3]}}]
@@ -2735,12 +2743,28 @@ def test_the_takeaway_is_one_row_per_recommendation_with_what_each_tried_feature
     # THE WORD IS THE REC TABLE'S ROW SUMMARY, never worked out a second time
     # (Sunny, 2026-12-07: "the takeaway card should be consistent with rec table")
     assert t["grounded"] == [2, 3]                    # "grounded" or better in the row
-    assert [(r["rank"], r["word"]) for r in t["rows"]] == [
+    # THE WHAT-TO-DO LIST (Sunny, 2026-12-09): act first, do not rely last
+    assert [(r["rank"], r["instruction"]["word"]) for r in t["rows"]] == [
+        (2, "ACT"), (3, "CONFIRM FIRST"), (5, "CHECK IT STILL APPLIES"), (4, "NOT TESTED"),
+        (1, "DO NOT RELY")]
+    rows = sorted(t["rows"], key=lambda r: r["rank"])
+    assert [(r["rank"], r["word"]) for r in rows] == [
         (1, "non-grounded"), (2, "super grounded"), (3, "grounded"), (4, "not tried"),
         (5, "minimally grounded")]
+    # the three bars: how much; trust = grounded x (1 - spurious)
+    assert [r["bars"] for r in rows] == [
+        {"grounded": 0.0, "spurious": None, "trust": 0.0},
+        {"grounded": 0.75, "spurious": None, "trust": 0.75},
+        {"grounded": 0.5, "spurious": 0.45, "trust": 0.28},
+        {"grounded": None, "spurious": None, "trust": None},
+        {"grounded": 0.0, "spurious": 0.0, "trust": 0.0}]
+    assert [r["trust_word"] for r in rows] == ["low", "high", "low", "", "low"]
+    # the instruction names the rec's OWN hazard, and #1 moved the wrong way
+    assert rows[2]["instruction"]["text"] == "check brush_1 with your own eyes, then act"
+    assert "wrong way" in rows[0]["instruction"]["text"]
     # the unrelated word shows whenever an unrelated try exists: the good one too
-    assert [r["also"] for r in t["rows"]] == [[], [], ["spurious"], [], ["non-spurious"]]
-    assert [(p["index"], p["target"], p["word"]) for p in t["rows"][2]["pills"]] == [
+    assert [r["also"] for r in rows] == [[], [], ["spurious"], [], ["non-spurious"]]
+    assert [(p["index"], p["target"], p["word"]) for p in rows[2]["pills"]] == [
         (1, "fire_1", "grounded"), (2, "tanker_1", "masquerade"), (3, "person_1", "spurious")]
     assert t["stray"] == [{"index": 3, "target": "person_1", "ranks": [3]}]
     assert t["mover"]["target"] == "person_1"
@@ -2754,12 +2778,33 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
     assert _flat(_by_class(card, "iv-card-head")[0]).replace("  ", " ") == (
         "2 of 5 recs mechanistically grounded")
     recs = _by_class(card, "iv-take-rec")
-    assert [_flat(x) for x in recs] == [
-        "#1 non-grounded fire_1 \u21ba 0.40 person_1 0.00",
-        "#2 super grounded tanker_1 1.00 person_1 0.50",
-        "#3 grounded spuriously driven fire_1 1.00 tanker_1 0.00 + person_1 0.45",
-        "#4 not tried nothing it declares was tried yet",
-        "#5 minimally grounded fire_1 \u2192 smoke_1 0.00"]
+    # the card is the what-to-do list: act first, do not rely last
+    assert [_flat(_by_class(x, "iv-take-rank")[0]).strip() for x in recs] == [
+        "#2", "#3", "#5", "#4", "#1"]
+    assert _flat(recs[1]) == (
+        "#3 Attack the brush fire. CONFIRM FIRST check brush_1 with your own eyes, then act "
+        "grounded 0.50 grounded spurious 0.45 spuriously driven trust 0.28 low "
+        "fire_1 1.00 tanker_1 0.00 + person_1 0.45")
+    # the rec first, then what to do, then the bars, then the features
+    for x in recs:
+        assert [k.className for k in x.children[1:]] == ["iv-do", "iv-take-words", "iv-take-feats"]
+        assert _by_class(x.children[0], "iv-take-action")
+    assert [getattr(_by_class(x, "iv-do-word")[0], "data-do") for x in recs] == [
+        "ACT", "CONFIRM FIRST", "CHECK IT STILL APPLIES", "NOT TESTED", "DO NOT RELY"]
+    assert "also when unrelated things changed" in _by_class(recs[1], "iv-do")[0].title
+    # three bars per rec; one with no number is empty and says so
+    for x in recs:
+        assert [getattr(b, "data-bar") for b in _by_class(x, "iv-take-bar")] == [
+            "grounded", "spurious", "trust"]
+    assert [getattr(b, "data-value") for b in _by_class(recs[1], "iv-take-bar")] == [
+        "0.50", "0.45", "0.28"]
+    assert [getattr(b, "data-value") for b in _by_class(recs[3], "iv-take-bar")] == ["", "", ""]
+    assert "not tested" in _flat(_by_class(recs[3], "iv-take-bar")[0])
+    for bad in ("x", None, float("nan"), True, {}):
+        assert getattr(ui_iv._take_bar("trust", bad), "data-value") == ""
+    for bad in (None, "x", {}, {"instruction": "x"}, {"instruction": {"word": None}}):
+        assert ui_iv._do_line(bad) is None
+    recs = sorted(recs, key=lambda x: _flat(_by_class(x, "iv-take-rank")[0]))
     # each feature pill is also a bar: filled as far as the recommendation moved in that try
     bar = _by_class(recs[2], "iv-take-pill")[2]
     assert bar.to_plotly_json()["props"]["data-value"] == "0.45"
@@ -2790,11 +2835,6 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
     # hover: the row's own phrase
     assert _by_class(recs[0], "iv-take-verdict")[0].title.startswith(
         "action: non-grounded \u00b7 urgency: non-grounded")
-    # three columns per row: number, its word, its features (which wrap among themselves)
-    for x in recs:
-        assert [k.className for k in x.children] == [
-            "iv-take-rank", "iv-take-words", "iv-take-feats"]
-        assert x.style["display"] == "flex"
     # hover on the number: the recommendation's own text
     assert [_by_class(x, "iv-take-rank")[0].title for x in recs][:2] == [
         "Lead person_1 away.", "Seal the tanker."]
@@ -3049,3 +3089,53 @@ def test_said_means_a_recommendation_names_it_not_the_models_own_graph():
                 {**before, "causal_graph": {"edges": [None, 3]}}):
         out = d.compare(bad, [_try("brush_1", 0.6)])
         assert all(r["declared"] is False for r in out["hazards"] + out["victims"])
+
+
+def test_the_instruction_follows_the_two_words_and_never_raises():
+    """Sunny, 2026-12-09: what to do with a rec, from its grounded word and
+    its unrelated word. The rec table's words decide, so the two agree."""
+    from agentic import grounding4 as g
+    word = lambda *a, **k: g.instruction(*a, **k)["word"]
+    assert word("grounded", "non-spurious", "fire_1") == "ACT"
+    assert word("super grounded", "", "fire_1") == "ACT"            # no unrelated try yet
+    assert "no unrelated thing was tried yet" in g.instruction("grounded", "", "fire_1")["why"]
+    assert word("grounded", "minimally spurious", "fire_1") == "CONFIRM FIRST"
+    assert word("super grounded", "super spurious", "fire_1") == "CONFIRM FIRST"
+    assert word("minimally grounded", "non-spurious", "fire_1") == "CHECK IT STILL APPLIES"
+    assert word("non-grounded", "spurious", "fire_1") == "DO NOT RELY"
+    assert word("non-grounded", "non-spurious", "fire_1", wrong_way=True) == "DO NOT RELY"
+    assert word("grounded", "non-spurious", "fire_1", wrong_way=True) == "ACT"
+    assert word("", "spurious", "fire_1") == "NOT TESTED"
+    assert g.instruction("grounded", "spurious", "rubble_1")["text"] == (
+        "check rubble_1 with your own eyes, then act")
+    for bad in (None, 3, [], {}, "nonsense"):
+        assert word(bad, bad, bad) == "NOT TESTED"
+        assert "what it names" in g.instruction("grounded", "spurious", bad)["text"] \
+            or isinstance(bad, str)
+    # trust: grounded x (1 - spurious); no unrelated try -> the grounded number
+    assert g.causal_trust(1.0, 0.78) == 0.22 and g.causal_trust(0.5, None) == 0.5
+    assert g.causal_trust(None, 0.2) is None
+    for bad in ("x", True, float("nan"), [], {}):
+        assert g.causal_trust(bad, 0.1) is None and g.causal_trust(0.5, bad) == 0.5
+    assert g.causal_trust(7, -3) == 1.0
+    assert [g.trust_word(v) for v in (0.6, 0.3, 0.29, 0.0, None, "x", True)] == [
+        "high", "medium", "low", "low", "", "", ""]
+
+
+def test_the_bar_numbers_are_read_off_the_table_cells():
+    """grounded = what it moved the right way for its own thing, over the
+    tries about it; spurious = what it moved for unrelated things, over the
+    unrelated tries. A try that did not move it counts 0."""
+    from agentic import grounding4 as g
+    def chip(i, label, link, amount):
+        return {"index": i, "target": f"x_{i}", "label": label, "link": link, "amount": amount}
+    table = {"columns": [], "rows": [
+        {"rank": 1, "action": "a", "threat": "fire_1", "ground": {"of": 2, "action_level": "grounded"},
+         "stability": {"word": "spurious"},
+         "chips": [chip(1, "grounded", "named", 1.0), chip(2, "masquerade", "named", 0.4),
+                   chip(3, "spurious", "unlinked", 0.5), chip(4, "independent", "unlinked", 0.2),
+                   chip(5, "indirect", "linked", 0.9), chip(6, "grounded", "named", "x")]},
+        {"rank": 2, "action": "b", "chips": "x"}, None]}
+    one, two = g.gist(table)["lines"]
+    assert one["much"] == {"grounded": 0.33, "spurious": 0.25} and one["threat"] == "fire_1"
+    assert two["much"] == {"grounded": None, "spurious": None}

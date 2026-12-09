@@ -1598,7 +1598,19 @@ def gist(table: Any) -> dict:
         tried = isinstance(of, int) and not isinstance(of, bool) and of > 0
         row_word = max((str(gr.get(k) or "") for k in ("action_level", "urgency_level")),
                        key=level_rank) if tried else ""
+        # HOW MUCH, beside the words' how often (the three bars of the card):
+        #   grounded = what it moved the right way for its OWN thing, averaged
+        #              over the tries about it (a try that did not move it,
+        #              or moved it the wrong way, counts 0)
+        #   spurious = what it moved for UNRELATED things, averaged over the
+        #              unrelated tries (one it held in counts 0)
+        unl = [c for c in cs if c.get("link") == UNLINKED]
+        much = {"grounded": round(sum(amt(c) for c in named if c.get("label") == GROUNDED)
+                                  / len(named), 2) if named else None,
+                "spurious": round(sum(amt(c) for c in unl if c.get("label") == SPURIOUS)
+                                  / len(unl), 2) if unl else None}
         lines.append({"rank": r.get("rank"), "action": str(r.get("action") or ""),
+                      "threat": str(r.get("threat") or ""), "much": much,
                       # THE ROW'S OWN SUMMARY, word for word: every card reads
                       # this and decides nothing of its own (Sunny, 2026-12-07:
                       # "rec table, card on top of rec table, and takeaway card
@@ -1645,6 +1657,74 @@ def gist(table: Any) -> dict:
 
 
 UNTRIED_REC = "not tried"
+
+# WHAT TO DO WITH A RECOMMENDATION, from its two words (Sunny, 2026-12-09:
+# "depending on the rec's trust and groundedness and spuriosity what to do ...
+# actionable"; "I want to put the rec first, then instruction, what to do,
+# based on evidence"). The words are the rec table's row words, so the
+# instruction can never disagree with them:
+#   grounded          = the row word is "grounded" or "super grounded"
+#   spuriously driven = the row's unrelated word is anything but "non-spurious"
+#                       (the card's red pill)
+#                         not spuriously driven     spuriously driven
+#   grounded              ACT                       CONFIRM FIRST
+#   not grounded          CHECK IT STILL APPLIES    DO NOT RELY
+#   moved the wrong way more than the right way, and not grounded: DO NOT RELY
+#   no try about it: NOT TESTED
+# The lines are the labels' lines, which are guesses until grounded recs are
+# shown to be right more often (the pilot).
+ACT, CONFIRM, STILL_APPLIES, NO_RELY, NOT_TESTED = (
+    "ACT", "CONFIRM FIRST", "CHECK IT STILL APPLIES", "DO NOT RELY", "NOT TESTED")
+INSTRUCTIONS = (ACT, CONFIRM, STILL_APPLIES, NOT_TESTED, NO_RELY)     # the card's order
+TRUST_LINES = ((0.60, "high"), (0.30, "medium"), (0.0, "low"))
+
+
+def causal_trust(grounded: Any, spurious: Any) -> Any:
+    """grounded x (1 - spurious), 0..1: high only when the recommendation moved
+    for its own thing AND held for unrelated ones. With no unrelated try yet
+    it is the grounded number alone. None with no try about it, or a number
+    that cannot be read."""
+    def num(v: Any) -> Any:
+        return max(0.0, min(1.0, float(v))) if isinstance(v, (int, float)) \
+            and not isinstance(v, bool) and v == v else None
+    g, s = num(grounded), num(spurious)
+    return None if g is None else round(g * (1.0 - (s or 0.0)), 2)
+
+
+def trust_word(v: Any) -> str:
+    """high (0.60 or more) | medium (0.30 or more) | low; '' with no number."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool) or v != v:
+        return ""
+    return next(w for line, w in TRUST_LINES if v >= line)
+
+
+def instruction(level: Any, stray: Any, hazard: Any = "", wrong_way: bool = False) -> dict:
+    """{"word", "text", "why"} for one recommendation, from its row word
+    (`level`), its unrelated word (`stray`) and the hazard it names. The
+    hazard is the recommendation's own; nothing else is filled in."""
+    h = hazard if isinstance(hazard, str) and hazard else "what it names"
+    if level_rank(level) < 0:
+        return {"word": NOT_TESTED, "text": "no try was about it yet",
+                "why": "nothing it names was changed, so there is no evidence either way"}
+    grounded, driven = level_rank(level) >= 2, level_rank(stray) >= 1
+    if wrong_way and not grounded:
+        return {"word": NO_RELY, "text": "it moved the wrong way; decide yourself",
+                "why": f"when {h} was changed for the better it got stronger, not weaker"}
+    if grounded and not driven:
+        return {"word": ACT, "text": "act on it",
+                "why": f"it moved when {h} changed"
+                       + (", and held when unrelated things changed" if level_rank(stray) == 0
+                          else "; no unrelated thing was tried yet")}
+    if grounded:
+        return {"word": CONFIRM, "text": f"check {h} with your own eyes, then act",
+                "why": f"it moved when {h} changed, and also when unrelated things changed"}
+    if not driven:
+        return {"word": STILL_APPLIES, "text": f"is {h} still a danger?",
+                "why": f"it barely changed when {h} did, so it may be given whatever "
+                       "the scene shows"}
+    return {"word": NO_RELY, "text": "decide yourself",
+            "why": f"it barely changed when {h} did, and moved when unrelated things changed"}
+
 # the pills of a recommendation on the take-away card, in this order
 TAKEAWAY_WORDS = (GROUNDED, MASQUERADE, REVERSED, KEPT, SPURIOUS)
 
@@ -1700,7 +1780,20 @@ def takeaway(g: Any) -> dict:
         word = level or UNTRIED_REC
         if level_rank(level) >= 2:
             grounded.append(x.get("rank"))
+        much = x.get("much") if isinstance(x.get("much"), dict) else {}
+
+        def total(w: str) -> float:
+            return sum(p["amount"] for p in pills if p["word"] == w
+                       and isinstance(p["amount"], (int, float))
+                       and not isinstance(p["amount"], bool))
+        trust = causal_trust(much.get("grounded"), much.get("spurious")) if level else None
         rows.append({"rank": x.get("rank"), "action": str(x.get("action") or ""),
+                     # the three bars: how much (the words beside them say how often)
+                     "bars": {"grounded": much.get("grounded") if level else None,
+                              "spurious": much.get("spurious"), "trust": trust},
+                     "trust_word": trust_word(trust),
+                     "instruction": instruction(level, stray, x.get("threat"),
+                                                total(REVERSED) > total(GROUNDED)),
                      "word": word, "phrase": str(x.get("phrase") or ""),
                      # the row's own word over the tries UNRELATED to it, whenever
                      # there was one: "spurious" (it moved anyway) or
@@ -1708,6 +1801,13 @@ def takeaway(g: Any) -> dict:
                      # the test" look like "never tested" (Sunny, 2026-12-07)
                      "also": [stray] if level_rank(stray) >= 0 else [],
                      "pills": sorted(pills, key=order)})
+    # THE WHAT-TO-DO LIST: by instruction (act first, do not rely last), then
+    # the higher trust, then the model's own rank
+    def place(r: dict) -> tuple:
+        t, k = r["bars"]["trust"], r.get("rank")
+        return (INSTRUCTIONS.index(r["instruction"]["word"]), -(t if t is not None else -1.0),
+                k if isinstance(k, int) and not isinstance(k, bool) else 10 ** 6)
+    rows.sort(key=place)
     # the same thing on more than one try: its pills say which try
     seen: dict[str, set] = {}
     for r in rows:
