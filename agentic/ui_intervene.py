@@ -3894,10 +3894,20 @@ def _stray_says(r: Any) -> str:
     return HELD_SAYS if 0 in ranks else UNTESTED_SAYS
 
 
-def _verdict_pill(word: str, tip: str = "", stray: bool = False) -> Any:
+def _verdict_pill(word: str, tip: str = "", stray: bool = False, plain: bool = False) -> Any:
+    """The row's word. `plain`: coloured text, not a solid pill (on the
+    what-to-do card only the instruction is solid; Sunny, 2026-12-09:
+    "get it immediately without any eye squinting")."""
     from agentic import grounding4
     colour = (HELD_COL if grounding4.level_rank(word) == 0 else CAUSAL_COL["spurious"][1]) \
         if stray else VERDICT_COL.get(grounding4.level_rank(word), "#94a3b8")
+    if plain:
+        return html.Span(grounding4.driven_word(word) if stray else word,
+                         className="iv-take-verdict", **{"data-word": word},
+                         title="  |  ".join(x for x in (tip, STRAY_TIP if stray else VERDICT_TIP)
+                                            if x),
+                         style={"fontSize": "12.5px", "fontWeight": "700", "color": colour,
+                                "whiteSpace": "nowrap", "cursor": "help"})
     return html.Span(grounding4.driven_word(word) if stray else word,
                      className="iv-take-verdict", **{"data-word": word},
                      title="  |  ".join(x for x in (tip, STRAY_TIP if stray else VERDICT_TIP)
@@ -3928,22 +3938,30 @@ def _take_bar(name: str, value: Any, word: Any = None, tip: str = "") -> Any:
     says "not tested"."""
     has = isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
     v = _f(value) if has else 0.0
-    return html.Span(
-        [html.Span(name, style={"flex": "0 0 54px", "fontSize": "10.5px", "color": "#64748b"}),
+    return html.Div(
+        [html.Span(name, style={"flex": "0 0 66px", "fontSize": "12.5px", "color": "#475569"}),
          html.Span(html.Span(style={"display": "block", "height": "100%",
-                                    "width": f"{v * 100:.0f}%", "borderRadius": "4px",
+                                    "width": f"{v * 100:.0f}%", "borderRadius": "5px",
                                     "background": BAR_COL.get(name, "#64748b")}),
                    className="iv-take-track",
-                   style={"flex": "0 0 90px", "height": "8px", "borderRadius": "4px",
+                   style={"flex": "0 0 180px", "height": "10px", "borderRadius": "5px",
                           "background": "#e2e8f0", "overflow": "hidden"}),
          html.Span(_two(v) if has else "not tested", className="iv-take-barnum",
-                   style={"fontSize": "10.5px", "fontWeight": "700", "margin": "0 6px",
+                   style={"flex": "0 0 44px", "fontSize": "13px", "fontWeight": "800",
+                          "margin": "0 8px", "whiteSpace": "nowrap",
                           "color": "#0f172a" if has else "#94a3b8"})]
         + ([word] if word is not None else []),
         className="iv-take-bar", title="  |  ".join(x for x in (tip, BAR_TIP.get(name, "")) if x),
         **{"data-bar": name, "data-value": _two(v) if has else ""},
-        style={"display": "inline-flex", "alignItems": "center", "marginRight": "14px",
-               "cursor": "help"})
+        style={"display": "flex", "alignItems": "center", "margin": "2px 0", "cursor": "help"})
+
+
+def do_counts(rows: Any) -> list:
+    """[(instruction, how many recs)] in the card's order, zeros left out."""
+    from agentic import grounding4
+    said = [str(r["instruction"].get("word") or "") for r in (rows if isinstance(rows, list) else [])
+            if isinstance(r, dict) and isinstance(r.get("instruction"), dict)]
+    return [(w, said.count(w)) for w in grounding4.INSTRUCTIONS if said.count(w)]
 
 
 def _do_line(r: Any) -> Any:
@@ -3955,13 +3973,14 @@ def _do_line(r: Any) -> Any:
         return None
     return html.Div(
         [html.Span(word, className="iv-do-word", **{"data-do": word},
-                   style={"display": "inline-block", "fontSize": "10.5px", "fontWeight": "800",
-                          "letterSpacing": ".04em", "padding": "2px 9px", "borderRadius": "4px",
+                   style={"display": "inline-block", "fontSize": "13px", "fontWeight": "800",
+                          "letterSpacing": ".04em", "padding": "3px 12px", "borderRadius": "5px",
                           "background": DO_COL.get(word, "#94a3b8"), "color": "#fff",
-                          "marginRight": "7px"}),
-         html.Span(str(d.get("text") or ""), style={"fontSize": "12px", "fontWeight": "600"})],
+                          "marginRight": "10px"}),
+         html.Span(str(d.get("text") or ""),
+                   style={"fontSize": "14px", "fontWeight": "600", "color": "#0f172a"})],
         className="iv-do", title=str(d.get("why") or ""),
-        style={"margin": "2px 0 3px", "cursor": "help"})
+        style={"margin": "5px 0 7px", "cursor": "help"})
 
 
 def attention_hover(a: Any) -> str:
@@ -4024,12 +4043,12 @@ def takeaway_block(g: Any) -> list:
         # table's word calls driven but that moved little says so quietly
         driven = r.get("driven") if isinstance(r.get("driven"), bool) else True
         said = [str(a) for a in _also(r) if grounding4.level_rank(str(a)) > 0]
-        strays = [_verdict_pill(a, stray=True) for a in said] if driven else [
+        strays = [_verdict_pill(a, stray=True, plain=True) for a in said] if driven else [
             html.Span("moved a little", className="iv-take-little",
                       title=f"the table's word is \u201c{grounding4.driven_word(a)}\u201d (how "
                             "often it moved for unrelated things); it moved little each time, "
                             f"under {grounding4.DRIVEN_FROM:.2f}, so it counts as held",
-                      style={"fontSize": "10.5px", "color": HELD_COL, "cursor": "help"})
+                      style={"fontSize": "12.5px", "color": HELD_COL, "cursor": "help"})
             for a in said[:1]]
         tw = str(r.get("trust_word") or "")
         do = _do_line(r)
@@ -4041,7 +4060,8 @@ def takeaway_block(g: Any) -> list:
                                  title=str(r.get("action") or ""),
                                  style={"fontWeight": "800"}),
                        html.Span(str(r.get("action") or ""), className="iv-take-action")],
-                      style={"fontSize": "12.5px", "fontWeight": "600", "color": "#0f172a"})]
+                      style={"fontSize": "15px", "fontWeight": "700", "color": "#0f172a",
+                             "lineHeight": "1.3"})]
             + ([do] if do is not None else [])
             # the two words of the row, each beside its bar; trust is the third.
             # A red word only when a thing it never names moved it; held, or
@@ -4049,29 +4069,33 @@ def takeaway_block(g: Any) -> list:
             + [html.Div(
                 [_take_bar("grounded", bars.get("grounded"),
                            _verdict_pill(str(r.get("word")), "  |  ".join(
-                               x for x in (str(r.get("phrase") or ""), _stray_says(r)) if x))),
+                               x for x in (str(r.get("phrase") or ""), _stray_says(r)) if x),
+                                         plain=True)),
                  _take_bar("spurious", bars.get("spurious"), html.Span(strays) if strays else None,
                            "" if strays else _stray_says(r)),
                  _take_bar("trust", bars.get("trust"),
                            html.Span(tw, className="iv-take-trust", **{"data-trust": tw},
-                                     style={"fontSize": "10.5px", "fontWeight": "800",
+                                     style={"fontSize": "12.5px", "fontWeight": "800",
                                             "color": TRUST_COL.get(tw, "#64748b")})
                            if tw else None)],
-                className="iv-take-words",
-                style={"display": "flex", "flexWrap": "wrap", "rowGap": "2px"}),
+                className="iv-take-words"),
                # the features behind the bars: the proof, folded (the message is
                # the instruction and the bars; Sunny, 2026-12-09: "tidy up")
                html.Details(
                    [html.Summary(f"why \u00b7 {len(pills)} tr{'y' if len(pills) == 1 else 'ies'}"
                                  if pills else "why \u00b7 nothing it declares was tried yet",
-                                 style={"fontSize": "10.5px", "color": "#64748b",
-                                        "cursor": "pointer"}),
+                                 style={"fontSize": "12px", "color": "#64748b",
+                                        "cursor": "pointer", "marginTop": "4px"}),
                     html.Div(pills or [html.Span("nothing it declares was tried yet",
                                                  style=grey)],
                              className="iv-take-feats", style={"marginTop": "2px"})],
                    className="iv-take-why")],
             className="iv-take-rec", **{"data-word": str(r.get("word"))},
-            style={"margin": "0", "padding": "7px 0", "borderTop": "1px solid #e2e8f0"}))
+            style={"margin": "10px 0", "padding": "10px 14px", "borderRadius": "6px",
+                   "background": "#fff", "border": "1px solid #e2e8f0",
+                   "borderLeft": "6px solid " + DO_COL.get(
+                       str((r.get("instruction") or {}).get("word")
+                           if isinstance(r.get("instruction"), dict) else ""), "#cbd5e1")}))
     legend = [_take_pill(TAKE_SAYS[w], w, cls="iv-take-key") for w in TAKE_SAYS if w in used]
     foot: list = []
     m = t.get("mover")
@@ -4095,8 +4119,22 @@ def takeaway_block(g: Any) -> list:
                  style={"fontSize": "19px", "fontWeight": "800", "color": "#0f172a"}),
         html.Div(f"over {tries} tr{'y' if tries == 1 else 'ies'}", className="iv-card-under",
                  style={"fontSize": "11.5px", "color": "#64748b", "marginBottom": "6px"}),
+        # how many of each instruction, at a glance
+        html.Div([html.Span(f"{n} {w}", className="iv-do-count", **{"data-do": w},
+                            style={"display": "inline-block", "fontSize": "12.5px",
+                                   "fontWeight": "800", "letterSpacing": ".03em",
+                                   "padding": "2px 10px", "marginRight": "6px",
+                                   "borderRadius": "5px", "color": "#fff",
+                                   "background": DO_COL.get(w, "#94a3b8")})
+                  for w, n in do_counts(t.get("rows"))], className="iv-do-counts"),
         *rows,
-        html.Div(legend, className="iv-take-legend", style={"marginTop": "6px", "opacity": ".8"}),
+        # what the pill colours under "why" mean: folded with them
+        html.Details([html.Summary("what the colours under \u201cwhy\u201d mean",
+                                   style={"fontSize": "12px", "color": "#64748b",
+                                          "cursor": "pointer"}),
+                      html.Div(legend, className="iv-take-legend",
+                               style={"marginTop": "4px", "opacity": ".8"})],
+                     className="iv-take-legend-fold") if legend else None,
         *([html.Div(foot, className="iv-take-foot",
                     style={"borderTop": "1px solid #e2e8f0", "marginTop": "8px",
                            "paddingTop": "6px"})] if foot else []),

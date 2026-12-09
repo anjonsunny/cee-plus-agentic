@@ -2837,7 +2837,8 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
     assert ui_iv.HELD_SAYS not in first[2] and ui_iv.UNTESTED_SAYS not in first[2]
     for bad in (None, "x", {"also": "spurious"}, {"also": [None, 3]}):
         assert ui_iv._stray_says(bad) == ui_iv.UNTESTED_SAYS and ui_iv._also(bad) in ([], [None, 3])
-    assert moved.style["background"] == ui_iv.CAUSAL_COL["spurious"][1]
+    # on the card the row's words are coloured TEXT: only the instruction is solid
+    assert moved.style["color"] == ui_iv.CAUSAL_COL["spurious"][1] and "background" not in moved.style
     # hover: the row's own phrase
     assert _by_class(recs[0], "iv-take-verdict")[0].title.startswith(
         "action: non-grounded \u00b7 urgency: non-grounded")
@@ -3262,3 +3263,23 @@ def test_the_card_is_tidy_who_is_asked_about_one_footer_label_and_a_coloured_tru
     words = _by_class(row, "iv-take-trust")
     assert {getattr(w, "data-trust"): w.style["color"] for w in words} == {
         "low": ui_iv.TRUST_COL["low"], "high": ui_iv.TRUST_COL["high"]}
+
+
+def test_the_card_reads_at_a_glance_counts_on_top_a_coloured_edge_one_bar_per_line():
+    """Sunny, 2026-12-09: "get it immediately without any eye squinting"."""
+    from agentic import ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    (row,) = ui_iv.takeaway_block(_gist_for_takeaway())
+    # how many of each instruction, under the headline
+    assert [_flat(x) for x in _by_class(row, "iv-do-count")] == [
+        "1 ACT", "1 CONFIRM FIRST", "1 CHECK IT STILL APPLIES", "1 NOT TESTED", "1 DO NOT RELY"]
+    # each rec carries its instruction's colour down its left edge
+    for rec in _by_class(row, "iv-take-rec"):
+        word = getattr(_by_class(rec, "iv-do-word")[0], "data-do")
+        assert rec.style["borderLeft"].endswith(ui_iv.DO_COL[word])
+        # one bar per line, lined up
+        assert all(b.style["display"] == "flex" for b in _by_class(rec, "iv-take-bar"))
+    # the pill key is folded with the pills
+    assert _by_class(_by_class(row, "iv-take-legend-fold")[0], "iv-take-legend")
+    for bad in (None, "x", [None, 3, {}, {"instruction": "x"}, {"instruction": {}}]):
+        assert ui_iv.do_counts(bad) == []
