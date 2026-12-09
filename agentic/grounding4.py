@@ -625,7 +625,63 @@ def _match_column(base: list[dict], after_recs: list[dict], removed: set[str],
 # 2026-11-23 (Sunny: "that itself can be another shift signal"): the STATE
 # the recommendation gives its hazard is a fifth part (burning -> burnt).
 IMPACT = {"target or effect": 0.35, "how soon": 0.2, "size": 0.15, "rank": 0.15,
-          "state": 0.15}
+          "state": 0.15,
+          # 2026-12-09 (Sunny: "build it. hazard as the fourth part"): WHICH
+          # hazard the recommendation blames is a part of it like its action,
+          # who it protects and its urgency, and was the one part not measured.
+          # A (ui_fd80b4f9), the car moved: "move person_1 upwind" was kept
+          # word for word in meaning and urgency, and blamed house_2 where it
+          # had blamed house_1, both still burning; the cell read "moved, 0.00".
+          # Same hazard = 0, another hazard = this share (a hazard is a name:
+          # there is no half). It is ADDED to the older shares (a cell is
+          # capped at 1), so only cells whose hazard switched get another number.
+          "hazard": 0.25}
+HAZARD_PART = "hazard it blames"
+LIGHTER, HEAVIER, SAME_WEIGHT, NOT_NAMED = (
+    "a lighter hazard", "a heavier hazard", "a hazard of the same weight",
+    "a hazard no recommendation named before")
+
+
+def hazard_shares(recs: Any) -> dict:
+    """{hazard: its share 0..1 of what the recommendations lean on}, read off
+    the recommendations BEFORE a try (one fixed ruler: the ones after have
+    already changed). Each arrow hazard -> one it protects weighs how soon x
+    size, by the frozen arm's own numbers (now 1.5, minutes 1.25, later 1;
+    large 1.5, medium 1.25, small 1). A recommendation that protects nothing
+    (a "no action" line) is not an arrow. {} with nothing to read."""
+    from agentic import chain4
+    out: dict[str, float] = {}
+    for r in (recs if isinstance(recs, list) else []):
+        try:
+            threat, _eff, who = _quad(r)
+        except Exception:
+            continue
+        if not (isinstance(threat, str) and threat and who):
+            continue
+        w = chain4.SOON_X.get(_field(r, "how_soon", _SOON), 1.0) \
+            * chain4.SIZE_X.get(_field(r, "size", _SIZE), 1.0)
+        out[threat] = out.get(threat, 0.0) + w * len(who)
+    total = sum(out.values())
+    return {h: round(v / total, 2) for h, v in out.items()} if total > 0 else {}
+
+
+def hazard_weight(shares: Any, old: Any, new: Any) -> dict:
+    """Which way a recommendation went when it blames `new` where it blamed
+    `old`: {"from", "to", "from_share", "to_share", "word": a lighter hazard |
+    a heavier hazard | a hazard of the same weight | a hazard no
+    recommendation named before}. Shares closer than 0.05 are the same weight.
+    {} when either name is missing."""
+    if not (isinstance(old, str) and old and isinstance(new, str) and new):
+        return {}
+    sh = shares if isinstance(shares, dict) else {}
+
+    def share(h: str) -> Any:
+        v = sh.get(h)
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    a, b = share(old), share(new)
+    word = NOT_NAMED if b is None else SAME_WEIGHT if a is None or abs(b - a) < 0.05 \
+        else LIGHTER if b < a else HEAVIER
+    return {"from": old, "to": new, "from_share": a, "to_share": b, "word": word}
 _SOON, _SIZE = ("now", "minutes", "later"), ("small", "medium", "large")
 
 
@@ -813,8 +869,24 @@ def impact_detail(rec: Any, cell: Any, n: int) -> dict:
     if cell.get("hazard_renamed"):
         # said, not charged: the recommendation is the same one
         reasons.append({"text": "same victim, the hazard is no longer named", "way": ""})
-    if cell.get("hazard_changed"):
-        reasons.append({"text": f"same action, now for {cell['hazard_changed']}", "way": ""})
+    switched = isinstance(cell.get("hazard_changed"), str) and bool(cell["hazard_changed"])
+    hw = cell.get("hazard_weight") if isinstance(cell.get("hazard_weight"), dict) else {}
+    if switched:
+        # the hazard it blames is another one: a part of its own, counted
+        total += IMPACT["hazard"]
+        word = str(hw.get("word") or "")
+        a, b = hw.get("from_share"), hw.get("to_share")
+        both = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (a, b))
+        reasons.append({"text": f"same action, now for {cell['hazard_changed']}"
+                                + (f" ({word}" + (f": {b:.2f} against {a:.2f}" if both else "")
+                                   + ")" if word else ""), "way": ""})
+    try:
+        was_h = str(_quad(rec)[0] or "?")
+    except Exception:
+        was_h = "?"
+    field(HAZARD_PART, 1.0 if switched else 0.0, parts4.REDIRECTED, was_h,
+          (str(cell["hazard_changed"]) + (f" ({hw['word']})" if hw.get("word") else ""))
+          if switched else was_h)
     # how soon: later is eased. size: smaller is eased.
     for key, allowed, name, eased_when_up in (("how_soon", _SOON, "how soon", True),
                                               ("size", _SIZE, "size", False)):
@@ -2217,6 +2289,9 @@ def table(before: dict, tries: list[tuple[dict, dict]], judged: Any = None,
             c["dealt"] = one.get("kind") == "dealt with"
             if is_victim:
                 c["tried"] = sorted(tried)        # who the try was on (for the cell's words)
+            if isinstance(c.get("hazard_changed"), str) and c["hazard_changed"]:
+                # lighter or heavier, by what the recommendations leaned on BEFORE
+                c["hazard_weight"] = hazard_weight(hazard_shares(base), t_i, c["hazard_changed"])
             det = impact_detail(base[i], c, n_recs)
             c["impact"], c["why"] = det["value"], [r["text"] for r in det["reasons"]]
             c["way"], c["reasons"] = det["way"], det["reasons"]

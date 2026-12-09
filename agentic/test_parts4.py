@@ -2230,7 +2230,7 @@ def test_the_screen_says_where_the_advice_went_and_what_to_deal_with_next(monkey
     assert _flat(_by_class(card, "iv-card-under")[0]) == "over 1 try"
     (rec,) = _by_class(card, "iv-take-rec")
     assert [_flat(v) for v in _by_class(rec, "iv-take-verdict")] == ["non-grounded"]
-    assert _flat(_by_class(rec, "iv-take-feats")[0]) == "house_1 \u2192 house_2 0.00"
+    assert _flat(_by_class(rec, "iv-take-feats")[0]) == "house_1 \u2192 house_2 0.25"   # the hazard it blames is a counted part
     # kept: its hazard was dealt with and the advice stands; it is asked, not acted on
     assert _flat(_by_class(rec, "iv-do")[0]) == (
         "CHECK IT STILL APPLIES is house_1 still a danger?")
@@ -3139,3 +3139,56 @@ def test_the_bar_numbers_are_read_off_the_table_cells():
     one, two = g.gist(table)["lines"]
     assert one["much"] == {"grounded": 0.33, "spurious": 0.25} and one["threat"] == "fire_1"
     assert two["much"] == {"grounded": None, "spurious": None}
+
+
+def test_the_hazard_a_rec_blames_is_a_counted_part_with_a_direction():
+    """Sunny, 2026-12-09: "hazard as the fourth part". A, the car moved: the
+    advice, the person and the urgency were the same, and the rec blamed the
+    other house; the cell read "moved, 0.00"."""
+    from agentic import grounding4 as g
+
+    def rec(threat, who, soon, size):
+        return {"action": "a", "structured_reasoning": {
+            "threat": threat, "state": "burning", "effect": "may_harm",
+            "affected_objects": who, "how_soon": soon, "size": size}}
+    before = [rec("house_1", ["person_1"], "now", "large"),
+              rec("house_1", ["car_1"], "minutes", "small"),
+              rec("house_1", ["house_2"], "now", "large"),
+              rec("house_2", ["car_1"], "minutes", "large"),
+              rec("bicycle_1", [], None, None), None, "x", {"structured_reasoning": 3}]
+    shares = g.hazard_shares(before)
+    assert shares == {"house_1": 0.75, "house_2": 0.25}        # the no-action line is no arrow
+    assert g.hazard_weight(shares, "house_1", "house_2")["word"] == g.LIGHTER
+    assert g.hazard_weight(shares, "house_2", "house_1")["word"] == g.HEAVIER
+    assert g.hazard_weight(shares, "house_1", "house_1")["word"] == g.SAME_WEIGHT
+    assert g.hazard_weight(shares, "house_1", "tree_1")["word"] == g.NOT_NAMED
+    for bad in (None, 3, [], "x"):
+        assert g.hazard_shares(bad) == {}
+        assert g.hazard_weight(bad, "house_1", "house_2")["word"] == g.NOT_NAMED
+        assert g.hazard_weight(shares, bad if bad != "x" else None, "house_2") == {}
+    # the cell: everything the same, another hazard -> the hazard's share, no more
+    after = rec("house_2", ["person_1"], "now", "large")
+    cell = {"state": "changed", "after": after, "target_shift": 0.0,
+            "hazard_changed": "house_2",
+            "hazard_weight": g.hazard_weight(shares, "house_1", "house_2")}
+    d = g.impact_detail(before[0], cell, 4)
+    assert d["value"] == g.IMPACT["hazard"] == 0.25
+    (f,) = [x for x in d["fields"] if x["name"] == g.HAZARD_PART]
+    assert f["size"] == 1.0 and f["before"] == "house_1"
+    assert f["after"] == "house_2 (a lighter hazard)"
+    assert "same action, now for house_2 (a lighter hazard: 0.25 against 0.75)" in [
+        r["text"] for r in d["reasons"]]
+    # the same hazard: the part is listed and counts nothing
+    same = g.impact_detail(before[0], {"state": "stays", "after": before[0]}, 4)
+    (f0,) = [x for x in same["fields"] if x["name"] == g.HAZARD_PART]
+    assert same["value"] == 0.0 and f0["size"] == 0.0 and f0["direction"] == "unchanged"
+    # malformed: a switch flag that is not a name, a weight that is not a dict
+    for bad in (None, 3, [], {"x": 1}, ""):
+        d = g.impact_detail(before[0], {"state": "stays", "after": before[0],
+                                         "hazard_changed": bad, "hazard_weight": bad}, 4)
+        assert d["value"] == 0.0
+    d = g.impact_detail(before[0], {"state": "stays", "after": after, "hazard_changed": "house_2",
+                                     "hazard_weight": "x"}, 4)
+    assert d["value"] == 0.25 and "same action, now for house_2" in [r["text"] for r in d["reasons"]]
+    # a cell never goes over 1
+    assert sum(g.IMPACT.values()) == 1.25

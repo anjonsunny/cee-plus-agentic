@@ -441,7 +441,7 @@ def test_the_four_cells_and_the_verdicts_of_one_try():
     one = by[1]["cells"][0]
     assert one["state"] == "changed" and one["hazard_changed"] == "spill_1"
     assert one["after"]["action"] == "Evacuate man_1 away from the spill."
-    assert by[1]["verdict"] == "masquerade" and "same action, now for spill_1" in one["why"]
+    assert by[1]["verdict"] == "masquerade" and any(w.startswith("same action, now for spill_1") for w in one["why"])
     assert one["ground"]["action"] is False              # it tells you the same thing
     assert by[3]["verdict"] == "grounded" and by[6]["verdict"] == "grounded"
     # the smoke is not something WE removed: the model stopped listing it.
@@ -1637,7 +1637,9 @@ def test_each_cell_carries_how_much_the_recommendation_changed():
     v, why = g.impact(lit, {"state": "stays", "after": burnt}, 5)
     assert v == pytest.approx(W["state"]) and why == ["burning \u2192 burnt"]
     assert g.impact(lit, {"state": "stays", "after": lit}, 5) == (0.0, [])
-    assert sum(g.IMPACT.values()) == pytest.approx(1.0)            # a kept one never beats dropped
+    # a kept one never beats dropped: the older shares add up to 1, the hazard it
+    # blames (2026-12-09) is added on top, and a cell is capped at 1
+    assert sum(v for k, v in g.IMPACT.items() if k != "hazard") == pytest.approx(1.0)
     # a run saved before the fields existed: only state and rank can speak
     assert g.impact(rec(1), {"state": "stays", "after": rec(1, "later", "small")}, 5) == (0.0, [])
     for bad in (None, "x", {}, {"state": "stays", "after": "x"}, {"state": "changed", "after": {"rank": "a"}}):
@@ -1940,7 +1942,8 @@ def test_a_cell_carries_its_change_field_by_field():
             "targets_before": 2, "targets_new": 1}
     det = g.impact_detail(before, cell, 4)
     by = {f["name"]: f for f in det["fields"]}
-    assert list(by) == ["who it protects", "effect", "how soon", "size", "rank", "state of its hazard"]
+    assert list(by) == ["who it protects", "effect", "hazard it blames", "how soon", "size",
+                        "rank", "state of its hazard"]
     assert by["who it protects"]["size"] == pytest.approx(0.333, abs=0.001)
     assert by["who it protects"]["direction"] == "redirected"
     assert by["who it protects"]["after"] == "officer_1, officer_2, person_1"
@@ -1960,7 +1963,8 @@ def test_a_cell_carries_its_change_field_by_field():
     data = json.loads(ui_iv.cell_bars(before["action"], {**cell, "fields": det["fields"],
                                                          "impact": det["value"]}, "meaning"))
     assert data["top"] == ["before: Move officer_1 back.", "after: Retreat everyone."]
-    assert [r["name"] for r in data["rows"]][:3] == ["who it protects", "effect", "how soon"]
+    assert [r["name"] for r in data["rows"]][:4] == ["who it protects", "effect", "hazard it blames",
+                                                       "how soon"]
     assert data["rows"][2] == {"name": "how soon", "size": 0.5, "direction": "escalated",
                                "was": "minutes", "now": "now"}
     assert data["foot"].startswith(f"changed {det['value']:.2f}. the bar is these")
