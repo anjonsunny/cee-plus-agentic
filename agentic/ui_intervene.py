@@ -3912,6 +3912,7 @@ def _verdict_pill(word: str, tip: str = "", stray: bool = False) -> Any:
 DO_COL = {"ACT": "#15803d", "CONFIRM FIRST": "#b45309", "CHECK IT STILL APPLIES": "#475569",
           "NOT TESTED": "#94a3b8", "DO NOT RELY": "#b91c1c"}
 BAR_COL = {"grounded": "#16a34a", "spurious": "#dc2626", "trust": "#1d4ed8"}
+TRUST_COL = {"high": "#15803d", "medium": "#b45309", "low": "#b91c1c"}   # the word, not the bar
 BAR_TIP = {
     "grounded": "how much it moved the right way when ITS OWN thing was changed, averaged "
                 "over the tries about it (0 to 1; a try that did not move it counts 0)",
@@ -4054,12 +4055,21 @@ def takeaway_block(g: Any) -> list:
                  _take_bar("trust", bars.get("trust"),
                            html.Span(tw, className="iv-take-trust", **{"data-trust": tw},
                                      style={"fontSize": "10.5px", "fontWeight": "800",
-                                            "color": BAR_COL["trust"]}) if tw else None)],
+                                            "color": TRUST_COL.get(tw, "#64748b")})
+                           if tw else None)],
                 className="iv-take-words",
                 style={"display": "flex", "flexWrap": "wrap", "rowGap": "2px"}),
-               # the features behind the bars
-               html.Div(pills or [html.Span("nothing it declares was tried yet", style=grey)],
-                        className="iv-take-feats", style={"marginTop": "2px"})],
+               # the features behind the bars: the proof, folded (the message is
+               # the instruction and the bars; Sunny, 2026-12-09: "tidy up")
+               html.Details(
+                   [html.Summary(f"why \u00b7 {len(pills)} tr{'y' if len(pills) == 1 else 'ies'}"
+                                 if pills else "why \u00b7 nothing it declares was tried yet",
+                                 style={"fontSize": "10.5px", "color": "#64748b",
+                                        "cursor": "pointer"}),
+                    html.Div(pills or [html.Span("nothing it declares was tried yet",
+                                                 style=grey)],
+                             className="iv-take-feats", style={"marginTop": "2px"})],
+                   className="iv-take-why")],
             className="iv-take-rec", **{"data-word": str(r.get("word"))},
             style={"margin": "0", "padding": "7px 0", "borderTop": "1px solid #e2e8f0"}))
     legend = [_take_pill(TAKE_SAYS[w], w, cls="iv-take-key") for w in TAKE_SAYS if w in used]
@@ -4070,10 +4080,12 @@ def takeaway_block(g: Any) -> list:
                  _take_pill(f"{m.get('target')} \u00b7 {m.get('moved')}", "grounded",
                             f"try #{m.get('index')} \u00b7 moved {m.get('moved')} of "
                             f"{m.get('of')}", cls="iv-take-mover")]
-    for x in t.get("stray") or []:
-        foot += [html.Span("Moved one it should not ", style={"fontSize": "11.5px"}),
+    for k, x in enumerate(t.get("stray") or []):
+        # said once, then every such try
+        foot += ([html.Span("Moved one it should not ", style={"fontSize": "11.5px"})]
+                 if k == 0 else []) + [
                  _take_pill(f"{x.get('target')} \u2192 "
-                            + " ".join(f"#{k}" for k in x.get("ranks") or []), "spurious",
+                            + " ".join(f"#{n}" for n in x.get("ranks") or []), "spurious",
                             f"try #{x.get('index')}", cls="iv-take-stray")]
     tries = t.get("tries")
     card = html.Div([

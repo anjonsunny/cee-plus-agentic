@@ -2233,7 +2233,7 @@ def test_the_screen_says_where_the_advice_went_and_what_to_deal_with_next(monkey
     assert _flat(_by_class(rec, "iv-take-feats")[0]) == "house_1 \u2192 house_2 0.25"   # the hazard it blames is a counted part
     # kept: its hazard was dealt with and the advice stands; it is asked, not acted on
     assert _flat(_by_class(rec, "iv-do")[0]) == (
-        "CHECK IT STILL APPLIES is house_1 still a danger?")
+        "CHECK IT STILL APPLIES is person_1 still in danger from house_1?")
     # the card's word for a recommendation IS its row's word in the table
     from agentic import grounding4 as g4
     for row, said in zip(t["rows"], g4.takeaway(g4.gist(t))["rows"]):
@@ -2786,10 +2786,14 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
     assert _flat(recs[2]) == (
         "#3 Attack the brush fire. CONFIRM FIRST check brush_1 with your own eyes, then act "
         "grounded 0.50 grounded spurious 0.45 spuriously driven trust 0.28 low "
-        "fire_1 1.00 tanker_1 0.00 + person_1 0.45")
+        "why \u00b7 3 tries fire_1 1.00 tanker_1 0.00 + person_1 0.45")
     # the rec first, then what to do, then the bars, then the features
     for x in recs:
-        assert [k.className for k in x.children[1:]] == ["iv-do", "iv-take-words", "iv-take-feats"]
+        assert [k.className for k in x.children[1:]] == ["iv-do", "iv-take-words", "iv-take-why"]
+        # the pills are the proof: folded under "why", closed until asked
+        why = x.children[-1]
+        assert type(why).__name__ == "Details" and not getattr(why, "open", False)
+        assert _by_class(why, "iv-take-feats")
         assert _by_class(x.children[0], "iv-take-action")
     assert [getattr(_by_class(x, "iv-do-word")[0], "data-do") for x in recs] == [
         "DO NOT RELY", "ACT", "CONFIRM FIRST", "NOT TESTED", "CHECK IT STILL APPLIES"]
@@ -3234,3 +3238,27 @@ def test_the_spurious_bar_decides_the_instruction_not_how_often():
     assert _by_class(much, "iv-take-little") == []
     assert [getattr(_by_class(x, "iv-do-word")[0], "data-do") for x in (little, much)] == [
         "ACT", "CONFIRM FIRST"]
+
+
+def test_the_card_is_tidy_who_is_asked_about_one_footer_label_and_a_coloured_trust_word():
+    """Sunny, 2026-12-09: "Now tidy up"."""
+    from agentic import grounding4 as g, ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    # the question names who is protected, then the hazard
+    ask = lambda who: g.instruction("minimally grounded", "non-spurious", "building_1",
+                                    who=who)["text"]
+    assert ask(["person_1"]) == "is person_1 still in danger from building_1?"
+    assert ask(["a_1", "b_1"]) == "are a_1 and b_1 still in danger from building_1?"
+    for bad in (None, [], "person_1", [None, 3, ""], {}):
+        assert ask(bad) == "is building_1 still a danger?"
+    # "Moved one it should not" is said once, with every such try after it
+    gist = _gist_for_takeaway()
+    gist["features"].append({"index": 2, "target": "car_1", "ranks": {"spurious": [5]}})
+    (row,) = ui_iv.takeaway_block(gist)
+    foot = _by_class(row, "iv-take-foot")[0]
+    assert _flat(foot).count("Moved one it should not") == 1
+    assert len(_by_class(foot, "iv-take-stray")) == 2
+    # the trust word is coloured by what it says, not blue like its bar
+    words = _by_class(row, "iv-take-trust")
+    assert {getattr(w, "data-trust"): w.style["color"] for w in words} == {
+        "low": ui_iv.TRUST_COL["low"], "high": ui_iv.TRUST_COL["high"]}

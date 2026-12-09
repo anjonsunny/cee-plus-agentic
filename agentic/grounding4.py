@@ -1683,6 +1683,8 @@ def gist(table: Any) -> dict:
                                   / len(unl), 2) if unl else None}
         lines.append({"rank": r.get("rank"), "action": str(r.get("action") or ""),
                       "threat": str(r.get("threat") or ""), "much": much,
+                      "who": [str(v) for v in r["affected"]]
+                      if isinstance(r.get("affected"), list) else [],
                       # THE ROW'S OWN SUMMARY, word for word: every card reads
                       # this and decides nothing of its own (Sunny, 2026-12-07:
                       # "rec table, card on top of rec table, and takeaway card
@@ -1764,6 +1766,10 @@ def is_driven(stray: Any, spurious: Any = None) -> bool:
 TRUST_LINES = ((0.60, "high"), (0.30, "medium"), (0.0, "low"))
 
 
+def _and_names(names: list) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
 def causal_trust(grounded: Any, spurious: Any) -> Any:
     """grounded x (1 - spurious), 0..1: high only when the recommendation moved
     for its own thing AND held for unrelated ones. With no unrelated try yet
@@ -1784,7 +1790,7 @@ def trust_word(v: Any) -> str:
 
 
 def instruction(level: Any, stray: Any, hazard: Any = "", wrong_way: bool = False,
-                spurious: Any = None) -> dict:
+                spurious: Any = None, who: Any = None) -> dict:
     """{"word", "text", "why"} for one recommendation, from its row word
     (`level`), its unrelated word (`stray`) and the hazard it names. The
     hazard is the recommendation's own; nothing else is filled in."""
@@ -1806,7 +1812,13 @@ def instruction(level: Any, stray: Any, hazard: Any = "", wrong_way: bool = Fals
         return {"word": CONFIRM, "text": f"check {h} with your own eyes, then act",
                 "why": f"it moved when {h} changed, and also when unrelated things changed"}
     if not driven:
-        return {"word": STILL_APPLIES, "text": f"is {h} still a danger?",
+        # ask about WHO it protects: "is building_1 still a danger?" was an odd
+        # question for a man trapped at a window (E #1; Sunny, 2026-12-09)
+        names = [x for x in (who if isinstance(who, list) else []) if isinstance(x, str) and x]
+        ask = f"{'is' if len(names) == 1 else 'are'} {_and_names(names)} still in danger " \
+              f"from {h}?" if names \
+            else f"is {h} still a danger?"
+        return {"word": STILL_APPLIES, "text": ask,
                 "why": f"it barely changed when {h} did, so it may be given whatever "
                        "the scene shows"}
     return {"word": NO_RELY, "text": "decide yourself",
@@ -1881,7 +1893,7 @@ def takeaway(g: Any) -> dict:
                      "trust_word": trust_word(trust),
                      "instruction": instruction(level, stray, x.get("threat"),
                                                 total(REVERSED) > total(GROUNDED),
-                                                much.get("spurious")),
+                                                much.get("spurious"), x.get("who")),
                      "driven": is_driven(stray, much.get("spurious")),
                      "word": word, "phrase": str(x.get("phrase") or ""),
                      # the row's own word over the tries UNRELATED to it, whenever
