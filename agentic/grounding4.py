@@ -1736,8 +1736,11 @@ UNTRIED_REC = "not tried"
 # based on evidence"). The words are the rec table's row words, so the
 # instruction can never disagree with them:
 #   grounded          = the row word is "grounded" or "super grounded"
-#   spuriously driven = the row's unrelated word is anything but "non-spurious"
-#                       (the card's red pill)
+#   spuriously driven = its spurious BAR is 0.15 or more (how much it moved
+#                       for unrelated things). Until 2026-12-09 it was the
+#                       row's unrelated word (how often), and E #2 read
+#                       CONFIRM FIRST beside a bar of 0.09: "the eye believes
+#                       the bar". With no bar (an older record) the word decides.
 #                         not spuriously driven     spuriously driven
 #   grounded              ACT                       CONFIRM FIRST
 #   not grounded          CHECK IT STILL APPLIES    DO NOT RELY
@@ -1747,7 +1750,17 @@ UNTRIED_REC = "not tried"
 # shown to be right more often (the pilot).
 ACT, CONFIRM, STILL_APPLIES, NO_RELY, NOT_TESTED = (
     "ACT", "CONFIRM FIRST", "CHECK IT STILL APPLIES", "DO NOT RELY", "NOT TESTED")
-INSTRUCTIONS = (ACT, CONFIRM, STILL_APPLIES, NOT_TESTED, NO_RELY)     # the card's order
+INSTRUCTIONS = (ACT, CONFIRM, STILL_APPLIES, NOT_TESTED, NO_RELY)
+DRIVEN_FROM = 0.15                       # the "minimally" line of the feature table
+
+
+def is_driven(stray: Any, spurious: Any = None) -> bool:
+    """Did unrelated things move it enough to say so: the spurious bar at
+    DRIVEN_FROM or more; with no bar, the row's unrelated word."""
+    if isinstance(spurious, (int, float)) and not isinstance(spurious, bool) \
+            and spurious == spurious:
+        return spurious >= DRIVEN_FROM
+    return level_rank(stray) >= 1
 TRUST_LINES = ((0.60, "high"), (0.30, "medium"), (0.0, "low"))
 
 
@@ -1770,7 +1783,8 @@ def trust_word(v: Any) -> str:
     return next(w for line, w in TRUST_LINES if v >= line)
 
 
-def instruction(level: Any, stray: Any, hazard: Any = "", wrong_way: bool = False) -> dict:
+def instruction(level: Any, stray: Any, hazard: Any = "", wrong_way: bool = False,
+                spurious: Any = None) -> dict:
     """{"word", "text", "why"} for one recommendation, from its row word
     (`level`), its unrelated word (`stray`) and the hazard it names. The
     hazard is the recommendation's own; nothing else is filled in."""
@@ -1778,14 +1792,15 @@ def instruction(level: Any, stray: Any, hazard: Any = "", wrong_way: bool = Fals
     if level_rank(level) < 0:
         return {"word": NOT_TESTED, "text": "no try was about it yet",
                 "why": "nothing it names was changed, so there is no evidence either way"}
-    grounded, driven = level_rank(level) >= 2, level_rank(stray) >= 1
+    grounded, driven = level_rank(level) >= 2, is_driven(stray, spurious)
+    held = level_rank(stray) >= 0 or isinstance(spurious, (int, float))
     if wrong_way and not grounded:
         return {"word": NO_RELY, "text": "it moved the wrong way; decide yourself",
                 "why": f"when {h} was changed for the better it got stronger, not weaker"}
     if grounded and not driven:
         return {"word": ACT, "text": "act on it",
                 "why": f"it moved when {h} changed"
-                       + (", and held when unrelated things changed" if level_rank(stray) == 0
+                       + (", and held when unrelated things changed" if held
                           else "; no unrelated thing was tried yet")}
     if grounded:
         return {"word": CONFIRM, "text": f"check {h} with your own eyes, then act",
@@ -1865,7 +1880,9 @@ def takeaway(g: Any) -> dict:
                               "spurious": much.get("spurious"), "trust": trust},
                      "trust_word": trust_word(trust),
                      "instruction": instruction(level, stray, x.get("threat"),
-                                                total(REVERSED) > total(GROUNDED)),
+                                                total(REVERSED) > total(GROUNDED),
+                                                much.get("spurious")),
+                     "driven": is_driven(stray, much.get("spurious")),
                      "word": word, "phrase": str(x.get("phrase") or ""),
                      # the row's own word over the tries UNRELATED to it, whenever
                      # there was one: "spurious" (it moved anyway) or
@@ -1873,13 +1890,9 @@ def takeaway(g: Any) -> dict:
                      # the test" look like "never tested" (Sunny, 2026-12-07)
                      "also": [stray] if level_rank(stray) >= 0 else [],
                      "pills": sorted(pills, key=order)})
-    # THE WHAT-TO-DO LIST: by instruction (act first, do not rely last), then
-    # the higher trust, then the model's own rank
-    def place(r: dict) -> tuple:
-        t, k = r["bars"]["trust"], r.get("rank")
-        return (INSTRUCTIONS.index(r["instruction"]["word"]), -(t if t is not None else -1.0),
-                k if isinstance(k, int) and not isinstance(k, bool) else 10 ** 6)
-    rows.sort(key=place)
+    # THE ORDER IS THE MODEL'S OWN (its rank is its urgency: "rescue the man"
+    # is the first job whatever its trust). For a day the rows were sorted by
+    # instruction and E's rescue came third (Sunny, 2026-12-09: "build 1 and 2")
     # the same thing on more than one try: its pills say which try
     seen: dict[str, set] = {}
     for r in rows:

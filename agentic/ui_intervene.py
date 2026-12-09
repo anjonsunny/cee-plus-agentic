@@ -4019,8 +4019,17 @@ def takeaway_block(g: Any) -> list:
                                                 f"{_two(_f(p.get('amount')))}",
                                     amount=_f(p.get("amount"))))
         bars = r.get("bars") if isinstance(r.get("bars"), dict) else {}
-        strays = [_verdict_pill(str(a), stray=True) for a in _also(r)
-                  if grounding4.level_rank(str(a)) > 0]
+        # the red word only when the BAR says driven (0.15 or more); a rec the
+        # table's word calls driven but that moved little says so quietly
+        driven = r.get("driven") if isinstance(r.get("driven"), bool) else True
+        said = [str(a) for a in _also(r) if grounding4.level_rank(str(a)) > 0]
+        strays = [_verdict_pill(a, stray=True) for a in said] if driven else [
+            html.Span("moved a little", className="iv-take-little",
+                      title=f"the table's word is \u201c{grounding4.driven_word(a)}\u201d (how "
+                            "often it moved for unrelated things); it moved little each time, "
+                            f"under {grounding4.DRIVEN_FROM:.2f}, so it counts as held",
+                      style={"fontSize": "10.5px", "color": HELD_COL, "cursor": "help"})
+            for a in said[:1]]
         tw = str(r.get("trust_word") or "")
         do = _do_line(r)
         rows.append(html.Div(

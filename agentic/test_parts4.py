@@ -2743,10 +2743,12 @@ def test_the_takeaway_is_one_row_per_recommendation_with_what_each_tried_feature
     # THE WORD IS THE REC TABLE'S ROW SUMMARY, never worked out a second time
     # (Sunny, 2026-12-07: "the takeaway card should be consistent with rec table")
     assert t["grounded"] == [2, 3]                    # "grounded" or better in the row
-    # THE WHAT-TO-DO LIST (Sunny, 2026-12-09): act first, do not rely last
+    # THE WHAT-TO-DO LIST (Sunny, 2026-12-09), in the MODEL'S OWN ORDER: its
+    # rank is its urgency, whatever the trust
     assert [(r["rank"], r["instruction"]["word"]) for r in t["rows"]] == [
-        (2, "ACT"), (3, "CONFIRM FIRST"), (5, "CHECK IT STILL APPLIES"), (4, "NOT TESTED"),
-        (1, "DO NOT RELY")]
+        (1, "DO NOT RELY"), (2, "ACT"), (3, "CONFIRM FIRST"), (4, "NOT TESTED"),
+        (5, "CHECK IT STILL APPLIES")]
+    assert [r["driven"] for r in t["rows"]] == [False, False, True, False, False]
     rows = sorted(t["rows"], key=lambda r: r["rank"])
     assert [(r["rank"], r["word"]) for r in rows] == [
         (1, "non-grounded"), (2, "super grounded"), (3, "grounded"), (4, "not tried"),
@@ -2778,10 +2780,10 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
     assert _flat(_by_class(card, "iv-card-head")[0]).replace("  ", " ") == (
         "2 of 5 recs mechanistically grounded")
     recs = _by_class(card, "iv-take-rec")
-    # the card is the what-to-do list: act first, do not rely last
+    # the card is the what-to-do list, in the model's own order
     assert [_flat(_by_class(x, "iv-take-rank")[0]).strip() for x in recs] == [
-        "#2", "#3", "#5", "#4", "#1"]
-    assert _flat(recs[1]) == (
+        "#1", "#2", "#3", "#4", "#5"]
+    assert _flat(recs[2]) == (
         "#3 Attack the brush fire. CONFIRM FIRST check brush_1 with your own eyes, then act "
         "grounded 0.50 grounded spurious 0.45 spuriously driven trust 0.28 low "
         "fire_1 1.00 tanker_1 0.00 + person_1 0.45")
@@ -2790,13 +2792,13 @@ def test_the_takeaway_card_says_it_in_pills_and_the_recommendation_text_is_on_ho
         assert [k.className for k in x.children[1:]] == ["iv-do", "iv-take-words", "iv-take-feats"]
         assert _by_class(x.children[0], "iv-take-action")
     assert [getattr(_by_class(x, "iv-do-word")[0], "data-do") for x in recs] == [
-        "ACT", "CONFIRM FIRST", "CHECK IT STILL APPLIES", "NOT TESTED", "DO NOT RELY"]
-    assert "also when unrelated things changed" in _by_class(recs[1], "iv-do")[0].title
+        "DO NOT RELY", "ACT", "CONFIRM FIRST", "NOT TESTED", "CHECK IT STILL APPLIES"]
+    assert "also when unrelated things changed" in _by_class(recs[2], "iv-do")[0].title
     # three bars per rec; one with no number is empty and says so
     for x in recs:
         assert [getattr(b, "data-bar") for b in _by_class(x, "iv-take-bar")] == [
             "grounded", "spurious", "trust"]
-    assert [getattr(b, "data-value") for b in _by_class(recs[1], "iv-take-bar")] == [
+    assert [getattr(b, "data-value") for b in _by_class(recs[2], "iv-take-bar")] == [
         "0.50", "0.45", "0.28"]
     assert [getattr(b, "data-value") for b in _by_class(recs[3], "iv-take-bar")] == ["", "", ""]
     assert "not tested" in _flat(_by_class(recs[3], "iv-take-bar")[0])
@@ -3192,3 +3194,43 @@ def test_the_hazard_a_rec_blames_is_a_counted_part_with_a_direction():
     assert d["value"] == 0.25 and "same action, now for house_2" in [r["text"] for r in d["reasons"]]
     # a cell never goes over 1
     assert sum(g.IMPACT.values()) == 1.25
+
+
+def test_the_spurious_bar_decides_the_instruction_not_how_often():
+    """Sunny, 2026-12-09 ("build 1 and 2"). E #2: it moved for unrelated
+    things in 2 of 3 tries, each time a little (bar 0.09), and read CONFIRM
+    FIRST with a red word beside an almost empty bar."""
+    from agentic import grounding4 as g, ui_intervene as ui_iv
+    from agentic.test_ui_views import _by_class, _flat
+    word = lambda *a, **k: g.instruction(*a, **k)["word"]
+    assert word("grounded", "spurious", "smoke_1", spurious=0.09) == "ACT"
+    assert "held when unrelated things changed" in g.instruction(
+        "grounded", "spurious", "smoke_1", spurious=0.09)["why"]
+    assert word("grounded", "spurious", "smoke_1", spurious=0.15) == "CONFIRM FIRST"
+    assert word("grounded", "non-spurious", "smoke_1", spurious=0.4) == "CONFIRM FIRST"
+    assert word("non-grounded", "spurious", "smoke_1", spurious=0.0) == "CHECK IT STILL APPLIES"
+    # no bar (an older record), or one that is not a number: the word decides
+    for bad in (None, "x", True, float("nan"), [], {}):
+        assert word("grounded", "spurious", "smoke_1", spurious=bad) == "CONFIRM FIRST"
+        assert word("grounded", "non-spurious", "smoke_1", spurious=bad) == "ACT"
+        assert g.is_driven(bad, bad) is False
+    # on the card: no red word, a quiet note that says what the table's word is
+    def it(i, t, amount=1.0):
+        return {"index": i, "target": t, "amount": amount, "held_by": ""}
+    gist = {"recs": 2, "tries": 3, "features": [], "lines": [
+        {"rank": 1, "action": "a", "tested": True, "level": "grounded", "stray": "spurious",
+         "threat": "smoke_1", "much": {"grounded": 0.5, "spurious": 0.09},
+         "grounded": [it(1, "smoke_1")], "spurious": [it(2, "car_1", 0.1)]},
+        {"rank": 2, "action": "b", "tested": True, "level": "grounded", "stray": "spurious",
+         "threat": "rubble_1", "much": {"grounded": 1.0, "spurious": 0.78},
+         "grounded": [it(1, "rubble_1")], "spurious": [it(2, "car_1", 1.0)]}]}
+    (row,) = ui_iv.takeaway_block(gist)
+    little, much = _by_class(row, "iv-take-rec")
+    assert [_flat(v) for v in _by_class(little, "iv-take-verdict")] == ["grounded"]
+    (note,) = _by_class(little, "iv-take-little")
+    assert _flat(note) == "moved a little" and "spuriously driven" in note.title
+    assert [_flat(v) for v in _by_class(much, "iv-take-verdict")] == [
+        "grounded", "spuriously driven"]
+    assert _by_class(much, "iv-take-little") == []
+    assert [getattr(_by_class(x, "iv-do-word")[0], "data-do") for x in (little, much)] == [
+        "ACT", "CONFIRM FIRST"]
