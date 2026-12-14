@@ -7095,6 +7095,8 @@ def traj_act(_clicks, search, by):
         return time.time()
     if do not in auto4.ACTS:
         return dash.no_update
+    if do == "one" and isinstance(rank, bool):
+        return dash.no_update
     args = ["--do", do, "--on", run, "--step", str(trig.get("step") or 0)]
     if isinstance(rank, int) and not isinstance(rank, bool) and rank > 0:
         args += ["--rank", str(rank)]

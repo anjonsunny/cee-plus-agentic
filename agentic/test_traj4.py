@@ -861,3 +861,52 @@ def test_the_automatic_path_puts_each_step_on_record(tmp_path, monkeypatch):
                      runs_dir=tmp_path, test=lambda run, say: tested.add(run), make=make)
     assert auto4.follow_of("ui_0", tmp_path) == {"rank": 2, "how": "trust", "followed": True}
     assert auto4.follow_of("ui_1", tmp_path) is None             # not followed further
+
+
+# ── one test button per rec ─────────────────────────────────────────────
+def test_one_try_is_one_part_of_a_step(tmp_path):
+    from agentic import auto4
+    seen = []
+    got = auto4.act("ui_0", "ui_1", "one", rank=2, step=1, say=lambda _t: None,
+                    edits_dir=tmp_path, one=lambda run, rank, say: seen.append((run, rank)) or "")
+    assert seen == [("ui_1", 2)] and (got["state"], got["message"]) == ("done", "the try is done")
+    got = auto4.act("ui_0", "ui_1", "one", rank=None, say=lambda _t: None, edits_dir=tmp_path,
+                    one=lambda run, rank, say: "nothing of this recommendation can "
+                                               "realistically be removed")
+    assert got["state"] == "stopped" and "nothing of this" in got["message"]
+    got = auto4.act("ui_0", "ui_1", "one", rank=1, say=lambda _t: None, edits_dir=tmp_path,
+                    one=lambda run, rank, say: 1 / 0)
+    assert got["state"] == "failed"
+
+
+def test_the_test_buttons_under_the_card(monkeypatch):
+    from agentic import auto4
+    step = _path()[1]
+    step["_info"] = {"run": "ui_1"}
+    rows = [{"rank": 1, "target": "person_1", "about": "building_1", "tested": False, "also": []},
+            {"rank": 2, "target": "debris_1", "about": "debris_1", "tested": True, "also": []},
+            {"rank": 3, "target": "", "about": "road_1", "tested": False, "also": []},
+            {"rank": 4, "target": "smoke_1", "about": "smoke_1", "tested": False, "also": [5]},
+            {"rank": None, "target": "tree_1", "about": "", "tested": False, "also": []}]
+    monkeypatch.setattr(auto4, "one_tests", lambda info, tried: rows)
+    box = ui_traj.test_picker(step, _ctl())
+    assert [(b.id["do"], b.id["rank"]) for b in _all(box, "tj-test-one")] == [
+        ("one", 1), ("one", 4), ("one", 0)]
+    text = _text(box)
+    assert "#1 · remove person_1" in text and "#2 tested" in text
+    assert "#3 nothing to remove" in text and "remove smoke_1, also tests #5" in text
+    assert "an unrelated thing · remove tree_1" in text
+    # nothing to press while a program works, a picture waits, or no run can be read
+    assert ui_traj.test_picker(step, _ctl(busy=True)) is None
+    assert ui_traj.test_picker(step, _ctl(pending={"n": 1})) is None
+    assert ui_traj.test_picker({**step, "_info": None}, _ctl()) is None
+    assert ui_traj.test_picker(step, None) is None
+    monkeypatch.setattr(auto4, "one_tests", lambda info, tried: [])
+    assert ui_traj.test_picker(step, _ctl()) is None
+
+
+def test_the_recs_name_between_two_pictures_stays_on_one_line():
+    row = ui_traj.steps_row(_path(), 1)
+    arrows = _all(row, "tj-arrow")
+    assert arrows and all(a.children[0].style["whiteSpace"] == "nowrap"
+                          and a.children[0].title for a in arrows)

@@ -233,6 +233,78 @@ def removal_for(info: Any, hz: Any, used: Any = ()) -> str:
     return ""
 
 
+def rec_target(info: Any, rank: Any) -> tuple[str, str]:
+    """(what to remove to test recommendation `rank`, the hazard it is
+    about): the rec's hazard when that is realistic; if not, the one its
+    action is done to, then the others it protects. ("", hazard) when
+    nothing of it can realistically be taken out."""
+    from agentic import traj4
+    rec = next((r for r in uiv._acting_recs(info) if r.get("rank") == rank
+                and not isinstance(rank, bool)), None)
+    if rec is None:
+        return "", ""
+    hz, victims = uiv._quad_ends(rec)
+    for o in [hz, traj4.acts_on(info, rank), *victims]:
+        if o and realistic(info, o):
+            return o, hz
+    return "", hz
+
+
+def one_tests(info: Any, tried: Any = ()) -> list[dict]:
+    """One row per recommendation, for the 'test' buttons (Sunny,
+    2026-12-14: "a button for each rec that says test it"):
+      {"rank", "target", "about", "tested", "also": other ranks the same
+       removal tests}
+    then one row {"rank": None, "target"} for an unrelated thing not tried
+    yet (the spurious bar needs one). `tried`: the things already removed
+    on this step. Never raises."""
+    out: list[dict] = []
+    try:
+        done: set[str] = set()
+        for t in tried or ():
+            done |= set(uiv.pick_unit(info, str(t))) | {str(t)}
+        for r in uiv._acting_recs(info):
+            target, hz = rec_target(info, r.get("rank"))
+            out.append({"rank": r.get("rank"), "target": target, "about": hz,
+                        "tested": bool(target) and target in done, "also": []})
+        for a in out:
+            a["also"] = [b["rank"] for b in out
+                         if b is not a and a["target"] and b["target"] == a["target"]]
+        u = unrelated(info, done | {a["target"] for a in out if a["target"]})
+        if u:
+            out.append({"rank": None, "target": u, "about": "", "tested": False, "also": []})
+    except Exception:
+        return out
+    return out
+
+
+def _one_step(run: str, rank: Any, say: Callable[[str], None],
+              edits_dir: Path | None = None) -> str:
+    """ONE try on this step: the removal that tests rec `rank` (None: an
+    unrelated thing). The picture, then the model. "" or why not."""
+    info = uiv.base_info(RUNS_DIR / run)
+    if info is None:
+        return "this step's run cannot be read"
+    keep = load_plan(run, edits_dir)
+    tried = {str(x.get("target")) for x in keep if x.get("status") in ("ready", "running", "done")}
+    row = next((x for x in one_tests(info, tried) if x["rank"] == rank), None)
+    if row is None or not row["target"]:
+        return "nothing of this recommendation can realistically be removed"
+    if row["tested"]:
+        return f"{row['target']} was removed on this step already"
+    todo = [{"why": f"rec #{rank}" if rank is not None else PICK_UNRELATED,
+             "target": row["target"], "kind": uiv.REMOVED, "follow": None,
+             **({"about": row["about"]} if row["about"] else {})}]
+    items = stage_edit(info, edits_dir, say=say, todo=todo, keep=keep)
+    new = items[-1] if items else {}
+    if new.get("status") != "ready":
+        return "the picture was not made: " + str(new.get("why_failed") or "no reason given")
+    stage_run(run, edits_dir, say=say, only={new.get("n")})
+    now = next((x for x in load_plan(run, edits_dir) if x.get("n") == new.get("n")), {})
+    return "" if now.get("status") == "done" else (
+        "the model was not asked: " + str(now.get("why_failed") or "the run did not finish"))
+
+
 def picks(info: Any, stage4_picks: Any = None) -> list[dict]:
     """Up to three picks, each a different thing, each REMOVED:
     [{"why", "target", "kind", "follow": None, "about"}]. The top hazard of
@@ -447,9 +519,11 @@ def auto_note(item: Any) -> dict:
 
 
 def stage_run(run: str, edits_dir: Path | None = None,
-              say: Callable[[str], None] = print, wait: float = 10.0) -> list[dict]:
+              say: Callable[[str], None] = print, wait: float = 10.0,
+              only: Any = None) -> list[dict]:
     """Start the after run of every ready item, one after the other, through
-    the same code a hand try uses, and wait for each to be measured."""
+    the same code a hand try uses, and wait for each to be measured. `only`:
+    the item numbers to run (a step's waiting picture is then left alone)."""
     import threading
 
     from agentic import ui
@@ -460,7 +534,7 @@ def stage_run(run: str, edits_dir: Path | None = None,
         return items
     run_id = ui.start_replay(str(base))
     for one in items:
-        if one.get("status") != "ready":
+        if one.get("status") != "ready" or (only is not None and one.get("n") not in only):
             continue
         try:
             data = base64.b64encode(Path(one["image"]).read_bytes()).decode()
@@ -785,14 +859,14 @@ def mark_followed(run: Any, rank: Any, by: str = "hand", edits_dir: Path | None 
     set_follow(run, rank, how, True, edits_dir)
 
 
-ACTS = {"test": ("testing", TEST_MIN), "edit": ("editing", EDIT_MIN),
+ACTS = {"one": ("testing", EDIT_MIN + RUN_MIN), "test": ("testing", TEST_MIN), "edit": ("editing", EDIT_MIN),
         "redo": ("editing", EDIT_MIN), "accept": ("asking", RUN_MIN)}
 
 
 def act(root: str, run: str, what: str, rank: Any = None, step: Any = None,
         say: Callable[[str], None] = print, edits_dir: Path | None = None,
         test: Callable[..., Any] | None = None, edit: Callable[..., str] | None = None,
-        ask: Callable[..., Any] | None = None) -> dict:
+        ask: Callable[..., Any] | None = None, one: Callable[..., str] | None = None) -> dict:
     """ONE part of a step, then stop, for the step-by-step mode:
       test    the three tries on this step's picture
       edit    the picture of recommendation `rank` done (not run)
@@ -821,6 +895,9 @@ def act(root: str, run: str, what: str, rank: Any = None, step: Any = None,
     try:
         if not phase:
             return end("stopped", f"'{what}' is not something a step can do")
+        if what == "one":                         # one try: a rec's own thing, or an unrelated one
+            why = (one or (lambda r, k, s: _one_step(r, k, s, edits_dir)))(run, rank, line)
+            return end("stopped", why) if why else end("done", "the try is done")
         if what == "test":
             if has_tries(run, edits_dir):
                 return end("stopped", "this step has its tries already")

@@ -322,3 +322,58 @@ def test_the_panel_shows_each_pick_and_where_it_stands(tmp_path):
     # a plan with junk in it still draws
     auto4.save_plan("ui_test", [{"n": None}, {"status": 3, "image": 7}], tmp_path / "edits")
     assert auto4.plan_component(info, tmp_path / "edits")
+
+
+# ── what one test of one rec removes ────────────────────────────────────
+def _collapse():
+    objs = [_obj("building_1", "building", [0, 0, 900, 700]),
+            _obj("rubble_1", "rubble", [300, 600, 500, 700]),
+            _obj("person_1", "person", [320, 200, 380, 400]),
+            _obj("car_1", "car", [600, 600, 700, 690])]
+    recs = [_rec(1, "Rescue person_1.", "building_1", ["person_1"]),
+            _rec(2, "Clear rubble_1.", "rubble_1", ["person_1"]),
+            _rec(3, "Shore up building_1.", "building_1", ["building_1"])]
+    return _info(recs=recs, objs=objs, edges_b=[],
+                 cands=["building_1", "rubble_1", "person_1", "car_1"])
+
+
+def test_what_one_test_of_a_rec_removes():
+    info = _collapse()
+    assert auto4.rec_target(info, 1) == ("person_1", "building_1")   # through the one it protects
+    assert auto4.rec_target(info, 2) == ("rubble_1", "rubble_1")     # the hazard itself
+    assert auto4.rec_target(info, 3) == ("", "building_1")           # nothing realistic
+    for bad in (9, None, True, "1"):
+        assert auto4.rec_target(info, bad) == ("", "")
+    assert auto4.rec_target(None, 1) == ("", "")
+
+
+def test_one_row_per_rec_then_an_unrelated_thing():
+    info = _collapse()
+    rows = auto4.one_tests(info, tried=["rubble_1"])
+    assert [(r["rank"], r["target"], r["tested"]) for r in rows] == [
+        (1, "person_1", False), (2, "rubble_1", True), (3, "", False), (None, "car_1", False)]
+    # the unrelated thing was tried: no row for it
+    assert [r["rank"] for r in auto4.one_tests(info, tried=["car_1"])] == [1, 2, 3]
+    for bad in (None, {}, [], "x"):
+        assert auto4.one_tests(bad) == []
+
+
+def test_one_step_refuses_what_it_cannot_do(tmp_path, monkeypatch):
+    info = {**_collapse(), "run": "ui_s", "image": "x.jpg", "caption": "c"}
+    monkeypatch.setattr(auto4.uiv, "base_info", lambda p: info)
+    say = lambda _t: None                                           # noqa: E731
+    assert "nothing of this recommendation" in auto4._one_step("ui_s", 3, say, tmp_path)
+    assert "nothing of this recommendation" in auto4._one_step("ui_s", 9, say, tmp_path)
+    auto4.save_plan("ui_s", [{"n": 1, "status": "done", "target": "rubble_1"}], tmp_path)
+    assert "removed on this step already" in auto4._one_step("ui_s", 2, say, tmp_path)
+    # the picture fails: the reason comes back, the earlier try is kept, the model is not asked
+    monkeypatch.setattr(auto4, "make_edit", lambda *a, **k: "the edit model is not there")
+    monkeypatch.setattr(auto4, "stage_run", lambda *a, **k: 1 / 0)
+    why = auto4._one_step("ui_s", 1, say, tmp_path)
+    assert why == "the picture was not made: the edit model is not there"
+    plan = auto4.load_plan("ui_s", tmp_path)
+    assert [(x["n"], x["target"], x["status"]) for x in plan] == [
+        (1, "rubble_1", "done"), (2, "person_1", "failed")]
+    assert plan[1]["why"] == "rec #1" and plan[1]["about"] == "building_1"
+    monkeypatch.setattr(auto4.uiv, "base_info", lambda p: None)
+    assert auto4._one_step("ui_s", 1, say, tmp_path) == "this step's run cannot be read"

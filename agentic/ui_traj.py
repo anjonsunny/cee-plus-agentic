@@ -88,12 +88,18 @@ def rec_tag(word: Any, trust: Any) -> Any:
 
 
 # ── the row of steps ────────────────────────────────────────────────────
+# a rec's name between two step pictures: one line, cut with "…", whole on hover
+ONE_LINE = {"whiteSpace": "nowrap", "overflow": "hidden", "textOverflow": "ellipsis",
+            "marginBottom": "4px"}
+
+
 def steps_row(steps: list[dict], selected: int) -> Any:
     kids: list = []
     for s in steps:
         came = s.get("came")
         if came:
-            kids.append(html.Div([html.Div(_short(came.get("action"), 38)),
+            kids.append(html.Div([html.Div(str(came.get("action") or ""), style=ONE_LINE,
+                                           title=str(came.get("action") or "")),
                                   rec_tag(came.get("word"), came.get("trust")),
                                   html.Div("followed →", style=SMALL)],
                                  className="tj-arrow",
@@ -115,7 +121,9 @@ def steps_row(steps: list[dict], selected: int) -> Any:
     last = steps[-1] if steps else {}
     nxt = last.get("next") or {}
     if nxt.get("rank") is not None:
-        kids.append(html.Div([html.Div(_short(nxt.get("action"), 38), style={"color": GREY}),
+        kids.append(html.Div([html.Div(str(nxt.get("action") or ""),
+                                       title=str(nxt.get("action") or ""),
+                                       style={**ONE_LINE, "color": GREY}),
                               pill("next", GREY, solid=False)],
                              className="tj-arrow tj-arrow-next",
                              style={"width": "150px", "textAlign": "center", "fontSize": "12px",
@@ -361,6 +369,41 @@ def take_card(step: dict) -> Any:
     return html.Div(kids, className="tj-take-card") if kids else None
 
 
+def test_picker(step: dict, ctl: Any) -> Any:
+    """One 'test' button per rec: ONE removal, one run (about 9 min). A rec
+    whose own thing was removed already says 'tested'; one with nothing
+    that can realistically be removed says so. Then one button for an
+    unrelated thing. None while a program is working or with no run to read."""
+    if not ctl or ctl.get("busy") or ctl.get("pending") or not step.get("_info"):
+        return None
+    from agentic import auto4
+    rows = auto4.one_tests(step["_info"], step.get("tested") or [])
+    if not rows:
+        return None
+    kids: list = [html.Span("test: ", style=SMALL)]
+    grey = {**SMALL, "marginRight": "12px"}
+    for r in rows:
+        rank, target = r.get("rank"), r.get("target")
+        name = f"#{rank}" if rank is not None else "an unrelated thing"
+        if r.get("tested"):
+            kids.append(html.Span(f"{name} tested", className="tj-test-done", style=grey))
+        elif not target:
+            kids.append(html.Span(f"{name} nothing to remove", className="tj-test-none",
+                                  title="nothing this recommendation names can realistically "
+                                        "be taken out of the picture", style=grey))
+        else:
+            also = "".join(f", also tests #{k}" for k in r.get("also") or [])
+            kids.append(html.Button(
+                f"{name} \u00b7 remove {target}{also}",
+                id=ctl["act_id"]("one", step["run"], rank, step["n"]), n_clicks=0,
+                className="tj-act tj-test-one", **{"data-do": "one"},
+                title="one picture, one run of the model: about 9 minutes"
+                      + (f" \u00b7 tests {r['about']} through the one it threatens"
+                         if r.get("about") and r["about"] != target else ""),
+                style={**BTN, "padding": "3px 10px", "marginRight": "6px"}))
+    return html.Div(kids, className="tj-test-picker", style={"margin": "8px 0 0"})
+
+
 def rule_line(step: dict) -> Any:
     """On a step that was followed with one rec while the rule, as the
     tries stand now, would follow another: say so. Nothing moves by itself."""
@@ -474,6 +517,7 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
         live,
         take_card(step) or take_table(step, (step.get("next") or {}).get("rank"), rec_id),
         rec_picker(step, rec_id) if rec_id and step.get("_tbl") else None,
+        test_picker(step, ctl),
         rule_line(step),
         panel if panel is not None else next_line(step, last),
         html.Div("Feature summary", style={**SMALL, "margin": "18px 0 4px"}),
