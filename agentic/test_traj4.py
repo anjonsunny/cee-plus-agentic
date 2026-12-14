@@ -310,3 +310,134 @@ def test_the_app_has_two_pages_and_the_address_picks_one():
     for bad in (None, "", "?run=", "?run=../x", "?run=a/b", "?other=1"):
         assert ui._traj_run(bad) == ""
     assert ui.traj_href(None) == "/trajectory"
+
+
+# ── one start: the whole path as one program ────────────────────────────
+def _world(monkeypatch, tested, follow, tries):
+    """A fake set of runs. `tested`: runs that already have tries;
+    `follow`: run -> rank it chooses (None: nothing); `tries`: (run, rank)
+    -> the after run of the try that shows it done."""
+    from agentic import auto4
+
+    def step_data(run_dir, _runs):
+        name = run_dir.name
+        return {"ok": name != "ui_bad", "why": "unreadable", "run": name,
+                "n_tries": 3 if name in tested else 0, "_info": {"run": name}}
+    monkeypatch.setattr(traj4, "step_data", step_data)
+    monkeypatch.setattr(traj4, "choose", lambda s, by: (
+        {"rank": follow.get(s["run"]), "why": "nothing to follow"}))
+    monkeypatch.setattr(traj4, "step_try", lambda s, rank: (
+        {"after_run": tries[(s["run"], rank)]} if (s["run"], rank) in tries else None))
+    monkeypatch.setattr(traj4, "acts_on", lambda info, rank: "" if rank == 9 else "fire_1")
+    return auto4
+
+
+def test_one_start_tests_steps_and_adds_the_asked_number(tmp_path, monkeypatch):
+    tested, tries, calls = {"ui_0"}, {}, []
+    auto4 = _world(monkeypatch, tested, {"ui_0": 2, "ui_1": 1, "ui_2": 1}, tries)
+
+    def test(run, say):
+        calls.append(("test", run)); tested.add(run)
+
+    def make(run, target, rank, say):
+        calls.append(("step", run, target, rank))
+        tries[(run, rank)] = "ui_" + str(int(run[3:]) + 1)
+        return ""
+    got = auto4.trajectory("ui_0", "trust", 1, say=lambda _t: None, edits_dir=tmp_path,
+                           runs_dir=tmp_path, test=test, make=make)
+    # step 0 was tested already: its rec is followed, the new step is tested, then it ends
+    assert calls == [("step", "ui_0", "fire_1", 2), ("test", "ui_1")]
+    assert got["state"] == "done" and got["made"] == 1
+    saved = auto4.load_status("ui_0", tmp_path)
+    assert saved["state"] == "done" and saved["version"] >= 3
+    assert auto4.alive(saved) is False                     # it is over
+
+
+def test_what_exists_is_used_and_not_made_twice(tmp_path, monkeypatch):
+    tested, calls = {"ui_0"}, []
+    auto4 = _world(monkeypatch, tested, {"ui_0": 2, "ui_1": None}, {("ui_0", 2): "ui_1"})
+    got = auto4.trajectory("ui_0", "trust", 0, say=lambda _t: None, edits_dir=tmp_path,
+                           runs_dir=tmp_path, make=lambda *a: calls.append(a) or "",
+                           test=lambda run, say: (calls.append(("test", run)), tested.add(run)))
+    assert calls == [("test", "ui_1")]                     # 'test the last step only'
+    assert got["state"] == "done" and got["made"] == 0
+
+
+def test_the_path_stops_with_a_plain_reason(tmp_path, monkeypatch):
+    quiet = dict(say=lambda _t: None, edits_dir=tmp_path, runs_dir=tmp_path,
+                 test=lambda run, say: None)
+    auto4 = _world(monkeypatch, {"ui_0"}, {"ui_0": 9}, {})
+    got = auto4.trajectory("ui_0", make=lambda *a: "", **quiet)
+    assert got["state"] == "stopped" and "names nothing that can be removed" in got["message"]
+    auto4 = _world(monkeypatch, {"ui_0"}, {"ui_0": 1}, {})
+    got = auto4.trajectory("ui_0", make=lambda *a: "the edit failed: no model", **quiet)
+    assert got["state"] == "stopped" and "the edit failed: no model" in got["message"]
+    got = auto4.trajectory("ui_0", make=lambda *a: "", **quiet)     # made, but no try to read
+    assert got["state"] == "stopped" and "cannot be read" in got["message"]
+    got = auto4.trajectory("ui_bad", make=lambda *a: "", **quiet)
+    assert got["state"] == "stopped" and "unreadable" in got["message"]
+
+    def boom(*a):
+        raise RuntimeError("out of memory")
+    got = auto4.trajectory("ui_0", make=boom, **quiet)
+    assert got["state"] == "failed" and "out of memory" in got["message"]
+
+
+def test_a_path_that_loops_ends(tmp_path, monkeypatch):
+    auto4 = _world(monkeypatch, {"ui_0", "ui_1"}, {"ui_0": 1, "ui_1": 1},
+                   {("ui_0", 1): "ui_1", ("ui_1", 1): "ui_0"})
+    got = auto4.trajectory("ui_0", say=lambda _t: None, edits_dir=tmp_path, runs_dir=tmp_path,
+                           test=lambda *a: None, make=lambda *a: "")
+    assert got["state"] == "done"
+
+
+def test_a_torn_or_stale_status_is_not_a_running_program(tmp_path):
+    import os
+    from agentic import auto4
+    assert auto4.load_status("ui_x", tmp_path) == {}
+    (tmp_path / "ui_x").mkdir()
+    (tmp_path / "ui_x" / auto4.STATUS_FILE).write_text("{not json")
+    assert auto4.load_status("ui_x", tmp_path) == {}
+    (tmp_path / "ui_x" / auto4.STATUS_FILE).write_text("[1, 2]")
+    assert auto4.load_status("ui_x", tmp_path) == {}
+    assert auto4.alive({"state": "running", "pid": os.getpid()}) is True
+    for bad in (None, {}, {"state": "running"}, {"state": "running", "pid": "12"},
+                {"state": "running", "pid": True}, {"state": "running", "pid": 2 ** 40},
+                {"state": "done", "pid": os.getpid()}):
+        assert auto4.alive(bad) is False
+
+
+def test_the_words_beside_the_run_button():
+    import os
+    import time as _time
+    from agentic import ui
+    words, _c = ui.traj_status_line({}, 1)
+    assert words.startswith("not started") and "about 60 for this choice" in words
+    assert "about 30 for this choice" in ui.traj_status_line(None, 0)[0]
+    words, _c = ui.traj_status_line({"state": "running", "pid": os.getpid(), "step": 1,
+                                     "phase": "testing", "started": _time.time() - 130,
+                                     "message": "2. smoke_1: probes"}, 1)
+    assert words.startswith("running · step 1 · testing its recs · 2 min")
+    assert "smoke_1" in words
+    assert "program is gone" in ui.traj_status_line({"state": "running", "pid": 2 ** 40}, 1)[0]
+    words, col = ui.traj_status_line({"state": "stopped", "message": "the edit failed"}, 1)
+    assert words == "last run stopped: the edit failed" and col == "#b91c1c"
+    assert ui.traj_status_line({"state": "done", "message": "ok"}, "x")[1] == "#15803d"
+
+
+def test_the_trajectory_page_has_one_run_button():
+    from agentic import ui
+
+    def ids(node, out):
+        if isinstance(node, (list, tuple)):
+            for x in node:
+                ids(x, out)
+        elif node is not None and not isinstance(node, (str, int, float)):
+            if isinstance(getattr(node, "id", None), str):
+                out.append(node.id)
+            ids(getattr(node, "children", None), out)
+        return out
+    got = ids(ui._TRAJ_PAGE, [])
+    for want in ("traj-run", "traj-stop", "traj-depth", "traj-status", "traj-body", "traj-tick"):
+        assert got.count(want) == 1
+    assert ui._traj_root("?run=ui_not_there") == "" and ui._traj_root(None) == ""

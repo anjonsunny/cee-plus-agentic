@@ -6895,8 +6895,28 @@ _TRAJ_PAGE = html.Div([
         dcc.Link("\u25c2 scene page", href="/", style={"fontSize": "12px", "color": "#2563eb",
                                                        "textDecoration": "none"}),
     ], style={"display": "flex", "alignItems": "center", "gap": "12px"}),
+    # ONE START (Sunny, 2026-12-14: "see a single UI and then start it").
+    # The button starts agentic/auto4.trajectory as a program of its own;
+    # this page only reads the progress it writes.
+    html.Div([
+        dcc.Dropdown(id="traj-depth", value=1, clearable=False, searchable=False,
+                     options=[{"label": "test the last step only", "value": 0},
+                              {"label": "add 1 step", "value": 1},
+                              {"label": "add 2 steps", "value": 2},
+                              {"label": "add 3 steps", "value": 3}],
+                     style={"width": "210px", "fontSize": "13px"}),
+        html.Button("Run", id="traj-run", n_clicks=0,
+                    style={"fontWeight": "700", "padding": "6px 18px", "background": "#2563eb",
+                           "color": "#fff", "border": "none", "borderRadius": "6px",
+                           "cursor": "pointer"}),
+        html.Button("Stop", id="traj-stop", n_clicks=0,
+                    style={"padding": "6px 12px", "borderRadius": "6px", "cursor": "pointer",
+                           "border": "1px solid #cbd5e1", "background": "#fff"}),
+        html.Span(id="traj-status", style={"fontSize": "13px"}),
+    ], style={"display": "flex", "alignItems": "center", "gap": "10px", "marginTop": "12px"}),
     dcc.Loading(html.Div(id="traj-body"), type="dot"),
-    dcc.Store(id="traj-sel"),
+    dcc.Store(id="traj-sel"), dcc.Store(id="traj-ver"), dcc.Store(id="traj-started"),
+    dcc.Interval(id="traj-tick", interval=4000),
 ], id="traj-wrap", style={"maxWidth": "1100px", "margin": "0 auto", "padding": "18px 22px",
                           "background": "#f8fafc", "color": "#0f172a", "minHeight": "100vh",
                           "fontFamily": "system-ui, -apple-system, sans-serif"})
@@ -6943,10 +6963,102 @@ def traj_pick(clicks, _search, _by):
     return None
 
 
+def _traj_root(search: Any) -> str:
+    """The original run of the path on the page; "" when there is none."""
+    from agentic import traj4
+    run = _traj_run(search)
+    if not run or not (UI_RUNS_DIR / run).is_dir():
+        return ""
+    return traj4.root_of(UI_RUNS_DIR / run, UI_RUNS_DIR).name
+
+
+def traj_status_line(status: Any, depth: Any = 1) -> tuple[str, str]:
+    """(the words beside the Run button, their colour)."""
+    from agentic import auto4
+    status = status if isinstance(status, dict) else {}
+    if auto4.alive(status):
+        mins = int((time.time() - float(status.get("started") or time.time())) / 60)
+        what = {"testing": "testing its recs", "stepping": "making the next step"}.get(
+            str(status.get("phase")), "working")
+        return (f"running \u00b7 step {status.get('step')} \u00b7 {what} \u00b7 {mins} min"
+                f" \u00b7 {status.get('message') or ''}", "#2563eb")
+    if status.get("state") == "running":
+        return "it stopped without saying why (the program is gone)", "#b91c1c"
+    if status.get("state") in ("done", "stopped", "failed"):
+        return (f"last run {status['state']}: {status.get('message') or ''}",
+                "#15803d" if status["state"] == "done" else "#b91c1c")
+    n = depth if isinstance(depth, int) and not isinstance(depth, bool) else 1
+    return (f"not started \u00b7 about {auto4.STEP_MINUTES} minutes a step"
+            f" (about {auto4.STEP_MINUTES * (n + 1)} for this choice)", "#64748b")
+
+
+@app.callback(Output("traj-started", "data"),
+              Input("traj-run", "n_clicks"), Input("traj-stop", "n_clicks"),
+              State("url", "search"), State("traj-by", "value"), State("traj-depth", "value"),
+              prevent_initial_call=True)
+def traj_start_stop(_run, _stop, search, by, depth):
+    """Run starts the path as a program of its own (it takes the models in
+    turn for a long time; no callback waits on it). Stop ends the program
+    this page started, and only that one."""
+    import signal
+    import subprocess
+    from agentic import auto4
+    root = _traj_root(search)
+    if not root:
+        return dash.no_update
+    status = auto4.load_status(root)
+    if ctx.triggered_id == "traj-stop":
+        if auto4.alive(status):
+            try:
+                os.killpg(os.getpgid(status["pid"]), signal.SIGTERM)
+            except OSError:
+                pass
+            auto4._save_status(root, {**status, "state": "stopped", "message": "stopped by hand"})
+        return time.time()
+    if auto4.alive(status) or _busy():
+        return dash.no_update
+    d = auto4.plan_dir(root)
+    d.mkdir(parents=True, exist_ok=True)
+    log = open(d / "trajectory.log", "a")
+    n = depth if isinstance(depth, int) and not isinstance(depth, bool) else 1
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "agentic.auto4", root, "--trajectory",
+         "--by", "rank" if by == "rank" else "trust", "--depth", str(max(0, min(3, n)))],
+        cwd=str(auto4.ROOT), stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    auto4._save_status(root, {"root": root, "state": "running", "pid": proc.pid,
+                              "started": time.time(), "step": 0, "phase": "",
+                              "message": "starting", "version": status.get("version") or 0})
+    return time.time()
+
+
+def _busy() -> bool:
+    """True while a run started from this page is still going."""
+    return any(not r.get("done") for r in RUNS.values()) if isinstance(RUNS, dict) else False
+
+
+@app.callback(Output("traj-status", "children"), Output("traj-status", "style"),
+              Output("traj-ver", "data"), Output("traj-run", "disabled"),
+              Input("traj-tick", "n_intervals"), Input("traj-started", "data"),
+              Input("url", "search"), Input("traj-depth", "value"),
+              State("url", "pathname"), State("traj-ver", "data"))
+def traj_progress(_n, _started, search, depth, pathname, ver):
+    """The words beside the button, and a mark that changes when the path
+    on disk has changed, so the page is drawn again only then."""
+    if str(pathname or "").rstrip("/") != "/trajectory":
+        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+    from agentic import auto4
+    root = _traj_root(search)
+    status = auto4.load_status(root) if root else {}
+    words, col = traj_status_line(status, depth)
+    mark = f"{root}|{status.get('state')}|{status.get('step')}|{status.get('phase')}"
+    return (words, {"fontSize": "13px", "color": col},
+            mark if mark != ver else dash.no_update, auto4.alive(status))
+
+
 @app.callback(Output("traj-body", "children"), Output("traj-title", "children"),
               Input("url", "pathname"), Input("url", "search"),
-              Input("traj-by", "value"), Input("traj-sel", "data"))
-def traj_show(pathname, search, by, selected):
+              Input("traj-by", "value"), Input("traj-sel", "data"), Input("traj-ver", "data"))
+def traj_show(pathname, search, by, selected, _ver):
     """The trajectory page, read from saved runs. No model is called."""
     if str(pathname or "").rstrip("/") != "/trajectory":
         return dash.no_update, dash.no_update

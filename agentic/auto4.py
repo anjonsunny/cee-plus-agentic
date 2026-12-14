@@ -344,12 +344,15 @@ def save_plan(run: str, items: list[dict], edits_dir: Path | None = None) -> Non
 def stage_edit(info: dict, edits_dir: Path | None = None,
                ask: Callable[[str], str] | None = None,
                run: Callable[..., Any] | None = None,
-               say: Callable[[str], None] = print) -> list[dict]:
+               say: Callable[[str], None] = print,
+               todo: list[dict] | None = None, keep: list[dict] | None = None) -> list[dict]:
     """Make the picture and the caption of every pick and write plan.json.
-    An item that failed keeps its reason and is not run later."""
-    items = []
+    An item that failed keeps its reason and is not run later. `todo` gives
+    the picks to make in place of the three; `keep` is the plan so far,
+    which the new items are added to."""
+    items = list(keep or [])
     d = plan_dir(info["run"], edits_dir)
-    for n, p in enumerate(picks(info), 1):
+    for n, p in enumerate(picks(info) if todo is None else todo, len(items) + 1):
         line = edit_line(info, p)
         one = {**p, "n": n, "edit_line": line, "status": "ready"}
         out = d / f"{n}__{p['target']}.png"
@@ -509,12 +512,151 @@ def plan_component(info: Any, edits_dir: Path | None = None) -> list:
         *rows], className="auto-plan", open=True)]
 
 
+# ── the whole path, from one start (the RUN button of the trajectory page) ─
+STATUS_FILE = "trajectory.json"
+STEP_MINUTES = 30          # measured on E: 3 edits + 3 runs, and the step's own edit + run
+
+
+def load_status(root: Any, edits_dir: Path | None = None) -> dict:
+    try:
+        data = json.loads((plan_dir(str(root), edits_dir) / STATUS_FILE).read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def alive(status: Any) -> bool:
+    """True while the program that wrote this status is still running."""
+    status = _dict(status)
+    pid = status.get("pid")
+    if status.get("state") != "running" or not isinstance(pid, int) or isinstance(pid, bool):
+        return False
+    try:
+        os.kill(pid, 0)
+    except (OSError, ValueError, OverflowError):
+        return False
+    return True
+
+
+def _save_status(root: str, status: dict, edits_dir: Path | None = None) -> None:
+    d = plan_dir(root, edits_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    status["updated"] = time.time()
+    status["version"] = int(status.get("version") or 0) + 1
+    tmp = d / (STATUS_FILE + ".tmp")
+    tmp.write_text(json.dumps(status, indent=1))
+    tmp.replace(d / STATUS_FILE)
+
+
+def _test_step(run: str, say: Callable[[str], None]) -> None:
+    info = uiv.base_info(RUNS_DIR / run)
+    if info is not None:
+        stage_edit(info, say=say)
+        stage_run(run, say=say)
+
+
+def _make_step(run: str, target: str, rank: Any, say: Callable[[str], None]) -> str:
+    """Show recommendation `rank` of `run` as done: take out the thing its
+    action is done to, and run the model on that picture. "" or why not."""
+    info = uiv.base_info(RUNS_DIR / run)
+    if info is None:
+        return "this step has no recommendations"
+    if _area_share(info, target) > BACKDROP:
+        return f"{target} fills too much of the picture to be removed"
+    todo = [{"target": target, "why": f"step: rec #{rank} done", "kind": uiv.REMOVED,
+             "follow": None}]
+    items = stage_edit(info, say=say, todo=todo, keep=load_plan(run))
+    if items[-1].get("status") != "ready":
+        return "the edit failed: " + str(items[-1].get("why_failed") or "")
+    stage_run(run, say=say)
+    return ""
+
+
+def trajectory(root: str, by: str = "trust", depth: int = 1,
+               say: Callable[[str], None] = print, edits_dir: Path | None = None,
+               runs_dir: Path | None = None, test: Callable[..., Any] | None = None,
+               make: Callable[..., str] | None = None) -> dict:
+    """Walk the path from `root` and add up to `depth` NEW steps, with no
+    hand in between. At each step: test its recommendations when they are
+    not tested (three auto tries), choose the one to follow (agentic/traj4),
+    and, where no try shows it done, make that picture and run it. The last
+    step is tested too. What exists already is used, never made twice.
+    Writes its progress to trajectory.json; returns the last status."""
+    from agentic import traj4
+    runs_dir = Path(runs_dir or RUNS_DIR)
+    test, make = test or _test_step, make or _make_step
+    status = {"root": root, "by": by, "depth": depth, "state": "running", "pid": os.getpid(),
+              "started": time.time(), "step": 0, "phase": "", "message": "", "made": 0,
+              "version": int(load_status(root, edits_dir).get("version") or 0)}
+
+    def note(phase: str, message: str = "") -> None:
+        status.update(phase=phase, message=message)
+        _save_status(root, status, edits_dir)
+
+    def line(text: str) -> None:
+        say(text)
+        status["message"] = str(text)[:200]
+        _save_status(root, status, edits_dir)
+
+    def end(state: str, message: str) -> dict:
+        status.update(state=state, phase="", message=message)
+        _save_status(root, status, edits_dir)
+        say(message)
+        return status
+    try:
+        cur, seen = str(root), set()
+        while True:
+            if cur in seen or len(seen) >= traj4.MAX_DEPTH:
+                return end("done", "the path is as long as it can be")
+            seen.add(cur)
+            status["step"] = len(seen) - 1
+            s = traj4.step_data(runs_dir / cur, runs_dir)
+            if not s["ok"]:
+                return end("stopped", f"step {status['step']}: {s['why']}")
+            if not s["n_tries"] and not load_plan(cur, edits_dir):
+                note("testing", "three tries on this step's picture")
+                test(cur, line)
+                s = traj4.step_data(runs_dir / cur, runs_dir)
+            nxt = traj4.choose(s, by)
+            if nxt.get("rank") is None:
+                return end("done", f"step {status['step']}: {nxt.get('why')}")
+            one = traj4.step_try(s, nxt["rank"])
+            if one is None:
+                if status["made"] >= depth:
+                    return end("done", f"{status['made']} new step(s) made and tested")
+                on = traj4.acts_on(s["_info"], nxt["rank"])
+                if not on:
+                    return end("stopped", f"rec #{nxt['rank']} cannot be shown as done: its "
+                                          "action names nothing that can be removed")
+                note("stepping", f"rec #{nxt['rank']} done: {on} removed")
+                why = make(cur, on, nxt["rank"], line)
+                if why:
+                    return end("stopped", f"step {status['step'] + 1} was not made: {why}")
+                status["made"] += 1
+                one = traj4.step_try(traj4.step_data(runs_dir / cur, runs_dir), nxt["rank"])
+                if one is None:
+                    return end("stopped", f"step {status['step'] + 1} was run but cannot be "
+                                          "read (the model may not have seen the edit)")
+            cur = str(one.get("after_run"))
+    except Exception as exc:                      # the page must see why it stopped
+        return end("failed", f"{type(exc).__name__}: {exc}")
+
+
 def main(argv: list[str]) -> int:
     args = [a for a in argv if not a.startswith("--")]
-    if not args or not ({"--edit", "--run", "--picks"} & set(argv)):
+    if not args or not ({"--edit", "--run", "--picks", "--trajectory"} & set(argv)):
         print(__doc__)
         return 2
     run = args[0]
+    if "--trajectory" in argv:
+        def opt(name: str, default: str) -> str:
+            return argv[argv.index(name) + 1] if name in argv[:-1] else default
+        try:
+            depth = max(0, min(5, int(opt("--depth", "1"))))
+        except ValueError:
+            depth = 1
+        got = trajectory(run, opt("--by", "trust"), depth)
+        return 0 if got.get("state") == "done" else 1
     if "--run" in argv:
         stage_run(run)
         return 0
