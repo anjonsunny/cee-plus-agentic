@@ -7082,18 +7082,25 @@ def traj_act(_clicks, search, by):
     if do == "drop":
         auto4.drop_pending(run)
         return time.time()
+    rank = trig.get("rank")
+    how = "rank" if by == "rank" else "trust"
+    if do == "follow":                            # its picture exists: the step is taken now
+        if isinstance(rank, int) and not isinstance(rank, bool) and rank > 0:
+            auto4.mark_followed(run, rank, how)
+            return time.time()
+        return dash.no_update
     if do == "auto":                              # test this step, then one step more
         _traj_spawn(root, ["--trajectory", "--by", "rank" if by == "rank" else "trust",
                            "--depth", "1"], {"step": trig.get("step"), "phase": ""})
         return time.time()
     if do not in auto4.ACTS:
         return dash.no_update
-    rank = trig.get("rank")
     args = ["--do", do, "--on", run, "--step", str(trig.get("step") or 0)]
     if isinstance(rank, int) and not isinstance(rank, bool) and rank > 0:
         args += ["--rank", str(rank)]
         if do == "edit" and auto4.picked(run) != rank:
-            auto4.set_picked(run, rank)           # the step that comes of it is this rec's
+            # the rec this picture is for: on record, not followed until the model is asked
+            auto4.set_follow(run, rank, how, False)
     phase, minutes = auto4.ACTS[do]
     _traj_spawn(root, args, {"mode": "step", "do": do, "run": run, "step": trig.get("step"),
                              "phase": phase, "total_min": minutes, "done_min": 0.0})
@@ -7186,7 +7193,7 @@ def traj_show(pathname, search, by, selected, _ver, mode, _pressed):
     body = ui_traj.page(run, UI_RUNS_DIR, by or "trust", selected,
                         open_id=lambda name: {"type": "scene-open",
                                               "path": str(UI_RUNS_DIR / name / "events.jsonl")},
-                        step_ctl=ctl, picked=auto4.picked)
+                        step_ctl=ctl, picked=auto4.follow_of)
     return body, run
 
 

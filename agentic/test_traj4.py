@@ -766,3 +766,98 @@ def test_box_b_uses_the_scene_pages_take_away_card(monkeypatch):
     assert len(_all(ui_traj.part_b(step, ctl=_ctl()), "tj-take-row")) == 2
     monkeypatch.setattr(uiv, "takeaway_block", lambda g: [])
     assert len(_all(ui_traj.part_b(step, ctl=_ctl()), "tj-take-row")) == 2
+
+
+# ── the path moves only on Follow ───────────────────────────────────────
+def test_the_record_knows_a_choice_from_a_step_taken(tmp_path):
+    from agentic import auto4
+    assert auto4.follow_of("ui_a", tmp_path) is None
+    auto4.set_picked("ui_a", 2, tmp_path)
+    assert auto4.follow_of("ui_a", tmp_path) == {"rank": 2, "how": "hand", "followed": False}
+    auto4.mark_followed("ui_a", 2, "trust", tmp_path)            # a hand choice stays 'hand'
+    assert auto4.follow_of("ui_a", tmp_path) == {"rank": 2, "how": "hand", "followed": True}
+    auto4.set_picked("ui_a", 2, tmp_path)                        # the same again: nothing is undone
+    assert auto4.follow_of("ui_a", tmp_path)["followed"] is True
+    auto4.set_picked("ui_a", 3, tmp_path)                        # another: a choice, not yet a step
+    assert auto4.follow_of("ui_a", tmp_path) == {"rank": 3, "how": "hand", "followed": False}
+    auto4.mark_followed("ui_b", 1, "rank", tmp_path)             # the rule's own choice, followed
+    assert auto4.follow_of("ui_b", tmp_path) == {"rank": 1, "how": "rank", "followed": True}
+    for torn in ("{x", '{"rank": "2"}', '{"rank": true}', "[]"):
+        (tmp_path / "ui_a" / auto4.FOLLOW_FILE).write_text(torn)
+        assert auto4.follow_of("ui_a", tmp_path) is None
+    (tmp_path / "ui_a" / auto4.FOLLOW_FILE).write_text('{"rank": 2, "how": "magic"}')
+    assert auto4.follow_of("ui_a", tmp_path) == {"rank": 2, "how": "hand", "followed": False}
+
+
+def _two_runs(monkeypatch, record):
+    """Step 0 (ui_0) with recs 1 (CONFIRM) and 2 (ACT); a try exists for
+    both: rec 1 -> ui_x, rec 2 -> ui_1."""
+    def step_data(run_dir, _runs):
+        s = _step([(C, 0.4), (A, 0.76)] if run_dir.name == "ui_0" else [(None, None)])
+        s["run"] = run_dir.name
+        return s
+    monkeypatch.setattr(traj4, "step_data", step_data)
+    monkeypatch.setattr(traj4, "step_try", lambda s, rank: (
+        {"index": rank, "after_run": {1: "ui_x", 2: "ui_1"}[rank]}
+        if s["run"] == "ui_0" and rank in (1, 2) else None))
+    monkeypatch.setattr(traj4, "acts_on", lambda info, rank: "fire_1")
+    monkeypatch.setattr(traj4, "after_following", lambda *a: {"paired": {}})
+    return lambda run: record.get(run)
+
+
+def test_a_try_that_shows_a_rec_done_is_not_a_step_until_it_is_followed(tmp_path, monkeypatch):
+    record: dict = {}
+    picked = _two_runs(monkeypatch, record)
+    steps = traj4.path(tmp_path / "ui_0", tmp_path, picked=picked)
+    assert [s["run"] for s in steps] == ["ui_0"]                 # the try is there; no step
+    nxt = steps[0]["next"]
+    assert (nxt["rank"], nxt["try"], nxt["followed"]) == (2, 2, False)
+    record["ui_0"] = {"rank": 2, "how": "trust", "followed": True}
+    steps = traj4.path(tmp_path / "ui_0", tmp_path, picked=picked)
+    assert [s["run"] for s in steps] == ["ui_0", "ui_1"]
+    assert steps[1]["came"]["why"] == "followed by trust" and "rule" not in steps[0]["next"]
+    # a choice that is not followed yet: the path waits there
+    record["ui_0"] = {"rank": 1, "how": "hand", "followed": False}
+    steps = traj4.path(tmp_path / "ui_0", tmp_path, picked=picked)
+    assert [s["run"] for s in steps] == ["ui_0"] and steps[0]["next"]["by_hand"] is True
+    # with no record kept at all (no `picked`), the rule is followed wherever a try exists
+    assert [s["run"] for s in traj4.path(tmp_path / "ui_0", tmp_path)] == ["ui_0", "ui_1"]
+
+
+def test_a_later_test_never_swaps_the_path_it_only_says_what_the_rule_thinks(tmp_path, monkeypatch):
+    record = {"ui_0": {"rank": 1, "how": "rank", "followed": True}}
+    picked = _two_runs(monkeypatch, record)
+    steps = traj4.path(tmp_path / "ui_0", tmp_path, picked=picked)
+    assert [s["run"] for s in steps] == ["ui_0", "ui_x"]         # still the rec that was followed
+    rule = steps[0]["next"]["rule"]
+    assert (rule["rank"], rule["word"], rule["trust"]) == (2, A, 0.76)
+    line = _text(ui_traj.rule_line(steps[0]))
+    assert "was followed with #1" in line and "would follow #2" in line and "press #2" in line
+    assert ui_traj.rule_line(_path()[0]) is None
+    # a record for a rec this step does not have: the rule proposes, nothing is followed
+    record["ui_0"] = {"rank": 9, "how": "hand", "followed": True}
+    steps = traj4.path(tmp_path / "ui_0", tmp_path, picked=picked)
+    assert [s["run"] for s in steps] == ["ui_0"] and steps[0]["next"]["followed"] is False
+    # a record keeper that breaks is the same as no record
+    assert len(traj4.path(tmp_path / "ui_0", tmp_path, picked=lambda r: 1 / 0)) == 1
+
+
+def test_follow_is_instant_when_the_picture_exists():
+    step = _path()[1]
+    step["next"].update(on="spill_1", by_hand=False, **{"try": 4})
+    box = ui_traj.part_b(step, ctl=_ctl())
+    assert _acts(box) == [("follow", 1)]
+    assert "its picture exists already (try #4), nothing new is run" in _text(box)
+
+
+def test_the_automatic_path_puts_each_step_on_record(tmp_path, monkeypatch):
+    tested, tries = {"ui_0"}, {}
+    auto4 = _world(monkeypatch, tested, {"ui_0": 2, "ui_1": 1}, tries)
+
+    def make(run, target, rank, say):
+        tries[(run, rank)] = "ui_1"
+        return ""
+    auto4.trajectory("ui_0", "trust", 1, say=lambda _t: None, edits_dir=tmp_path,
+                     runs_dir=tmp_path, test=lambda run, say: tested.add(run), make=make)
+    assert auto4.follow_of("ui_0", tmp_path) == {"rank": 2, "how": "trust", "followed": True}
+    assert auto4.follow_of("ui_1", tmp_path) is None             # not followed further

@@ -727,26 +727,62 @@ def drop_pending(run: Any, edits_dir: Path | None = None) -> None:
         save_plan(str(run), [x for x in items if not _waits(x)], edits_dir)
 
 
-def picked(run: Any, edits_dir: Path | None = None) -> Any:
-    """The recommendation of this step a person chose to follow (its rank),
-    or None: the rule chooses."""
+def follow_of(run: Any, edits_dir: Path | None = None) -> dict | None:
+    """What is on record for the rec to follow at this step:
+      {"rank", "how": "hand" | "trust" | "rank", "followed": bool}
+    `followed` False: a rec chosen, the step not taken yet. None: nothing
+    on record, the rule proposes."""
     try:
-        rank = _dict(json.loads((plan_dir(str(run), edits_dir) / FOLLOW_FILE).read_text())
-                     ).get("rank")
+        d = _dict(json.loads((plan_dir(str(run), edits_dir) / FOLLOW_FILE).read_text()))
     except (OSError, ValueError):
         return None
-    return rank if isinstance(rank, int) and not isinstance(rank, bool) else None
+    rank = d.get("rank")
+    if not isinstance(rank, int) or isinstance(rank, bool):
+        return None
+    how = d.get("how") if d.get("how") in ("hand", "trust", "rank") else "hand"
+    return {"rank": rank, "how": how, "followed": d.get("followed") is True}
+
+
+def picked(run: Any, edits_dir: Path | None = None) -> Any:
+    """The rank on record for this step, or None: the rule proposes."""
+    rec = follow_of(run, edits_dir)
+    return rec["rank"] if rec else None
+
+
+def set_follow(run: Any, rank: Any, how: str = "hand", followed: bool = False,
+               edits_dir: Path | None = None) -> None:
+    """Write the record. THE PATH MOVES ONLY ON A RECORD WITH followed=True
+    (Sunny, 2026-12-14: a test must never make a step, or swap one)."""
+    d = plan_dir(str(run), edits_dir)
+    if rank is None:
+        (d / FOLLOW_FILE).unlink(missing_ok=True)
+        return
+    d.mkdir(parents=True, exist_ok=True)
+    (d / FOLLOW_FILE).write_text(json.dumps(
+        {"rank": rank, "how": how if how in ("hand", "trust", "rank") else "hand",
+         "followed": bool(followed), "at": time.time()}))
 
 
 def set_picked(run: Any, rank: Any, edits_dir: Path | None = None) -> None:
-    """Record the choice; the same rank again, or None, gives it back to the rule."""
-    d = plan_dir(str(run), edits_dir)
-    f = d / FOLLOW_FILE
-    if rank is None or rank == picked(run, edits_dir):
-        f.unlink(missing_ok=True)
-        return
-    d.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps({"rank": rank}))
+    """A person chooses a rec. The same one again gives the choice back to
+    the rule, unless the step was already taken with it (then nothing
+    changes). Another one than the followed rec: the path ends here until
+    that one is followed (the old branch stays on disk)."""
+    rec = follow_of(run, edits_dir)
+    if rank is None:
+        set_follow(run, None, edits_dir=edits_dir)
+    elif rec and rec["rank"] == rank:
+        if not rec["followed"]:
+            set_follow(run, None, edits_dir=edits_dir)
+    else:
+        set_follow(run, rank, "hand", False, edits_dir)
+
+
+def mark_followed(run: Any, rank: Any, by: str = "hand", edits_dir: Path | None = None) -> None:
+    """The step was taken with this rec. A choice a person made keeps 'hand'."""
+    rec = follow_of(run, edits_dir)
+    how = "hand" if rec and rec["rank"] == rank and rec["how"] == "hand" else by
+    set_follow(run, rank, how, True, edits_dir)
 
 
 ACTS = {"test": ("testing", TEST_MIN), "edit": ("editing", EDIT_MIN),
@@ -804,6 +840,7 @@ def act(root: str, run: str, what: str, rank: Any = None, step: Any = None,
             if now.get("status") != "done":
                 return end("stopped", "the model was not asked: "
                            + str(now.get("why_failed") or "the run did not finish"))
+            mark_followed(run, wait.get("step_rank"), "hand", edits_dir)
             return end("done", "the next step is made")
         if what == "redo":
             if wait is None:
@@ -896,6 +933,7 @@ def trajectory(root: str, by: str = "trust", depth: int = 1,
                 if one is None:
                     return end("stopped", f"step {status['step'] + 1} was run but cannot be "
                                           "read (the model may not have seen the edit)")
+            mark_followed(cur, nxt["rank"], by, edits_dir)      # the path is on record
             cur = str(one.get("after_run"))
     except Exception as exc:                      # the page must see why it stopped
         return end("failed", f"{type(exc).__name__}: {exc}")

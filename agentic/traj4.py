@@ -161,7 +161,7 @@ def _trust(row: Any) -> Any:
 BY_HAND = "chosen by hand"
 
 
-def choose(step: Any, by: str = BY_TRUST, rank: Any = None) -> dict:
+def choose(step: Any, by: str = BY_TRUST, rank: Any = None, how: Any = None) -> dict:
     """The recommendation to follow next:
       {"rank", "action", "word", "trust", "weak", "passed": [..], "why"}
     `rank` None when there is none to follow; `why` says so in plain words.
@@ -181,7 +181,7 @@ def choose(step: Any, by: str = BY_TRUST, rank: Any = None) -> dict:
     hand = next((r for r in recs if isinstance(rank, int) and not isinstance(rank, bool)
                  and r.get("rank") == rank), None)
     if hand is not None:
-        return one(hand, BY_HAND)
+        return one(hand, BY_HAND if how in (None, "hand") else f"followed by {how}")
     if by == BY_RANK:
         return one(recs[0], "the model's own top recommendation")
     if not take:
@@ -284,9 +284,14 @@ def path(base_dir: Any, runs_dir: Any, by: str = BY_TRUST, depth: int = MAX_DEPT
          picked: Any = None) -> list[dict]:
     """The steps of the path from `base_dir`, each
       {**step_data, "n": k, "came": None | {rank, action, word, trust, weak,
-       after: after_following(..)}, "next": choose(..) + {"try": index or None}}
-    It ends where the next recommendation's try has not been made, where no
-    recommendation can be followed, or at `depth`."""
+       after: after_following(..)}, "next": choose(..) + {"try": index or None,
+       "followed": bool, "rule": the rule's choice when it is another one}}
+    `picked(run)` gives what is on record for a step ({"rank", "how",
+    "followed"}). With it, THE PATH MOVES ONLY WHERE A STEP WAS FOLLOWED:
+    a try that happens to show a rec done is not a step until someone
+    follows that rec. Without it (no record kept) the path follows the
+    rule wherever a try exists. It also ends where no recommendation can
+    be followed, or at `depth`."""
     by = BY_RANK if by == BY_RANK else BY_TRUST
     steps: list[dict] = []
     cur = Path(str(base_dir))
@@ -296,21 +301,29 @@ def path(base_dir: Any, runs_dir: Any, by: str = BY_TRUST, depth: int = MAX_DEPT
         seen.add(cur.name)
         s = step_data(cur, runs_dir)
         s["n"], s["came"] = len(steps), came
-        hand = None
+        rec = None
         if callable(picked):
             try:
-                hand = picked(cur.name)
+                rec = picked(cur.name)
             except Exception:
-                hand = None
-        nxt = choose(s, by, rank=hand) if s["ok"] else {"rank": None, "why": s["why"],
-                                                        "passed": []}
+                rec = None
+            if not isinstance(rec, dict):         # a bare rank: a choice, not yet followed
+                rec = {"rank": rec, "how": "hand", "followed": False} if rec is not None else None
+        nxt = (choose(s, by, rank=_dict(rec).get("rank"), how=_dict(rec).get("how"))
+               if s["ok"] else {"rank": None, "why": s["why"], "passed": []})
+        on_record = bool(rec) and nxt.get("rank") == _dict(rec).get("rank")
         one = step_try(s, nxt.get("rank"))
         nxt["try"] = one.get("index") if one else None
         nxt["on"] = acts_on(s["_info"], nxt.get("rank")) if nxt.get("rank") is not None else ""
-        nxt["by_hand"] = nxt.get("why") == BY_HAND
+        nxt["by_hand"] = on_record and _dict(rec).get("how") == "hand"
+        nxt["followed"] = on_record and _dict(rec).get("followed") is True
+        if nxt["followed"] and s.get("take"):     # what the rule says now, when it differs
+            rule = choose(s, by)
+            if rule.get("rank") is not None and rule["rank"] != nxt["rank"]:
+                nxt["rule"] = {k: rule.get(k) for k in ("rank", "action", "word", "trust", "why")}
         s["next"] = nxt
         steps.append(s)
-        if not one:
+        if not one or (callable(picked) and not nxt["followed"]):
             break
         came = {k: nxt.get(k) for k in ("rank", "action", "word", "trust", "weak", "why")}
         came["after"] = after_following(s, one, nxt.get("rank"))

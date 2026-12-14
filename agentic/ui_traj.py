@@ -331,7 +331,10 @@ def next_panel(step: dict, ctl: dict) -> Any:
                              style={"marginTop": "8px" if not tested else "0"}))
         kids.append(html.Div(how + " · to follow another, press its number above",
                              style={**SMALL, "marginBottom": "8px"}))
-        if not nxt.get("on"):
+        if nxt.get("try") is not None:
+            kids.append(button(f"Follow it \u00b7 its picture exists already (try #{nxt['try']}), "
+                               "nothing new is run", "follow", nxt["rank"], go=True))
+        elif not nxt.get("on"):
             kids.append(html.Div("Its action names nothing that can be removed from the picture, "
                                  "so it cannot be shown as done. Choose another rec.",
                                  className="tj-cannot", style={"color": RED, "fontSize": "13px"}))
@@ -356,6 +359,20 @@ def take_card(step: dict) -> Any:
     except Exception:
         return None
     return html.Div(kids, className="tj-take-card") if kids else None
+
+
+def rule_line(step: dict) -> Any:
+    """On a step that was followed with one rec while the rule, as the
+    tries stand now, would follow another: say so. Nothing moves by itself."""
+    nxt = step.get("next") or {}
+    rule = nxt.get("rule")
+    if not isinstance(rule, dict):
+        return None
+    return html.Div([
+        f"This step was followed with #{nxt.get('rank')}. As the tries stand now, the rule would "
+        f"follow #{rule.get('rank')} ", rec_tag(rule.get("word"), rule.get("trust")),
+        f" \u00b7 to branch from here, press #{rule.get('rank')} above.",
+    ], className="tj-rule-line", style={"fontSize": "13px", "color": AMBER, "marginTop": "8px"})
 
 
 def rec_picker(step: dict, rec_id: Any) -> Any:
@@ -457,6 +474,7 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
         live,
         take_card(step) or take_table(step, (step.get("next") or {}).get("rank"), rec_id),
         rec_picker(step, rec_id) if rec_id and step.get("_tbl") else None,
+        rule_line(step),
         panel if panel is not None else next_line(step, last),
         html.Div("Feature summary", style={**SMALL, "margin": "18px 0 4px"}),
         feature_table(step),
