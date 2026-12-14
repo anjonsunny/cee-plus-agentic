@@ -746,3 +746,23 @@ def test_the_page_shows_the_tries_while_they_are_made():
     one = [{"n": 4, "target": "smoke_1", "why": "step: rec #2 done", "status": "editing",
             "word": "making the picture", "image": "", "step": True}]
     assert "MAKING STEP 2" in _text(ui_traj.live_list(step, one))
+
+
+# ── box B in the scene page's own card format ───────────────────────────
+def test_box_b_uses_the_scene_pages_take_away_card(monkeypatch):
+    step = _path()[1]
+    step["_tbl"] = {"rows": []}
+    step["next"].update(on="spill_1", by_hand=False)
+    monkeypatch.setattr(uiv, "takeaway_block", lambda g: ["THE SCENE CARD"])
+    box = ui_traj.part_b(step, ctl=_ctl())
+    assert "THE SCENE CARD" in _text(_all(box, "tj-take-card"))
+    assert _all(box, "tj-take-row") == []                       # not the plain table as well
+    # the rec to follow is chosen with its number
+    picks = _all(box, "tj-rec-pick")
+    assert [(p.id["rank"], p.__dict__.get("data-chosen")) for p in picks] == [(1, "yes"), (2, "no")]
+    assert "press its number above" in _text(box)
+    # a card that cannot be drawn: the table stands in, nothing is lost
+    monkeypatch.setattr(uiv, "takeaway_block", lambda g: (_ for _ in ()).throw(ValueError("x")))
+    assert len(_all(ui_traj.part_b(step, ctl=_ctl()), "tj-take-row")) == 2
+    monkeypatch.setattr(uiv, "takeaway_block", lambda g: [])
+    assert len(_all(ui_traj.part_b(step, ctl=_ctl()), "tj-take-row")) == 2

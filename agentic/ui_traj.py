@@ -329,7 +329,7 @@ def next_panel(step: dict, ctl: dict) -> Any:
         kids.append(html.Div(["Follow ", html.B(f"#{nxt['rank']} {_short(nxt.get('action'), 70)}"),
                               "  ", rec_tag(nxt.get("word"), nxt.get("trust"))],
                              style={"marginTop": "8px" if not tested else "0"}))
-        kids.append(html.Div(how + " · click another rec above to follow that one",
+        kids.append(html.Div(how + " · to follow another, press its number above",
                              style={**SMALL, "marginBottom": "8px"}))
         if not nxt.get("on"):
             kids.append(html.Div("Its action names nothing that can be removed from the picture, "
@@ -339,6 +339,37 @@ def next_panel(step: dict, ctl: dict) -> Any:
             kids.append(button(f"Follow it · remove {nxt['on']} and show me the picture "
                                "(about 3 min)", "edit", nxt["rank"], go=tested))
     return html.Div(kids, className="tj-what-next", style=box)
+
+
+def take_card(step: dict) -> Any:
+    """The rec take-away of this step in the SCENE PAGE's own format (Sunny,
+    2026-12-14: "I like the format in the scene page takeaway card"): each
+    rec, its instruction, the pills for grounded and spuriously driven, the
+    three bars stacked, and the things that moved it. The same component
+    the scene page draws, so the two cannot differ. None when it cannot be
+    drawn (the table below stands in)."""
+    if not step.get("_tbl"):
+        return None
+    try:
+        from agentic import grounding4
+        kids = uiv.takeaway_block(grounding4.gist(step["_tbl"]))
+    except Exception:
+        return None
+    return html.Div(kids, className="tj-take-card") if kids else None
+
+
+def rec_picker(step: dict, rec_id: Any) -> Any:
+    """Small buttons, one per rec, to choose the one to follow."""
+    chosen = (step.get("next") or {}).get("rank")
+    return html.Div([html.Span("follow: ", style=SMALL)] + [
+        html.Button(f"#{r['rank']}", id=rec_id(step["run"], r["rank"]), n_clicks=0,
+                    className="tj-rec-pick", title=str(r.get("action") or ""),
+                    **{"data-chosen": "yes" if r["rank"] == chosen else "no"},
+                    style={**BTN, "padding": "3px 10px", "marginRight": "6px",
+                           **({"background": BLUE, "color": "#fff", "border": "none"}
+                              if r["rank"] == chosen else {})})
+        for r in step.get("recs") or []], className="tj-rec-picker",
+        style={"margin": "10px 0 0"})
 
 
 LIVE_COL = {"queued": GREY, "editing": BLUE, "ready": AMBER, "running": BLUE, "done": GREEN,
@@ -424,7 +455,8 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
                  + (" · still testing: these numbers are not final" if live else ""),
                  style={**SMALL, "marginBottom": "12px"}),
         live,
-        take_table(step, (step.get("next") or {}).get("rank"), rec_id),
+        take_card(step) or take_table(step, (step.get("next") or {}).get("rank"), rec_id),
+        rec_picker(step, rec_id) if rec_id and step.get("_tbl") else None,
         panel if panel is not None else next_line(step, last),
         html.Div("Feature summary", style={**SMALL, "margin": "18px 0 4px"}),
         feature_table(step),
