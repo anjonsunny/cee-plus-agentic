@@ -274,15 +274,20 @@ def test_box_b_is_the_take_away_table_with_the_next_rec_and_the_features():
     assert "minimally spurious" in _text(_all(box, "tj-feature-row"))
 
 
-def test_an_untested_step_says_so_and_how_to_test_it():
+def test_an_untested_step_in_automatic_offers_two_buttons_and_no_instructions():
     step = _step([(None, None), (None, None)], n=1)
     step["next"] = {**traj4.choose(step), "try": None}
-    text = _text(ui_traj.part_b(step))
-    assert "not tested yet" in text and "three things are removed from this picture" in text
-    assert "then step 2 made and tested too" in text and "last step" not in text
-    assert "set the box left of Run" in text and "step by step" in text
-    assert "agentic.auto4" not in text                         # no command to type
-    assert "Next to follow: none" in text
+    box = ui_traj.part_b(step, ctl={**_ctl(), "mode": "auto"})
+    assert _acts(box) == [("test", 0), ("auto", 0)]
+    labels = [_text(b) for b in _all(box, "tj-act")]
+    assert labels == ["Test step 1 \u00b7 25 min",
+                      "Test step 1, then make and test step 2 \u00b7 about 1 hour"]
+    text = _text(box)
+    assert "agentic.auto4" not in text and "choose" not in text and "at the top, set" not in text
+    assert _all(box, "tj-what-next") == []
+    # while a program works, and with nothing to press with, no buttons
+    assert _acts(ui_traj.part_b(step, ctl={**_ctl(busy=True), "mode": "auto"})) == []
+    assert _acts(ui_traj.part_b(step)) == [] and "Not tested yet." in _text(ui_traj.part_b(step))
 
 
 def test_a_bar_with_no_number_is_a_dash_not_a_zero():
@@ -656,6 +661,7 @@ def test_while_a_program_works_the_panel_offers_nothing():
     # an earlier step, or automatic mode, has no panel
     assert _all(ui_traj.part_b(_path()[1], last=False, ctl=_ctl()), "tj-what-next") == []
     assert _all(ui_traj.part_b(_path()[1]), "tj-what-next") == []
+    assert _all(ui_traj.part_b(_path()[1], ctl={**_ctl(), "mode": "auto"}), "tj-what-next") == []
 
 
 def test_the_page_has_the_mode_switch_and_automatic_keeps_its_run_button():

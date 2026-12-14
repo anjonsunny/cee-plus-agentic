@@ -345,7 +345,7 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
     head = [html.Div("B · Groundedness of the current recs",
                      style={"fontSize": "15px", "fontWeight": "600"})]
     rec_id = (ctl or {}).get("rec_id")
-    panel = next_panel(step, ctl) if ctl and last else None
+    panel = next_panel(step, ctl) if ctl and last and ctl.get("mode") != "auto" else None
     if not step.get("take"):
         chosen = (step.get("next") or {}).get("rank")
         recs = [html.Div([f"#{r['rank']} {_short(r['action'], 90)}",
@@ -366,18 +366,18 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
                      "picture", className="tj-untested", style={**SMALL, "marginBottom": "10px"}),
             *recs,
             html.Div([
-                html.Div(f"Step {step['n']}'s recs have no instruction or trust yet. To get them, "
-                         "three things are removed from this picture, one at a time, and the "
-                         "model is asked again each time (about 25 min).",
-                         style={"marginBottom": "6px"}),
-                html.Div("• Only that: at the top, set the box left of Run to “only test, "
-                         "add no step”, then press Run."),
-                html.Div(f"• That, then step {step['n'] + 1} made and tested too: set the box "
-                         "to “add 1 step”, then press Run (about an hour)."),
-                html.Div("• Or switch to “step by step” at the top right: the buttons "
-                         "appear here, one at a time."),
-            ] if last else "This step was passed without being tested.",
-                     className="tj-how", style={**SMALL, "marginTop": "10px"}),
+                html.Button(f"Test step {step['n']} \u00b7 25 min",
+                            id=ctl["act_id"]("test", step["run"], None, step["n"]), n_clicks=0,
+                            className="tj-act", **{"data-do": "test"}, style=BTN_GO),
+                html.Button(f"Test step {step['n']}, then make and test step {step['n'] + 1} "
+                            "\u00b7 about 1 hour",
+                            id=ctl["act_id"]("auto", step["run"], None, step["n"]), n_clicks=0,
+                            className="tj-act", **{"data-do": "auto"}, style=BTN),
+            ], className="tj-how", style={"display": "flex", "gap": "8px", "marginTop": "12px"})
+            if last and ctl and not ctl.get("busy") else
+            html.Div("Working. See the line and the bar at the top." if last and ctl else
+                     "This step was passed without being tested." if not last else
+                     "Not tested yet.", className="tj-how", style={**SMALL, "marginTop": "10px"}),
             next_line(step, last),
         ], className="tj-part tj-part-b", style=BOX)
     tested = ", ".join(step.get("tested") or [])

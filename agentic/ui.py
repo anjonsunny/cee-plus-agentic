@@ -7068,8 +7068,8 @@ def _clicked() -> bool:
 @app.callback(Output("traj-started", "data", allow_duplicate=True),
               Input({"type": "traj-act", "do": ALL, "run": ALL, "rank": ALL, "step": ALL},
                     "n_clicks"),
-              State("url", "search"), prevent_initial_call=True)
-def traj_act(_clicks, search):
+              State("url", "search"), State("traj-by", "value"), prevent_initial_call=True)
+def traj_act(_clicks, search, by):
     """STEP BY STEP: one button, one part of a step (agentic/auto4.act)."""
     from agentic import auto4
     trig = ctx.triggered_id
@@ -7081,6 +7081,10 @@ def traj_act(_clicks, search):
         return dash.no_update
     if do == "drop":
         auto4.drop_pending(run)
+        return time.time()
+    if do == "auto":                              # test this step, then one step more
+        _traj_spawn(root, ["--trajectory", "--by", "rank" if by == "rank" else "trust",
+                           "--depth", "1"], {"step": trig.get("step"), "phase": ""})
         return time.time()
     if do not in auto4.ACTS:
         return dash.no_update
@@ -7169,13 +7173,14 @@ def traj_show(pathname, search, by, selected, _ver, mode, _pressed):
 
     def ctl(newest: dict) -> dict:
         return {"busy": busy, "pending": auto4.pending(newest.get("run")),
+                "mode": "auto" if mode == "auto" else "step",
                 "act_id": lambda do, name, rank, n: {"type": "traj-act", "do": do, "run": name,
                                                      "rank": rank or 0, "step": n},
                 "rec_id": lambda name, rank: {"type": "traj-rec", "run": name, "rank": rank}}
     body = ui_traj.page(run, UI_RUNS_DIR, by or "trust", selected,
                         open_id=lambda name: {"type": "scene-open",
                                               "path": str(UI_RUNS_DIR / name / "events.jsonl")},
-                        step_ctl=ctl if mode != "auto" else None, picked=auto4.picked)
+                        step_ctl=ctl, picked=auto4.picked)
     return body, run
 
 
