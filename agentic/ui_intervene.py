@@ -759,6 +759,13 @@ def load_tries(run_dir: Path | None) -> list[dict]:
     return [t for t in (tries or []) if isinstance(t, dict)]
 
 
+def recorded(run_dir: Any, after_run: Any) -> bool:
+    """True when a try with this after run is already saved for the run."""
+    name = str(after_run or "")
+    return bool(name) and any(str(t.get("after_run") or "") == name
+                              for t in load_tries(Path(run_dir)))
+
+
 def save_try(run_dir: Path, one: dict) -> list[dict]:
     """Append one try. Earlier tries are never rewritten or dropped."""
     run_dir = Path(run_dir)
@@ -802,6 +809,9 @@ def finish_try(base_dir: Path, after_dir: Path | None, pending: dict,
         one["also"] = also
         if pending.get("end") in ("hazard", "victim"):
             one["end"] = pending["end"]
+    # an automatic try keeps why its thing was picked and what made the edit
+    if one["edit_source"] == "auto" and isinstance(pending.get("auto"), dict):
+        one["auto"] = pending["auto"]
     if error:
         return {**one, "status": "failed", "why": str(error)}
     base = iv4.result_from_run_dir(base_dir)

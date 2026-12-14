@@ -854,13 +854,15 @@ def try_label(one: Any) -> str:
     """How one try is called in a feature row: 'removed', 'dealt with', or
     'by recommendation #4' (a dealt-with try that carried one out)."""
     one = one if isinstance(one, dict) else {}
+    # an edit the edit model made, not a person (agentic/auto4.py)
+    auto = " \u00b7 auto edit" if one.get("edit_source") == "auto" else ""
     if one.get("kind") != DEALT_KIND:
-        return REMOVED_KIND
+        return REMOVED_KIND + auto
     f = one.get("follows")
     rank = f.get("rank") if isinstance(f, dict) else None
     if isinstance(rank, int) and not isinstance(rank, bool):
-        return f"by recommendation #{rank}"
-    return DEALT_KIND
+        return f"by recommendation #{rank}" + auto
+    return DEALT_KIND + auto
 
 
 def _try_order(e: dict) -> tuple:

@@ -6817,6 +6817,9 @@ app.layout = html.Div([
                           # where the try was started (Sunny, 2026-11-23); the form
                           # folds away on start, the bar stays on its own line
                           html.Div(id="iv-progress"),
+                          # the automatic tries of this run (agentic/auto4.py):
+                          # shown only, never started from the page
+                          html.Div(id="auto-body"), dcc.Store(id="auto-key"),
                           # the proof, under the action: folded, said once
                           html.Div(id="iv-evidence"),
                           dcc.Store(id="iv-key"),
@@ -7137,9 +7140,14 @@ def iv_show_channel(modality):
 def iv_start(run_id: str | None, target: str | None, modality: str | None,
              caption: str | None, upload: str | None, filename: str | None,
              kind: str | None = None, intended: str | None = None,
-             follow: Any = None, also: Any = None) -> str:
+             follow: Any = None, also: Any = None,
+             edit_source: str = "hand", auto: dict | None = None) -> str:
     """Start the after run for one try. Returns "" on success or a plain
-    reason. No model is called when the try is not valid."""
+    reason. No model is called when the try is not valid.
+
+    `edit_source` says who made the edit: "hand" (the form), or "auto"
+    (agentic/auto4.py), which also passes `auto`: why the thing was picked
+    and the prompts that made the edit. Both are kept on the try."""
     from agentic import ui_intervene
     info = _iv_info(run_id)
     if info is None:
@@ -7180,7 +7188,10 @@ def iv_start(run_id: str | None, target: str | None, modality: str | None,
     name = Path(info["image"]).name if info.get("image") else (filename or "scene.jpg")
     kind = ui_intervene.kind_of(kind)
     origin = {"before_run": info["run"], "target": str(target), "modality": modality,
-              "kind": kind, "mode": ui_intervene.KIND_MODE[kind], "edit_source": "hand"}
+              "kind": kind, "mode": ui_intervene.KIND_MODE[kind],
+              "edit_source": "auto" if edit_source == "auto" else "hand"}
+    if isinstance(auto, dict) and edit_source == "auto":
+        origin["auto"] = auto
     if intended and kind == ui_intervene.DEALT_WITH:
         origin["intended_state"] = str(intended).strip().lower()
     # a try that follows a recommendation keeps which one and what else it
@@ -7241,7 +7252,10 @@ def iv_poll(base_name: str) -> dict | None:
     after_dir = UI_RUNS_DIR / str(run.get("record_name") or "")
     one = ui_intervene.finish_try(Path(pending["base_dir"]), after_dir, pending,
                                   error=run.get("error"))
-    ui_intervene.save_try(Path(pending["base_dir"]), one)
+    # two programs can watch one run (the page, and agentic/auto4.py from a
+    # terminal): a try the other one has already recorded is not saved twice
+    if not ui_intervene.recorded(Path(pending["base_dir"]), after_dir.name):
+        ui_intervene.save_try(Path(pending["base_dir"]), one)
     if one.get("status") == "measured":
         # which way each action went, by the judge: asked in a thread of its
         # own and stored beside the tries, so no page ever waits on a model
@@ -7315,6 +7329,20 @@ def iv_status(_n, run_id, gt=None, key=None):
         return (dash.no_update,) * 3
     top, bottom = ui_intervene.result_parts(d, UI_RUNS_DIR, active, with_gt=with_gt)
     return top, bottom, new_key
+
+
+@app.callback(Output("auto-body", "children"), Output("auto-key", "data"),
+              Input("tick", "n_intervals"), Input("run-id", "data"),
+              State("auto-key", "data"))
+def auto_show(_n, run_id, key=None):
+    """The auto tries of the run on screen, read from their plan file. No
+    model and no edit model is called here."""
+    from agentic import auto4
+    info = _iv_info(run_id)
+    new_key = auto4.plan_key(info["run"]) if info else "none"
+    if new_key == key:
+        return dash.no_update, dash.no_update
+    return (auto4.plan_component(info) if info else []), new_key
 
 
 def scenes_component(runs_dir: Path | None = None) -> list[Any]:
