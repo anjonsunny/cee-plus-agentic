@@ -1,0 +1,328 @@
+"""The trajectory page (a page of its own, /trajectory?run=NAME): the path
+of steps on top, then for the selected step two boxes kept apart:
+
+    A  After following the previous rec   (what carrying it out did)
+    B  Groundedness of the current recs   (the rec take-away as a table,
+       the next rec to follow and why, the feature summary)
+
+It only draws what agentic/traj4.py reads from saved runs. No model is
+called from here. The numbers and words are the scene page's own (the same
+take-away rows, the same feature rows), so the two pages cannot disagree.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from dash import dcc, html
+
+from agentic import traj4
+from agentic import ui_intervene as uiv
+
+GREEN, RED, BLUE, AMBER, GREY, INK = "#15803d", "#b91c1c", "#2563eb", "#b45309", "#64748b", "#0f172a"
+WORD_COL = {"ACT": GREEN, "CONFIRM FIRST": AMBER, "CHECK IT STILL APPLIES": GREY,
+            "DO NOT RELY": RED, "NOT TESTED": "#94a3b8"}
+STATUS = {traj4.FOLLOWED: ("✓", BLUE), traj4.KEPT: ("→", GREY),
+          traj4.ADJUSTED: ("→", AMBER), traj4.GONE: ("✕", RED), traj4.NEW: ("+", GREEN)}
+SMALL = {"fontSize": "12px", "color": GREY}
+BOX = {"border": "1px solid #e2e8f0", "borderRadius": "10px", "padding": "14px 16px",
+       "marginTop": "22px", "background": "#fff"}
+TH = {"fontSize": "12px", "fontWeight": "400", "color": GREY, "textAlign": "left",
+      "padding": "6px", "borderBottom": "1px solid #cbd5e1"}
+TD = {"padding": "9px 6px", "borderBottom": "1px solid #e2e8f0", "verticalAlign": "middle",
+      "fontSize": "14px"}
+
+
+def _f(x: Any) -> str:
+    return f"{x:.2f}" if isinstance(x, (int, float)) and not isinstance(x, bool) else "–"
+
+
+def pill(text: str, color: str, solid: bool = True) -> Any:
+    return html.Span(text, className="tj-pill",
+                     style={"borderRadius": "8px", "padding": "2px 8px", "fontSize": "12px",
+                            "whiteSpace": "nowrap", "fontWeight": "600",
+                            **({"background": color, "color": "#fff"} if solid else
+                               {"border": f"1px dashed {color}", "color": color})})
+
+
+def bar(value: Any, color: str, extra: Any = None) -> Any:
+    """A bar with its number beside it; an empty track and a dash when the
+    value is not known."""
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+    w = max(0.0, min(1.0, float(value))) * 100 if ok else 0.0
+    return html.Div([
+        html.Span(html.Span(style={"display": "block", "height": "100%", "width": f"{w:.0f}%",
+                                   "background": color}),
+                  style={"flex": "1", "height": "6px", "borderRadius": "3px",
+                         "background": "#e2e8f0", "overflow": "hidden"}),
+        html.Span(_f(value) if ok else "–", style={"minWidth": "30px"}), extra,
+    ], className="tj-bar", style={"display": "flex", "alignItems": "center", "gap": "6px",
+                                  "fontSize": "12px", "color": GREY})
+
+
+def level_blocks(label: str, level: Any) -> Any:
+    """Ten blocks, `level` of them filled, and the number."""
+    ok = isinstance(level, (int, float)) and not isinstance(level, bool)
+    n = max(0, min(10, int(round(level)))) if ok else 0
+    return html.Div([
+        html.Span(label, style={**SMALL, "width": "52px"}),
+        html.Span([html.Span(style={"display": "inline-block", "width": "16px", "height": "10px",
+                                    "borderRadius": "2px", "marginRight": "3px",
+                                    "background": "#dc2626" if i < n else "#e2e8f0"})
+                   for i in range(10)]),
+        html.Span(str(int(level)) if ok else "–", style={"fontWeight": "600"}),
+    ], className="tj-level", style={"display": "flex", "alignItems": "center", "gap": "8px",
+                                    "padding": "3px 0"})
+
+
+def _short(text: Any, n: int = 64) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= n else text[:n - 1].rstrip() + "…"
+
+
+def rec_tag(word: Any, trust: Any) -> Any:
+    """'ACT · 0.59': the instruction a rec had, and its trust."""
+    word = str(word or "") or "NOT TESTED"
+    return pill(word + (f" · {_f(trust)}" if isinstance(trust, (int, float)) else ""),
+                WORD_COL.get(word, GREY))
+
+
+# ── the row of steps ────────────────────────────────────────────────────
+def steps_row(steps: list[dict], selected: int) -> Any:
+    kids: list = []
+    for s in steps:
+        came = s.get("came")
+        if came:
+            kids.append(html.Div([html.Div(_short(came.get("action"), 38)),
+                                  rec_tag(came.get("word"), came.get("trust")),
+                                  html.Div("followed →", style=SMALL)],
+                                 className="tj-arrow",
+                                 style={"width": "150px", "textAlign": "center", "fontSize": "12px",
+                                        "alignSelf": "center"}))
+        img = uiv.small_image(s.get("image"), 360) if s.get("image") else None
+        on = s["n"] == selected
+        kids.append(html.Div([
+            html.Img(src=img, style={"width": "100%", "borderRadius": "6px", "display": "block"})
+            if img else html.Div(style={"height": "90px", "background": "#e2e8f0",
+                                        "borderRadius": "6px"}),
+            html.Div(f"Step {s['n']}" + (" · original" if s["n"] == 0 else ""),
+                     style={"fontWeight": "600" if on else "400", "marginTop": "4px"}),
+            html.Div(f"level {s['level']}" if s.get("level") is not None else "", style=SMALL),
+        ], id={"type": "traj-step", "i": s["n"]}, n_clicks=0, className="tj-step",
+            style={"flex": "1", "minWidth": "0", "cursor": "pointer", "padding": "6px",
+                   "borderRadius": "8px",
+                   "outline": f"2px solid {BLUE}" if on else "1px solid #e2e8f0"}))
+    last = steps[-1] if steps else {}
+    nxt = last.get("next") or {}
+    if nxt.get("rank") is not None:
+        kids.append(html.Div([html.Div(_short(nxt.get("action"), 38), style={"color": GREY}),
+                              pill("next", GREY, solid=False)],
+                             className="tj-arrow tj-arrow-next",
+                             style={"width": "150px", "textAlign": "center", "fontSize": "12px",
+                                    "alignSelf": "center"}))
+        kids.append(html.Div([html.Div(style={"height": "90px", "border": "1px dashed #cbd5e1",
+                                              "borderRadius": "6px"}),
+                              html.Div(f"Step {last.get('n', 0) + 1}", style={"color": GREY,
+                                                                               "marginTop": "4px"}),
+                              html.Div("not run", style=SMALL)],
+                             className="tj-step tj-step-next",
+                             style={"flex": "1", "minWidth": "0", "padding": "6px"}))
+    return html.Div(kids, className="tj-steps",
+                    style={"display": "flex", "gap": "8px", "alignItems": "flex-start",
+                           "marginTop": "12px"})
+
+
+# ── A ───────────────────────────────────────────────────────────────────
+def part_a(step: dict) -> Any:
+    came = step.get("came")
+    if not came:
+        return None
+    after = came.get("after") or {}
+    edit = after.get("edit") or {}
+    lv = after.get("level") or (None, None)
+    how = (f"shown by try #{edit.get('try')}: {edit.get('target')} {edit.get('kind')}"
+           + (" · auto edit" if edit.get("source") == "auto" else " · edit by hand"))
+    lines = []
+    for r in after.get("recs") or []:
+        mark, col = STATUS.get(r.get("status"), ("→", GREY))
+        gone = r.get("status") == traj4.GONE
+        lines.append(html.Div([
+            html.Span(mark, style={"width": "20px", "textAlign": "center", "color": col,
+                                   "fontWeight": "700"}),
+            html.Span(_short(r.get("action"), 70), title=str(r.get("action") or ""),
+                      style={"fontWeight": "600" if r.get("status") == traj4.FOLLOWED else "400",
+                             **({"textDecoration": "line-through", "color": GREY} if gone else {})}),
+            rec_tag(came.get("word"), came.get("trust")) if r.get("status") == traj4.FOLLOWED
+            else html.Span(r.get("status"), style={"fontSize": "12px", "color": col}),
+        ], className="tj-rec-line", **{"data-status": str(r.get("status"))},
+            style={"display": "flex", "alignItems": "center", "gap": "8px", "padding": "3px 0"}))
+    return html.Div([
+        html.Div("A · After following the previous rec",
+                 style={"fontSize": "15px", "fontWeight": "600"}),
+        html.Div(f"step {step['n'] - 1} → step {step['n']} · assumed done, and to have "
+                 f"worked · {how}", style={**SMALL, "marginBottom": "12px"}),
+        html.Div([
+            html.Div([html.Div("Danger level", style={**SMALL, "marginBottom": "4px"}),
+                      level_blocks("before", lv[0]), level_blocks("after", lv[1])],
+                     style={"flex": "1"}),
+            html.Div([html.Div("The recs", style={**SMALL, "marginBottom": "4px"}), *lines],
+                     style={"flex": "1.6", "minWidth": "0"}),
+        ], style={"display": "flex", "gap": "28px"}),
+        html.Div("on weak ground: no rec read ACT, so a CONFIRM FIRST was followed",
+                 className="tj-weak", style={"fontSize": "12px", "color": AMBER, "marginTop": "8px"})
+        if came.get("weak") else None,
+    ], className="tj-part tj-part-a", style=BOX)
+
+
+# ── B ───────────────────────────────────────────────────────────────────
+def take_table(step: dict, next_rank: Any) -> Any:
+    rows = [html.Tr([html.Th(x, style=TH) for x in
+                     ("Recommendation", "Instruction", "Grounded", "Spurious", "Trust",
+                      "Moved by")])]
+    for r in step.get("take") or []:
+        ins = r.get("instruction") or {}
+        bars = r.get("bars") or {}
+        word = str(ins.get("word") or "")
+        was = traj4.trust_before(step, r.get("rank"))
+        delta = None
+        if was is None and step.get("came"):
+            delta = html.Span("new", style={"color": GREY})
+        elif was and isinstance(was.get("trust"), (int, float)) \
+                and isinstance(bars.get("trust"), (int, float)):
+            up = bars["trust"] >= was["trust"]
+            delta = html.Span(("▲ " if up else "▼ ") + _f(was["trust"]),
+                              title=f"its trust at the step before (rec #{was.get('rank')})",
+                              style={"color": GREEN if up else RED})
+        movers = []
+        for m in traj4.moved_by(r):
+            movers.append(html.Span(m["target"], title=f"{m['word']} · {_f(m['amount'])}",
+                                    className="tj-mover",
+                                    **{"data-wrong": "yes" if m["wrong"] else "no"},
+                                    style={"color": RED if m["wrong"] else INK,
+                                           "marginRight": "8px", "fontSize": "12px",
+                                           "display": "inline-block"}))
+        chosen = r.get("rank") == next_rank and next_rank is not None
+        rows.append(html.Tr([
+            html.Td([f"#{r.get('rank')} ", _short(r.get("action"), 60),
+                     html.Span(" next", style={"color": BLUE, "fontSize": "12px",
+                                               "fontWeight": "700"}) if chosen else None],
+                    title=str(r.get("action") or ""),
+                    style={**TD, "fontWeight": "600" if chosen else "400"}),
+            html.Td(html.Span(pill(word, WORD_COL.get(word, GREY)),
+                              title=f"{ins.get('text') or ''} — {ins.get('why') or ''}"),
+                    style=TD),
+            html.Td(bar(bars.get("grounded"), "#16a34a"), style=TD),
+            html.Td(bar(bars.get("spurious"), "#dc2626"), style=TD),
+            html.Td(bar(bars.get("trust"), "#2563eb", delta), style=TD),
+            html.Td(movers or html.Span("\u2013", style={"color": GREY}),
+                    style={**TD, "overflowWrap": "anywhere", "lineHeight": "1.5"}),
+        ], className="tj-take-row", **{"data-next": "yes" if chosen else "no"},
+            style={"background": "#eff6ff"} if chosen else {}))
+    return html.Table([html.Colgroup([html.Col(style={"width": w}) for w in
+                                      ("27%", "17%", "10%", "10%", "13%", "23%")]),
+                       html.Tbody(rows)], className="tj-take",
+                      style={"width": "100%", "borderCollapse": "collapse",
+                             "tableLayout": "fixed"})
+
+
+LABEL_COL = {"core": GREEN, "minimally core": "#4d7c0f", "spurious": RED,
+             "minimally spurious": "#dc2626"}
+
+
+def feature_table(step: dict) -> Any:
+    rows = [html.Tr([html.Th(x, style=TH) for x in ("Feature", "Label", "Says", "Graph", "Does",
+                                                     "")])]
+    for f in step.get("features") or []:
+        rows.append(html.Tr([
+            html.Td(f.get("id"), style=TD),
+            html.Td(pill(f.get("label") or "–", LABEL_COL.get(f.get("label"), GREY)), style=TD),
+            html.Td(bar(f.get("says"), "#94a3b8"), style=TD),
+            html.Td(bar(f.get("graph"), "#94a3b8"), style=TD),
+            html.Td(bar(f.get("does"), "#7c3aed"), style=TD),
+            html.Td(f.get("note"), style={**TD, "fontSize": "12px", "color": GREY}),
+        ], className="tj-feature-row"))
+    return html.Table([html.Colgroup([html.Col(style={"width": w}) for w in
+                                      ("20%", "22%", "14%", "14%", "14%", "16%")]),
+                       html.Tbody(rows)], className="tj-features",
+                      style={"width": "100%", "borderCollapse": "collapse",
+                             "tableLayout": "fixed"})
+
+
+def next_line(step: dict, last: bool) -> Any:
+    nxt = step.get("next") or {}
+    if nxt.get("rank") is None:
+        return html.Div(["Next to follow: none · ", nxt.get("why") or ""],
+                        className="tj-next", style={"marginTop": "14px", "color": GREY})
+    passed = " · ".join(f"#{p.get('rank')} passed over: {p.get('word')}"
+                             + (f", {_f(p.get('trust'))}" if isinstance(p.get("trust"), (int, float))
+                                else "") for p in nxt.get("passed") or [])
+    state = ("this is step " + str(step["n"] + 1) if nxt.get("try") is not None and not last
+             else "its try has not been made yet")
+    if nxt.get("try") is not None and last:
+        state = f"shown by try #{nxt.get('try')}"
+    return html.Div([
+        html.Div(["Next to follow: ", html.B(f"#{nxt.get('rank')} {_short(nxt.get('action'), 70)}")]),
+        html.Div(" · ".join(x for x in (nxt.get("why"), passed, state) if x), style=SMALL),
+    ], className="tj-next", style={"marginTop": "14px"})
+
+
+def part_b(step: dict, last: bool = True) -> Any:
+    head = [html.Div("B · Groundedness of the current recs",
+                     style={"fontSize": "15px", "fontWeight": "600"})]
+    if not step.get("take"):
+        recs = [html.Div(f"#{r['rank']} {_short(r['action'], 90)}", style={"padding": "2px 0"})
+                for r in step.get("recs") or []]
+        return html.Div(head + [
+            html.Div(f"step {step['n']} · not tested yet: no tries were made on this step's "
+                     "picture", className="tj-untested", style={**SMALL, "marginBottom": "10px"}),
+            *recs,
+            html.Div(f"to test it: python -m agentic.auto4 {step.get('run')} --edit, then --run",
+                     style={**SMALL, "marginTop": "10px", "fontFamily": "monospace"}),
+            next_line(step, last),
+        ], className="tj-part tj-part-b", style=BOX)
+    tested = ", ".join(step.get("tested") or [])
+    return html.Div(head + [
+        html.Div(f"step {step['n']} · {step.get('n_tries')} tries · tested: {tested}",
+                 style={**SMALL, "marginBottom": "12px"}),
+        take_table(step, (step.get("next") or {}).get("rank")),
+        next_line(step, last),
+        html.Div("Feature summary", style={**SMALL, "margin": "18px 0 4px"}),
+        feature_table(step),
+    ], className="tj-part tj-part-b", style=BOX)
+
+
+# ── the page ────────────────────────────────────────────────────────────
+def page(run: Any, runs_dir: Any, by: str = traj4.BY_TRUST, selected: Any = None,
+         open_id: Any = None) -> list:
+    """The whole page for one run. A run that is an edited run opens the
+    path of the original it came from. Plain words when there is nothing
+    to show. Never raises."""
+    name = str(run or "").strip()
+    runs_dir = Path(str(runs_dir))
+    if not name or "/" in name or not (runs_dir / name).is_dir():
+        return [html.Div("Open a finished run on the scene page, then come here from its "
+                         "TRAJECTORY link.", className="tj-empty", style={"color": GREY})]
+    try:
+        root = traj4.root_of(runs_dir / name, runs_dir)
+        steps = traj4.path(root, runs_dir, by)
+    except Exception as exc:
+        return [html.Div(f"This run's path could not be read: {exc}", className="tj-empty",
+                         style={"color": RED})]
+    if not steps or not steps[0].get("ok"):
+        return [html.Div((steps[0].get("why") if steps else "") or "nothing to show",
+                         className="tj-empty", style={"color": GREY})]
+    sel = selected if isinstance(selected, int) and not isinstance(selected, bool) \
+        and 0 <= selected < len(steps) else len(steps) - 1
+    step = steps[sel]
+    scene = (html.Button("open this step on the scene page", id=open_id(step["run"]), n_clicks=0,
+                         className="tj-open", style={"fontSize": "12px"})
+             if open_id else None)
+    return [
+        steps_row(steps, sel),
+        html.Div([html.Span(f"step {sel} · {step['run']}", style=SMALL),
+                  dcc.Link(scene, href="/") if scene is not None else None],
+                 style={"display": "flex", "gap": "12px", "alignItems": "center",
+                        "marginTop": "10px"}),
+        part_a(step),
+        part_b(step, last=sel == len(steps) - 1),
+    ]

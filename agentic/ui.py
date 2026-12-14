@@ -6434,6 +6434,10 @@ app.layout = html.Div([
         # UI cleanup step 2 (2026-10-30): one switch for the whole page.
         # A fresh browser opens in clean view (Sunny); the choice is kept
         # in localStorage, page-level, never in events.jsonl.
+        # the page of the path (agentic/ui_traj.py), for the run on screen
+        dcc.Link("TRAJECTORY \u25b8", id="traj-link", href="/trajectory", className="traj-link",
+                 style={"fontSize": "12px", "fontWeight": "700", "color": "#2563eb",
+                        "textDecoration": "none", "whiteSpace": "nowrap"}),
         dcc.RadioItems(id="view-mode", value="clean",
                        options=[{"label": "clean", "value": "clean"},
                                 {"label": "detailed", "value": "detailed"}],
@@ -6871,6 +6875,87 @@ app.layout = html.Div([
     dcc.Store(id="upload-cache"), dcc.Store(id="render-key"),
     dcc.Interval(id="tick", interval=700),
 ], className="wrap mode-clean", id="wrap")
+
+# TWO PAGES IN ONE APP (Sunny, 2026-12-14: "build it, in a new UI page").
+# The scene page above is unchanged and stays in the document, so every
+# callback of it keeps working; the trajectory page sits beside it and the
+# address decides which one shows (/ or /trajectory?run=NAME).
+_SCENE_PAGE = app.layout
+_TRAJ_PAGE = html.Div([
+    html.Div([
+        html.Span("TRAJECTORY", style={"fontSize": "18px", "fontWeight": "700"}),
+        html.Span(id="traj-title", style={"color": "#64748b", "fontSize": "13px"}),
+        html.Span("follow by", style={"marginLeft": "auto", "fontSize": "12px",
+                                      "color": "#64748b"}),
+        dcc.RadioItems(id="traj-by", value="trust", inline=True,
+                       options=[{"label": " trust", "value": "trust"},
+                                {"label": " rank", "value": "rank"}],
+                       persistence=True, persistence_type="local",
+                       style={"fontSize": "13px"}),
+        dcc.Link("\u25c2 scene page", href="/", style={"fontSize": "12px", "color": "#2563eb",
+                                                       "textDecoration": "none"}),
+    ], style={"display": "flex", "alignItems": "center", "gap": "12px"}),
+    dcc.Loading(html.Div(id="traj-body"), type="dot"),
+    dcc.Store(id="traj-sel"),
+], id="traj-wrap", style={"maxWidth": "1100px", "margin": "0 auto", "padding": "18px 22px",
+                          "background": "#f8fafc", "color": "#0f172a", "minHeight": "100vh",
+                          "fontFamily": "system-ui, -apple-system, sans-serif"})
+app.layout = html.Div([
+    dcc.Location(id="url"),
+    html.Div(_SCENE_PAGE, id="page-scene"),
+    html.Div(_TRAJ_PAGE, id="page-traj", style={"display": "none"}),
+])
+
+
+def _traj_run(search: Any) -> str:
+    """The run named in the address (?run=NAME); "" when there is none or
+    it is not a plain folder name."""
+    from urllib.parse import parse_qs
+    name = (parse_qs(str(search or "").lstrip("?")).get("run") or [""])[0].strip()
+    return name if name and "/" not in name and ".." not in name else ""
+
+
+@app.callback(Output("page-scene", "style"), Output("page-traj", "style"),
+              Input("url", "pathname"))
+def show_page(pathname):
+    """Which of the two pages shows."""
+    traj = str(pathname or "").rstrip("/") == "/trajectory"
+    return ({"display": "none"} if traj else {}), ({} if traj else {"display": "none"})
+
+
+@app.callback(Output("traj-link", "href"), Input("run-id", "data"))
+def traj_href(run_id):
+    """The trajectory link carries the run on screen."""
+    d = _iv_base_dir(run_id)
+    return f"/trajectory?run={d.name}" if d is not None else "/trajectory"
+
+
+@app.callback(Output("traj-sel", "data"),
+              Input({"type": "traj-step", "i": ALL}, "n_clicks"),
+              Input("url", "search"), Input("traj-by", "value"),
+              prevent_initial_call=True)
+def traj_pick(clicks, _search, _by):
+    """A click on a step selects it; another run or another rule starts at
+    the last step again."""
+    trig = ctx.triggered_id
+    if isinstance(trig, dict) and any(clicks or []):
+        return trig.get("i")
+    return None
+
+
+@app.callback(Output("traj-body", "children"), Output("traj-title", "children"),
+              Input("url", "pathname"), Input("url", "search"),
+              Input("traj-by", "value"), Input("traj-sel", "data"))
+def traj_show(pathname, search, by, selected):
+    """The trajectory page, read from saved runs. No model is called."""
+    if str(pathname or "").rstrip("/") != "/trajectory":
+        return dash.no_update, dash.no_update
+    from agentic import ui_traj
+    run = _traj_run(search)
+    body = ui_traj.page(run, UI_RUNS_DIR, by or "trust", selected,
+                        open_id=lambda name: {"type": "scene-open",
+                                              "path": str(UI_RUNS_DIR / name / "events.jsonl")})
+    return body, run
 
 
 # "show every box" (clean view): a class on the scene container, no round trip

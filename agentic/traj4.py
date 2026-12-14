@@ -1,0 +1,312 @@
+"""The trajectory: a path of runs, each step made by carrying out ONE
+recommendation of the step before it.
+
+    step 0   a finished run            -> its recs, and their groundedness
+    step 1   the run of the edited picture where the chosen rec is done
+    step 2   ... and so on
+
+Which recommendation is followed (Sunny, 2026-12-14: "we use the
+groundedness and trust and rank to follow rec"):
+    by "trust": the highest-ranked one that reads ACT; if none, the
+                highest-ranked CONFIRM FIRST (the step is then "on weak
+                ground"); never a DO NOT RELY, never an untested one.
+    by "rank":  the model's own top recommendation, whatever it reads.
+
+Nothing new is stored and nothing is run here. A step IS an ordinary try of
+the step before it: the try whose edit carried that recommendation out (or
+took out the thing its action is done to). The path is read off the tries
+that already exist; where the try for the next step has not been made, the
+path stops and says which recommendation is next.
+
+Each step is described by two things, kept apart (Sunny, same day):
+    A  what following the previous recommendation did   (`after_following`)
+    B  the groundedness of the step's OWN recommendations, from the tries
+       made on the step's own picture                    (`step_data`)
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+from agentic import ui_intervene as uiv
+
+BY_TRUST, BY_RANK = "trust", "rank"
+MAX_DEPTH = 6
+KEPT, ADJUSTED, GONE, NEW, FOLLOWED = "kept", "kept, changed", "gone", "new", "followed"
+_STATE = {"stays": KEPT, "changed": ADJUSTED, "gone": GONE, "target removed": GONE}
+
+
+def _dict(x: Any) -> dict:
+    return x if isinstance(x, dict) else {}
+
+
+def _list(x: Any) -> list:
+    return x if isinstance(x, list) else []
+
+
+def _num(x: Any) -> Any:
+    return x if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+def measured(tries: Any) -> list[dict]:
+    """The tries of a run that can be read: measured, fair, with a run."""
+    return [t for t in _list(tries) if isinstance(t, dict) and t.get("status") == "measured"
+            and _dict(t.get("summary")).get("fair") is not False and t.get("after_run")]
+
+
+def acts_on(info: Any, rank: Any) -> str:
+    """The thing a recommendation's action is DONE TO: the first thing its
+    action names that is one of its own two ends (its hazard, or one it
+    protects) and can be tried. "" when it names neither."""
+    r = uiv.rec_of(info, rank)
+    if r is None:
+        return ""
+    hz, victims = uiv._quad_ends(r)
+    can = {str(c.get("object_id")) for c in _list(_dict(info).get("candidates"))
+           if isinstance(c, dict)}
+    ends = {hz, *victims} & can
+    for oid in re.findall(r"[a-z][a-z_]*_\d+", str(r["action"]).lower()):
+        if oid in ends:
+            return oid
+    return ""
+
+
+# ── B: one step, by itself ──────────────────────────────────────────────
+def step_data(run_dir: Any, runs_dir: Any) -> dict:
+    """One step read from its saved files:
+      {run, ok, image, level, recs:[{rank, action}], n_tries, tested:[..],
+       take:[rows of the rec take-away], features:[rows], _tbl, _pairs, _info}
+    `ok` False (with `why`) when the run cannot be read. Never raises."""
+    run_dir = Path(str(run_dir))
+    out: dict = {"run": run_dir.name, "ok": False, "why": "", "image": "", "level": None,
+                 "recs": [], "n_tries": 0, "tested": [], "take": [], "features": [],
+                 "_tbl": None, "_pairs": [], "_info": None}
+    try:
+        info = uiv.base_info(run_dir)
+    except Exception:
+        info = None
+    if info is None:
+        out["why"] = "this run has no recommendations to read"
+        return out
+    out.update(ok=True, _info=info, image=info.get("image") or "",
+               level=_num(_dict(info.get("result")).get("disaster_level")),
+               recs=[{"rank": r["rank"], "action": " ".join(str(r["action"]).split())}
+                     for r in uiv._acting_recs(info)])
+    tries = measured(uiv.load_tries(run_dir))
+    if not tries:
+        return out
+    try:
+        from agentic import action4, declared4, grounding4, unseen4
+        before, pairs = uiv.try_pairs(run_dir, runs_dir, tries)
+        tbl = grounding4.table(before, pairs, action4.load(run_dir),
+                               unseen4.load_claims(run_dir))
+        out.update(_tbl=tbl, _pairs=pairs, n_tries=len(pairs),
+                   tested=list(dict.fromkeys(str(t.get("target") or "") for t, _a in pairs)),
+                   take=[r for r in _list(_dict(grounding4.takeaway(grounding4.gist(tbl)))
+                                          .get("rows")) if isinstance(r, dict)])
+        cmp = declared4.compare(before, uiv.seen_pairs(tbl, pairs))
+        out["features"] = feature_rows(cmp)
+    except Exception as exc:                      # a record the tables cannot read
+        out["why"] = f"the tries of this run could not be read: {exc}"
+    return out
+
+
+def feature_rows(cmp: Any) -> list[dict]:
+    """The tried features of a step: [{id, label, says, graph, does, note}]."""
+    rows = []
+    for key in ("hazards", "victims"):
+        for r in _list(_dict(cmp).get(key)):
+            if not isinstance(r, dict) or not _list(r.get("tries")):
+                continue
+            rows.append({"id": str(r.get("object_id") or ""), "label": str(r.get("label") or ""),
+                         "says": _num(r.get("says_amount_advice")),
+                         "graph": _num(r.get("says_amount")),
+                         "does": _num(r.get("does_amount")),
+                         "note": str(r.get("explains") or ""),
+                         "n": len(_list(r.get("tries")))})
+    return rows
+
+
+def moved_by(row: Any) -> list[dict]:
+    """The variables responsible for a recommendation: every tried thing
+    that moved it, [{target, word, amount, wrong}]. `wrong` marks one that
+    should not have moved it (spurious)."""
+    out = []
+    for p in _list(_dict(row).get("pills")):
+        if not isinstance(p, dict):
+            continue
+        word = str(p.get("word") or "")
+        amt = _num(p.get("amount")) or 0.0
+        if word in ("grounded", "spurious", "reversed", "kept", "masquerade", "indirect") \
+                and amt > 0:
+            out.append({"target": str(p.get("target") or ""), "word": word, "amount": amt,
+                        "wrong": word in ("spurious", "reversed", "masquerade")})
+    seen: dict[str, dict] = {}
+    for x in out:                                  # one line per thing: its largest move
+        if x["target"] not in seen or x["amount"] > seen[x["target"]]["amount"]:
+            seen[x["target"]] = x
+    return list(seen.values())
+
+
+# ── which recommendation is followed ────────────────────────────────────
+def _word(row: Any) -> str:
+    return str(_dict(_dict(row).get("instruction")).get("word") or "")
+
+
+def _trust(row: Any) -> Any:
+    return _num(_dict(_dict(row).get("bars")).get("trust"))
+
+
+def choose(step: Any, by: str = BY_TRUST) -> dict:
+    """The recommendation to follow next:
+      {"rank", "action", "word", "trust", "weak", "passed": [..], "why"}
+    `rank` None when there is none to follow; `why` says so in plain words."""
+    from agentic import grounding4
+    step = _dict(step)
+    recs = [r for r in _list(step.get("recs")) if isinstance(r, dict)]
+    take = {r.get("rank"): r for r in _list(step.get("take")) if isinstance(r, dict)}
+    none = {"rank": None, "action": "", "word": "", "trust": None, "weak": False, "passed": []}
+    if not recs:
+        return {**none, "why": "this step has no recommendation to follow"}
+
+    def one(r: dict, why: str, weak: bool = False, passed: Any = ()) -> dict:
+        row = take.get(r["rank"])
+        return {"rank": r["rank"], "action": r["action"], "word": _word(row),
+                "trust": _trust(row), "weak": weak, "passed": list(passed), "why": why}
+    if by == BY_RANK:
+        return one(recs[0], "the model's own top recommendation")
+    if not take:
+        return {**none, "why": "no tries on this step yet: its recommendations are not tested"}
+    passed = []
+    for want, weak, why in ((grounding4.ACT, False, "the highest-ranked recommendation that reads "
+                                                    + grounding4.ACT),
+                            (grounding4.CONFIRM, True, "no recommendation reads " + grounding4.ACT
+                             + ": the highest-ranked " + grounding4.CONFIRM)):
+        passed = []
+        for r in recs:
+            if _word(take.get(r["rank"])) == want:
+                return one(r, why, weak, passed)
+            passed.append({"rank": r["rank"], "word": _word(take.get(r["rank"])) or "not tested",
+                           "trust": _trust(take.get(r["rank"]))})
+    return {**none, "passed": passed,
+            "why": "no recommendation of this step can be relied on enough to follow"}
+
+
+def step_try(step: Any, rank: Any) -> Any:
+    """The try of this step that shows recommendation `rank` as done: one
+    made by following it, else one on the thing its action is done to (a
+    realistic 'dealt with' before a 'removed', then the earlier). None when
+    that try has not been made."""
+    step = _dict(step)
+    info = step.get("_info")
+    if rank is None or info is None:
+        return None
+    pairs = [t for t, _a in _list(step.get("_pairs"))]
+    for t in pairs:
+        if uiv.followed(t) == rank:
+            return t
+    on = acts_on(info, rank)
+    if not on:
+        return None
+    unit = set(uiv.pick_unit(info, on)) | {on}
+    hits = [t for t in pairs if str(t.get("target") or "") in unit and uiv.followed(t) is None]
+    hits.sort(key=lambda t: (0 if uiv.kind_of(t) == uiv.DEALT_WITH else 1, t.get("index") or 0))
+    return hits[0] if hits else None
+
+
+# ── A: what following the previous recommendation did ───────────────────
+def after_following(prev: Any, one: Any, rank: Any) -> dict:
+    """What carrying out recommendation `rank` of step `prev` did, read off
+    the try `one` of that step:
+      {"level": (before, after), "recs": [{action, status, rank}], "edit"}
+    statuses: followed / kept / kept, changed / gone / new."""
+    prev, one = _dict(prev), _dict(one)
+    tbl = _dict(prev.get("_tbl"))
+    pairs = _list(prev.get("_pairs"))
+    k = next((i for i, (t, _a) in enumerate(pairs) if t.get("index") == one.get("index")), None)
+    out: dict = {"level": (prev.get("level"), None), "recs": [], "paired": {},
+                 "edit": {"target": str(one.get("target") or ""), "kind": uiv.kind_of(one),
+                          "source": str(one.get("edit_source") or "hand"),
+                          "try": one.get("index")}}
+    if k is None:
+        return out
+    after = _dict(pairs[k][1])
+    out["level"] = (prev.get("level"), _num(after.get("disaster_level")))
+    used = set()
+    for row in _list(tbl.get("rows")):
+        cells = _list(_dict(row).get("cells"))
+        cell = _dict(cells[k]) if k < len(cells) else {}
+        a = _dict(cell.get("after"))
+        if a.get("rank") is not None:
+            used.add(a.get("rank"))
+            out["paired"][a.get("rank")] = row.get("rank")
+        status = FOLLOWED if row.get("rank") == rank else _STATE.get(str(cell.get("state")), KEPT)
+        out["recs"].append({"rank": row.get("rank"), "status": status,
+                            "action": " ".join(str(row.get("action") or "").split()),
+                            "now": " ".join(str(a.get("action") or "").split())})
+    for r in _list(after.get("recommendations")):
+        if isinstance(r, dict) and not r.get("benign") and r.get("rank") not in used \
+                and str(r.get("action") or "").strip():
+            out["recs"].append({"rank": None, "status": NEW,
+                                "action": " ".join(str(r["action"]).split()), "now": ""})
+    return out
+
+
+# ── the path ────────────────────────────────────────────────────────────
+def root_of(run_dir: Any, runs_dir: Any) -> Path:
+    """The original run an edited run comes from (itself when it is one)."""
+    import json
+    d = Path(str(run_dir))
+    seen = set()
+    while d.name not in seen:
+        seen.add(d.name)
+        try:
+            origin = json.loads((d / "after_of.json").read_text())
+        except (OSError, ValueError):
+            break
+        parent = Path(str(runs_dir)) / str(_dict(origin).get("before_run") or "")
+        if not _dict(origin).get("before_run") or not parent.is_dir():
+            break
+        d = parent
+    return d
+
+
+def path(base_dir: Any, runs_dir: Any, by: str = BY_TRUST, depth: int = MAX_DEPTH) -> list[dict]:
+    """The steps of the path from `base_dir`, each
+      {**step_data, "n": k, "came": None | {rank, action, word, trust, weak,
+       after: after_following(..)}, "next": choose(..) + {"try": index or None}}
+    It ends where the next recommendation's try has not been made, where no
+    recommendation can be followed, or at `depth`."""
+    by = BY_RANK if by == BY_RANK else BY_TRUST
+    steps: list[dict] = []
+    cur = Path(str(base_dir))
+    came = None
+    seen: set[str] = set()
+    while len(steps) < max(1, int(depth)) and cur.name not in seen:
+        seen.add(cur.name)
+        s = step_data(cur, runs_dir)
+        s["n"], s["came"] = len(steps), came
+        nxt = choose(s, by) if s["ok"] else {"rank": None, "why": s["why"], "passed": []}
+        one = step_try(s, nxt.get("rank"))
+        nxt["try"] = one.get("index") if one else None
+        s["next"] = nxt
+        steps.append(s)
+        if not one:
+            break
+        came = {k: nxt.get(k) for k in ("rank", "action", "word", "trust", "weak", "why")}
+        came["after"] = after_following(s, one, nxt.get("rank"))
+        came["prev_trust"] = {r.get("rank"): _trust(r) for r in s["take"]}
+        cur = Path(str(runs_dir)) / str(one.get("after_run"))
+    return steps
+
+
+def trust_before(step: Any, rank: Any) -> Any:
+    """The trust a recommendation of this step had at the step BEFORE, when
+    it was already there: {"trust", "rank"} or None (a new recommendation,
+    or the first step)."""
+    came = _dict(_dict(step).get("came"))
+    prev_rank = _dict(_dict(came.get("after")).get("paired")).get(rank)
+    if prev_rank is None:
+        return None
+    return {"rank": prev_rank, "trust": _dict(came.get("prev_trust")).get(prev_rank)}

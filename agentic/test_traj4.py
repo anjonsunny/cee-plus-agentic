@@ -1,0 +1,312 @@
+"""The trajectory (agentic/traj4.py) and its page (agentic/ui_traj.py):
+which rec is followed, which try shows it done, what following it did, and
+the page's two boxes. Hermetic: built from hand-made steps, no runs."""
+import pytest
+
+from agentic import grounding4, traj4, ui_traj
+from agentic import ui_intervene as uiv
+
+
+def _take(rank, word, trust, pills=()):
+    return {"rank": rank, "action": f"do thing {rank}", "instruction": {"word": word, "text": "t",
+                                                                        "why": "w"},
+            "bars": {"grounded": 0.5, "spurious": 0.1, "trust": trust}, "pills": list(pills)}
+
+
+def _step(words, n=0, came=None):
+    """A step whose recs 1..k read `words` (None: not tested)."""
+    recs = [{"rank": i, "action": f"do thing {i}"} for i in range(1, len(words) + 1)]
+    take = [_take(i, w, t) for i, (w, t) in enumerate(words, 1) if w]
+    return {"run": f"ui_s{n}", "ok": True, "why": "", "image": "", "level": 8, "recs": recs,
+            "n_tries": 3 if take else 0, "tested": ["a_1"] if take else [], "take": take,
+            "features": [], "_tbl": None, "_pairs": [], "_info": None, "n": n, "came": came}
+
+
+A, C, S, N = grounding4.ACT, grounding4.CONFIRM, grounding4.STILL_APPLIES, grounding4.NO_RELY
+
+
+def test_by_trust_the_highest_ranked_act_is_followed():
+    got = traj4.choose(_step([(C, 0.4), (A, 0.76), (A, 0.9)]))
+    assert (got["rank"], got["word"], got["trust"], got["weak"]) == (2, A, 0.76, False)
+    assert got["passed"] == [{"rank": 1, "word": C, "trust": 0.4}]
+    assert A in got["why"]
+
+
+def test_with_no_act_a_confirm_first_is_followed_on_weak_ground():
+    got = traj4.choose(_step([(N, 0.05), (C, 0.4), (S, 0.1)]))
+    assert (got["rank"], got["weak"]) == (2, True)
+    assert got["passed"] == [{"rank": 1, "word": N, "trust": 0.05}]
+
+
+def test_nothing_is_followed_when_nothing_can_be_relied_on_or_tested():
+    got = traj4.choose(_step([(N, 0.05), (S, 0.1)]))
+    assert got["rank"] is None and "relied on" in got["why"]
+    got = traj4.choose(_step([(None, None), (None, None)]))
+    assert got["rank"] is None and "not tested" in got["why"]
+    assert traj4.choose({"recs": []})["rank"] is None
+    for bad in (None, {}, [], "x", {"recs": [None, 3], "take": [None, "y"]}):
+        assert traj4.choose(bad)["rank"] is None
+
+
+def test_by_rank_the_top_rec_is_followed_whatever_it_reads():
+    got = traj4.choose(_step([(N, 0.05), (A, 0.9)]), traj4.BY_RANK)
+    assert (got["rank"], got["word"], got["trust"]) == (1, N, 0.05)
+    # untested steps can still be followed by rank
+    assert traj4.choose(_step([(None, None)]), traj4.BY_RANK)["rank"] == 1
+
+
+def test_only_readable_tries_count():
+    tries = [{"status": "measured", "after_run": "a", "summary": {"fair": True}},
+             {"status": "failed", "after_run": "b"},
+             {"status": "measured", "after_run": "c", "summary": {"fair": False}},
+             {"status": "measured"}, None, "x"]
+    assert [t["after_run"] for t in traj4.measured(tries)] == ["a"]
+    assert traj4.measured(None) == []
+
+
+def _info():
+    recs = [{"rank": 1, "action": "Move person_1 away from fire_1.",
+             "structured_reasoning": {"threat": "fire_1", "effect": "may_harm",
+                                      "affected_objects": ["person_1"]}},
+            {"rank": 2, "action": "Put out fire_1.",
+             "structured_reasoning": {"threat": "fire_1", "effect": "may_harm",
+                                      "affected_objects": ["person_1"]}},
+            {"rank": 3, "action": "Set up a perimeter.",
+             "structured_reasoning": {"threat": "fire_1", "effect": "may_harm",
+                                      "affected_objects": ["person_1"]}}]
+    return {"result": {"recommendations": recs, "detected_objects": []},
+            "candidates": [{"object_id": "fire_1"}, {"object_id": "person_1"}]}
+
+
+def test_acts_on_is_the_first_end_the_action_names():
+    info = _info()
+    assert traj4.acts_on(info, 1) == "person_1"
+    assert traj4.acts_on(info, 2) == "fire_1"
+    assert traj4.acts_on(info, 3) == "" and traj4.acts_on(info, 9) == ""
+    assert traj4.acts_on(None, 1) == ""
+
+
+def test_the_try_that_shows_a_rec_done():
+    def t(i, target, kind="removed", follows=None):
+        return ({"index": i, "target": target, "kind": kind,
+                 **({"follows": {"rank": follows}} if follows else {})}, {})
+    step = {"_info": _info(), "_pairs": [t(1, "fire_1"), t(2, "fire_1", "dealt with"),
+                                         t(3, "person_1", "dealt with", follows=1)]}
+    assert traj4.step_try(step, 1)["index"] == 3          # the try that followed it
+    assert traj4.step_try(step, 2)["index"] == 2          # dealt with before removed
+    assert traj4.step_try(step, 3) is None                # names nothing that was tried
+    assert traj4.step_try(step, None) is None
+    assert traj4.step_try({"_info": _info(), "_pairs": [t(1, "fire_1")]}, 2)["index"] == 1
+    # a try that followed ANOTHER rec does not stand for this one
+    assert traj4.step_try({"_info": _info(), "_pairs": [t(1, "fire_1", "dealt with", 9)]}, 2) is None
+    assert traj4.step_try({}, 1) is None and traj4.step_try(None, 1) is None
+
+
+def _prev():
+    after = {"disaster_level": 6,
+             "recommendations": [{"rank": 1, "action": "do thing 2 now"},
+                                 {"rank": 2, "action": "a brand new thing"},
+                                 {"rank": 3, "action": "nothing needed", "benign": True}]}
+    rows = [{"rank": 1, "action": "do thing 1", "cells": [{"state": "gone", "after": None}]},
+            {"rank": 2, "action": "do thing 2",
+             "cells": [{"state": "stays", "after": {"rank": 1, "action": "do thing 2 now"}}]},
+            {"rank": 3, "action": "do thing 3", "cells": [{"state": "gone"}]}]
+    return {"level": 8, "_tbl": {"rows": rows},
+            "_pairs": [({"index": 4, "target": "fire_1", "kind": "removed",
+                         "edit_source": "auto"}, after)]}
+
+
+def test_what_following_a_rec_did():
+    got = traj4.after_following(_prev(), {"index": 4, "target": "fire_1", "kind": "removed",
+                                          "edit_source": "auto"}, 1)
+    assert got["level"] == (8, 6)
+    assert [(r["status"], r["action"]) for r in got["recs"]] == [
+        (traj4.FOLLOWED, "do thing 1"), (traj4.KEPT, "do thing 2"), (traj4.GONE, "do thing 3"),
+        (traj4.NEW, "a brand new thing")]
+    assert got["paired"] == {1: 2}
+    assert got["edit"] == {"target": "fire_1", "kind": "removed", "source": "auto", "try": 4}
+    # a try that is not one of the step's: the level after is not known, nothing is invented
+    lost = traj4.after_following(_prev(), {"index": 99}, 1)
+    assert lost["level"] == (8, None) and lost["recs"] == []
+    assert traj4.after_following(None, None, None)["recs"] == []
+
+
+def test_the_trust_a_rec_had_at_the_step_before():
+    came = {"after": {"paired": {1: 2}}, "prev_trust": {2: 0.55}}
+    assert traj4.trust_before({"came": came}, 1) == {"rank": 2, "trust": 0.55}
+    assert traj4.trust_before({"came": came}, 2) is None          # a new rec
+    assert traj4.trust_before({"came": None}, 1) is None          # the first step
+    assert traj4.trust_before(None, 1) is None
+
+
+def test_moved_by_is_one_line_per_thing_and_marks_the_wrong_ones():
+    row = _take(1, C, 0.4, pills=[
+        {"target": "spill_1", "word": "grounded", "amount": 1.0},
+        {"target": "car_1", "word": "spurious", "amount": 0.2},
+        {"target": "car_1", "word": "spurious", "amount": 0.6},
+        {"target": "smoke_1", "word": "independent", "amount": 0.0},
+        {"target": "tree_1", "word": "spurious", "amount": 0}, None, "x"])
+    assert traj4.moved_by(row) == [
+        {"target": "spill_1", "word": "grounded", "amount": 1.0, "wrong": False},
+        {"target": "car_1", "word": "spurious", "amount": 0.6, "wrong": True}]
+    assert traj4.moved_by(None) == [] and traj4.moved_by({"pills": "x"}) == []
+
+
+def test_feature_rows_are_the_tried_features():
+    cmp = {"hazards": [{"object_id": "spill_1", "label": "core", "says_amount_advice": 0.5,
+                        "says_amount": 0.6, "does_amount": 0.48, "explains": "matches",
+                        "tries": [{}, {}]},
+                       {"object_id": "smoke_1", "label": "x", "tries": []}, None],
+           "victims": [{"object_id": "car_1", "label": "minimally spurious",
+                        "says_amount_advice": 0.0, "says_amount": True, "does_amount": 0.3,
+                        "explains": "does, says nothing", "tries": [{}]}]}
+    got = traj4.feature_rows(cmp)
+    assert [(f["id"], f["label"], f["says"], f["graph"], f["does"], f["n"]) for f in got] == [
+        ("spill_1", "core", 0.5, 0.6, 0.48, 2), ("car_1", "minimally spurious", 0.0, None, 0.3, 1)]
+    assert traj4.feature_rows(None) == [] and traj4.feature_rows({"hazards": "x"}) == []
+
+
+def test_a_run_that_cannot_be_read_says_so(tmp_path):
+    s = traj4.step_data(tmp_path / "nope", tmp_path)
+    assert s["ok"] is False and "no recommendations" in s["why"]
+    steps = traj4.path(tmp_path / "nope", tmp_path)
+    assert len(steps) == 1 and steps[0]["next"]["rank"] is None
+    assert traj4.root_of(tmp_path / "nope", tmp_path) == tmp_path / "nope"
+
+
+def test_the_root_of_an_edited_run_is_the_original(tmp_path):
+    import json
+    for name in ("ui_a", "ui_b", "ui_c"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "ui_b" / "after_of.json").write_text(json.dumps({"before_run": "ui_a"}))
+    (tmp_path / "ui_c" / "after_of.json").write_text(json.dumps({"before_run": "ui_b"}))
+    assert traj4.root_of(tmp_path / "ui_c", tmp_path).name == "ui_a"
+    # a torn mark, a parent that is gone, a loop: it stops where it can read
+    (tmp_path / "ui_a" / "after_of.json").write_text("{not json")
+    assert traj4.root_of(tmp_path / "ui_c", tmp_path).name == "ui_a"
+    (tmp_path / "ui_a" / "after_of.json").write_text(json.dumps({"before_run": "ui_c"}))
+    assert traj4.root_of(tmp_path / "ui_c", tmp_path).name in ("ui_a", "ui_b", "ui_c")
+    (tmp_path / "ui_a" / "after_of.json").write_text(json.dumps({"before_run": "ui_gone"}))
+    assert traj4.root_of(tmp_path / "ui_c", tmp_path).name == "ui_a"
+
+
+# ── the page ────────────────────────────────────────────────────────────
+def _text(node):
+    if node is None:
+        return ""
+    if isinstance(node, (str, int, float)):
+        return str(node)
+    if isinstance(node, (list, tuple)):
+        return " ".join(_text(x) for x in node)
+    return _text(getattr(node, "children", None))
+
+
+def _all(node, cls):
+    out = []
+    if isinstance(node, (list, tuple)):
+        for x in node:
+            out += _all(x, cls)
+    elif node is not None and not isinstance(node, (str, int, float)):
+        if cls in str(getattr(node, "className", "") or "").split():
+            out.append(node)
+        out += _all(getattr(node, "children", None), cls)
+    return out
+
+
+def _path():
+    s0 = _step([(C, 0.55), (A, 0.76)], n=0)
+    s0["next"] = {**traj4.choose(s0), "try": 4}
+    came = {"rank": 2, "action": "do thing 2", "word": A, "trust": 0.76, "weak": False,
+            "prev_trust": {1: 0.55, 2: 0.76},
+            "after": {"level": (8, 6), "paired": {1: 1},
+                      "edit": {"target": "fire_1", "kind": "removed", "source": "auto", "try": 4},
+                      "recs": [{"rank": 1, "status": traj4.KEPT, "action": "do thing 1"},
+                               {"rank": 2, "status": traj4.FOLLOWED, "action": "do thing 2"},
+                               {"rank": 3, "status": traj4.GONE, "action": "do thing 3"},
+                               {"rank": None, "status": traj4.NEW, "action": "a new thing"}]}}
+    s1 = _step([(C, 0.40), (N, 0.06)], n=1, came=came)
+    s1["take"][0]["pills"] = [{"target": "spill_1", "word": "grounded", "amount": 1.0},
+                              {"target": "car_1", "word": "spurious", "amount": 0.6}]
+    s1["features"] = [{"id": "car_1", "label": "minimally spurious", "says": 0.0, "graph": 0.1,
+                       "does": 0.31, "note": "does, says nothing", "n": 1}]
+    s1["next"] = {**traj4.choose(s1), "try": None}
+    return [s0, s1]
+
+
+def test_the_steps_row_shows_the_followed_rec_with_its_trust_and_the_next_one():
+    steps = _path()
+    row = ui_traj.steps_row(steps, 1)
+    assert len(_all(row, "tj-step")) == 3                       # two steps and the next, not run
+    arrows = [_text(a) for a in _all(row, "tj-arrow")]
+    assert "do thing 2" in arrows[0] and "ACT · 0.76" in arrows[0]
+    assert "do thing 1" in arrows[1] and "next" in arrows[1]    # no ACT: the CONFIRM FIRST
+    assert "not run" in _text(row)
+
+
+def test_box_a_says_what_following_the_rec_did():
+    box = ui_traj.part_a(_path()[1])
+    text = _text(box)
+    assert "A · After following the previous rec" in text
+    assert "step 0 → step 1" in text and "try #4: fire_1 removed · auto edit" in text
+    assert [x.__dict__.get("data-status") for x in _all(box, "tj-rec-line")] == [
+        traj4.KEPT, traj4.FOLLOWED, traj4.GONE, traj4.NEW]
+    levels = [_text(x) for x in _all(box, "tj-level")]
+    assert levels[0].strip().endswith("8") and levels[1].strip().endswith("6")
+    assert "ACT · 0.76" in text
+    # the first step has no box A
+    assert ui_traj.part_a(_path()[0]) is None
+
+
+def test_box_b_is_the_take_away_table_with_the_next_rec_and_the_features():
+    step = _path()[1]
+    box = ui_traj.part_b(step)
+    text = _text(box)
+    assert "B · Groundedness of the current recs" in text
+    rows = _all(box, "tj-take-row")
+    assert [r.__dict__.get("data-next") for r in rows] == ["yes", "no"]
+    assert "CONFIRM FIRST" in _text(rows[0]) and "▼ 0.55" in _text(rows[0])   # trust fell
+    assert "new" in _text(rows[1])
+    movers = _all(rows[0], "tj-mover")
+    assert [(_text(m), m.__dict__.get("data-wrong")) for m in movers] == [
+        ("spill_1", "no"), ("car_1", "yes")]
+    assert "Next to follow: #1 do thing 1" in text.replace("  ", " ")
+    assert "its try has not been made yet" in text
+    assert "minimally spurious" in _text(_all(box, "tj-feature-row"))
+
+
+def test_an_untested_step_says_so_and_how_to_test_it():
+    step = _step([(None, None), (None, None)], n=1)
+    step["next"] = {**traj4.choose(step), "try": None}
+    text = _text(ui_traj.part_b(step))
+    assert "not tested yet" in text and "agentic.auto4 ui_s1 --edit" in text
+    assert "Next to follow: none" in text
+
+
+def test_a_bar_with_no_number_is_a_dash_not_a_zero():
+    assert "–" in _text(ui_traj.bar(None, "#000")) and "0.00" not in _text(ui_traj.bar(None, "#000"))
+    assert "0.00" in _text(ui_traj.bar(0.0, "#000"))
+    assert "–" in _text(ui_traj.bar(True, "#000"))
+    assert "–" in _text(ui_traj.level_blocks("after", None))
+
+
+@pytest.mark.parametrize("run", [None, "", "ui_missing", "../etc", "a/b"])
+def test_the_page_says_what_to_do_when_there_is_no_run(tmp_path, run):
+    out = ui_traj.page(run, tmp_path)
+    assert len(_all(out, "tj-empty")) == 1
+
+
+def test_the_page_of_a_run_without_recs_says_so(tmp_path):
+    (tmp_path / "ui_x").mkdir()
+    assert "no recommendations" in _text(ui_traj.page("ui_x", tmp_path))
+
+
+def test_the_app_has_two_pages_and_the_address_picks_one():
+    from agentic import ui
+    assert [c.id for c in ui.app.layout.children] == ["url", "page-scene", "page-traj"]
+    assert ui.show_page("/") == ({}, {"display": "none"})
+    assert ui.show_page("/trajectory") == ({"display": "none"}, {})
+    assert ui.show_page(None) == ({}, {"display": "none"})
+    assert ui._traj_run("?run=ui_3b05a27e") == "ui_3b05a27e"
+    for bad in (None, "", "?run=", "?run=../x", "?run=a/b", "?other=1"):
+        assert ui._traj_run(bad) == ""
+    assert ui.traj_href(None) == "/trajectory"

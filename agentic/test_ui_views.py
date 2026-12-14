@@ -202,8 +202,8 @@ def test_view_mode_switch_defaults_to_clean_and_persists_locally():
 
 
 def test_the_wrap_div_has_an_id_and_a_mode_class():
-    assert ui.app.layout.id == "wrap"
-    assert "wrap" in ui.app.layout.className.split()
+    assert ui._SCENE_PAGE.id == "wrap"      # the scene page, under the two-page wrapper
+    assert "wrap" in ui._SCENE_PAGE.className.split()
     assert ".mode-clean .only-detailed" in ui.app.index_string
 
 
@@ -469,7 +469,7 @@ def test_pathology_ticket_card_is_shared_by_both_views():
 
 
 def test_the_title_names_all_three_stages():
-    assert "RECOMMENDATION" in _text(ui.app.layout.children[0])
+    assert "RECOMMENDATION" in _text(ui._SCENE_PAGE.children[0])
     assert "STAGES 1-2" not in str(ui.app.layout.children[0])
 
 
