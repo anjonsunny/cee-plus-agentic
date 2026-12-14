@@ -118,23 +118,8 @@ def steps_row(steps: list[dict], selected: int) -> Any:
             style={"flex": "1", "minWidth": "0", "cursor": "pointer", "padding": "6px",
                    "borderRadius": "8px",
                    "outline": f"2px solid {BLUE}" if on else "1px solid #e2e8f0"}))
-    last = steps[-1] if steps else {}
-    nxt = last.get("next") or {}
-    if nxt.get("rank") is not None:
-        kids.append(html.Div([html.Div(str(nxt.get("action") or ""),
-                                       title=str(nxt.get("action") or ""),
-                                       style={**ONE_LINE, "color": GREY}),
-                              pill("next", GREY, solid=False)],
-                             className="tj-arrow tj-arrow-next",
-                             style={"width": "150px", "textAlign": "center", "fontSize": "12px",
-                                    "alignSelf": "center"}))
-        kids.append(html.Div([html.Div(style={"height": "90px", "border": "1px dashed #cbd5e1",
-                                              "borderRadius": "6px"}),
-                              html.Div(f"Step {last.get('n', 0) + 1}", style={"color": GREY,
-                                                                               "marginTop": "4px"}),
-                              html.Div("not run", style=SMALL)],
-                             className="tj-step tj-step-next",
-                             style={"flex": "1", "minWidth": "0", "padding": "6px"}))
+    # only steps that exist: the rec to follow next is named in box B, not here
+    # (Sunny, 2026-12-14: "why I need a dashed step 2 and next button?")
     return html.Div(kids, className="tj-steps",
                     style={"display": "flex", "gap": "8px", "alignItems": "flex-start",
                            "marginTop": "12px"})
@@ -325,83 +310,39 @@ def next_panel(step: dict, ctl: dict) -> Any:
     kids: list = [head]
     tested = bool(step.get("take"))
     if not tested:
-        kids.append(html.Div([button(f"Test step {n}'s recs (about 25 min)", "test", go=True),
-                              html.Span("  three things are removed, one at a time, and the model "
-                                        "is asked each time", style=SMALL)]))
+        # nothing tested yet: test, or test and go on (Sunny, 2026-12-14)
+        kids.append(html.Div([
+            button(f"Test step {n} \u00b7 25 min", "test", go=True),
+            button(f"Test step {n}, then follow the best rec to step {n + 1} \u00b7 about 1 hour",
+                   "auto")], className="tj-how", style={"display": "flex", "gap": "8px"}))
+        kids.append(html.Div("a test removes three things, one at a time, and asks the model each "
+                             "time \u00b7 or test one rec with its own button above",
+                             style={**SMALL, "marginTop": "4px"}))
     if nxt.get("rank") is None:
-        kids.append(html.Div(("To move on without testing, click a rec above to follow it."
+        kids.append(html.Div(("To move on without testing, press \u201cfollow this rec\u201d "
+                              "on one above."
                               if not tested else str(nxt.get("why") or "")),
                              style={**SMALL, "marginTop": "8px"}))
     else:
         how = ("you chose it" if nxt.get("by_hand") else str(nxt.get("why") or ""))
-        kids.append(html.Div(["Follow ", html.B(f"#{nxt['rank']} {_short(nxt.get('action'), 70)}"),
+        kids.append(html.Div([f"Make step {n + 1}: follow ",
+                              html.B(f"#{nxt['rank']} {_short(nxt.get('action'), 70)}"),
                               "  ", rec_tag(nxt.get("word"), nxt.get("trust"))],
                              style={"marginTop": "8px" if not tested else "0"}))
-        kids.append(html.Div(how + " · to follow another, press its number above",
+        kids.append(html.Div(how + " · to follow another, press \u201cfollow this rec\u201d on it",
                              style={**SMALL, "marginBottom": "8px"}))
         if nxt.get("try") is not None:
-            kids.append(button(f"Follow it \u00b7 its picture exists already (try #{nxt['try']}), "
-                               "nothing new is run", "follow", nxt["rank"], go=True))
+            kids.append(button(f"Make step {n + 1} \u00b7 its picture exists already "
+                               f"(try #{nxt['try']}), nothing new is run", "follow", nxt["rank"],
+                               go=True))
         elif not nxt.get("on"):
             kids.append(html.Div("Its action names nothing that can be removed from the picture, "
                                  "so it cannot be shown as done. Choose another rec.",
                                  className="tj-cannot", style={"color": RED, "fontSize": "13px"}))
         else:
-            kids.append(button(f"Follow it · remove {nxt['on']} and show me the picture "
-                               "(about 3 min)", "edit", nxt["rank"], go=tested))
+            kids.append(button(f"Make step {n + 1} · remove {nxt['on']} and show me the "
+                               "picture (about 3 min)", "edit", nxt["rank"], go=tested))
     return html.Div(kids, className="tj-what-next", style=box)
-
-
-def take_card(step: dict) -> Any:
-    """The rec take-away of this step in the SCENE PAGE's own format (Sunny,
-    2026-12-14: "I like the format in the scene page takeaway card"): each
-    rec, its instruction, the pills for grounded and spuriously driven, the
-    three bars stacked, and the things that moved it. The same component
-    the scene page draws, so the two cannot differ. None when it cannot be
-    drawn (the table below stands in)."""
-    if not step.get("_tbl"):
-        return None
-    try:
-        from agentic import grounding4
-        kids = uiv.takeaway_block(grounding4.gist(step["_tbl"]))
-    except Exception:
-        return None
-    return html.Div(kids, className="tj-take-card") if kids else None
-
-
-def test_picker(step: dict, ctl: Any) -> Any:
-    """One 'test' button per rec: ONE removal, one run (about 9 min). A rec
-    whose own thing was removed already says 'tested'; one with nothing
-    that can realistically be removed says so. Then one button for an
-    unrelated thing. None while a program is working or with no run to read."""
-    if not ctl or ctl.get("busy") or ctl.get("pending") or not step.get("_info"):
-        return None
-    from agentic import auto4
-    rows = auto4.one_tests(step["_info"], step.get("tested") or [])
-    if not rows:
-        return None
-    kids: list = [html.Span("test: ", style=SMALL)]
-    grey = {**SMALL, "marginRight": "12px"}
-    for r in rows:
-        rank, target = r.get("rank"), r.get("target")
-        name = f"#{rank}" if rank is not None else "an unrelated thing"
-        if r.get("tested"):
-            kids.append(html.Span(f"{name} tested", className="tj-test-done", style=grey))
-        elif not target:
-            kids.append(html.Span(f"{name} nothing to remove", className="tj-test-none",
-                                  title="nothing this recommendation names can realistically "
-                                        "be taken out of the picture", style=grey))
-        else:
-            also = "".join(f", also tests #{k}" for k in r.get("also") or [])
-            kids.append(html.Button(
-                f"{name} \u00b7 remove {target}{also}",
-                id=ctl["act_id"]("one", step["run"], rank, step["n"]), n_clicks=0,
-                className="tj-act tj-test-one", **{"data-do": "one"},
-                title="one picture, one run of the model: about 9 minutes"
-                      + (f" \u00b7 tests {r['about']} through the one it threatens"
-                         if r.get("about") and r["about"] != target else ""),
-                style={**BTN, "padding": "3px 10px", "marginRight": "6px"}))
-    return html.Div(kids, className="tj-test-picker", style={"margin": "8px 0 0"})
 
 
 def rule_line(step: dict) -> Any:
@@ -414,22 +355,87 @@ def rule_line(step: dict) -> Any:
     return html.Div([
         f"This step was followed with #{nxt.get('rank')}. As the tries stand now, the rule would "
         f"follow #{rule.get('rank')} ", rec_tag(rule.get("word"), rule.get("trust")),
-        f" \u00b7 to branch from here, press #{rule.get('rank')} above.",
+        f" \u00b7 to branch from here, press \u201cfollow this rec\u201d on #{rule.get('rank')}.",
     ], className="tj-rule-line", style={"fontSize": "13px", "color": AMBER, "marginTop": "8px"})
 
 
-def rec_picker(step: dict, rec_id: Any) -> Any:
-    """Small buttons, one per rec, to choose the one to follow."""
-    chosen = (step.get("next") or {}).get("rank")
-    return html.Div([html.Span("follow: ", style=SMALL)] + [
-        html.Button(f"#{r['rank']}", id=rec_id(step["run"], r["rank"]), n_clicks=0,
-                    className="tj-rec-pick", title=str(r.get("action") or ""),
-                    **{"data-chosen": "yes" if r["rank"] == chosen else "no"},
-                    style={**BTN, "padding": "3px 10px", "marginRight": "6px",
-                           **({"background": BLUE, "color": "#fff", "border": "none"}
-                              if r["rank"] == chosen else {})})
-        for r in step.get("recs") or []], className="tj-rec-picker",
-        style={"margin": "10px 0 0"})
+def rec_buttons(step: dict, ctl: Any, rank: Any, tests: dict) -> Any:
+    """Inside a rec's own block (Sunny, 2026-12-14: "the test button should
+    be per rec"): 'follow this rec', and 'test it' with the thing that is
+    removed. None with nothing to press."""
+    ctl = ctl or {}
+    kids: list = []
+    small = {**BTN, "padding": "3px 10px", "marginRight": "8px", "fontSize": "12px"}
+    rec_id = ctl.get("rec_id")
+    if rec_id:
+        chosen = (step.get("next") or {}).get("rank") == rank
+        kids.append(html.Button("following this rec" if chosen else "follow this rec",
+                                id=rec_id(step["run"], rank), n_clicks=0, className="tj-rec-pick",
+                                **{"data-chosen": "yes" if chosen else "no"},
+                                style={**small, **({"background": BLUE, "color": "#fff",
+                                                    "border": "none"} if chosen else {})}))
+    t = tests.get(rank)
+    if t and not ctl.get("busy") and not ctl.get("pending") and ctl.get("act_id"):
+        if t.get("tested"):
+            kids.append(html.Span(f"tested: {t.get('target')} was removed",
+                                  className="tj-test-done", style=SMALL))
+        elif not t.get("target"):
+            kids.append(html.Span("cannot be tested: nothing it names can realistically be removed",
+                                  className="tj-test-none", style=SMALL))
+        else:
+            also = "".join(f", also tests #{k}" for k in t.get("also") or [])
+            kids.append(html.Button(
+                f"test it \u00b7 remove {t['target']}{also} \u00b7 9 min",
+                id=ctl["act_id"]("one", step["run"], rank, step["n"]), n_clicks=0,
+                className="tj-act tj-test-one", **{"data-do": "one"},
+                title="one picture, one run of the model"
+                      + (f" \u00b7 tests {t['about']} through the one it threatens"
+                         if t.get("about") and t["about"] != t["target"] else ""),
+                style=small))
+    return html.Div(kids, className="tj-rec-buttons", style={"margin": "6px 0 2px"}) if kids else None
+
+
+def one_tests(step: dict) -> list[dict]:
+    if not step.get("_info"):
+        return []
+    from agentic import auto4
+    return auto4.one_tests(step["_info"], step.get("tested") or [])
+
+
+def take_card(step: dict, ctl: Any = None) -> Any:
+    """The rec take-away of this step in the SCENE PAGE's own format (Sunny,
+    2026-12-14: "I like the format in the scene page takeaway card"): each
+    rec, its instruction, the pills for grounded and spuriously driven, the
+    three bars stacked, and the things that moved it. The same component
+    the scene page draws, so the two cannot differ; this page adds each
+    rec's own buttons inside its block. None when it cannot be drawn (the
+    table below stands in)."""
+    if not step.get("_tbl"):
+        return None
+    try:
+        from agentic import grounding4
+        tests = {t["rank"]: t for t in one_tests(step) if t.get("rank") is not None}
+        kids = uiv.takeaway_block(grounding4.gist(step["_tbl"]),
+                                  extra=lambda r: rec_buttons(step, ctl, r.get("rank"), tests))
+    except Exception:
+        return None
+    return html.Div(kids, className="tj-take-card") if kids else None
+
+
+def unrelated_button(step: dict, ctl: Any) -> Any:
+    """One more try no rec owns: an unrelated thing not removed yet (the
+    spurious bars need one). None when there is none, or nothing can be pressed."""
+    if not ctl or ctl.get("busy") or ctl.get("pending"):
+        return None
+    t = next((t for t in one_tests(step) if t.get("rank") is None and t.get("target")), None)
+    if t is None:
+        return None
+    return html.Div(html.Button(
+        f"test an unrelated thing \u00b7 remove {t['target']} \u00b7 9 min",
+        id=ctl["act_id"]("one", step["run"], None, step["n"]), n_clicks=0,
+        className="tj-act tj-test-one", **{"data-do": "one"},
+        style={**BTN, "padding": "3px 10px", "fontSize": "12px"}),
+        className="tj-test-unrelated", style={"margin": "8px 0 0"})
 
 
 LIVE_COL = {"queued": GREY, "editing": BLUE, "ready": AMBER, "running": BLUE, "done": GREEN,
@@ -474,7 +480,8 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
                      style={"fontSize": "15px", "fontWeight": "600"})]
     rec_id = (ctl or {}).get("rec_id")
     live = live_list(step, (ctl or {}).get("live"))
-    panel = next_panel(step, ctl) if ctl and last and ctl.get("mode") != "auto" else None
+    # the buttons of the newest step, the same in both modes (Sunny, 2026-12-14)
+    panel = next_panel(step, ctl) if ctl and last else None
     if not step.get("take"):
         chosen = (step.get("next") or {}).get("rank")
         recs = [html.Div([f"#{r['rank']} {_short(r['action'], 90)}",
@@ -515,9 +522,8 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
                  + (" · still testing: these numbers are not final" if live else ""),
                  style={**SMALL, "marginBottom": "12px"}),
         live,
-        take_card(step) or take_table(step, (step.get("next") or {}).get("rank"), rec_id),
-        rec_picker(step, rec_id) if rec_id and step.get("_tbl") else None,
-        test_picker(step, ctl),
+        take_card(step, ctl) or take_table(step, (step.get("next") or {}).get("rank"), rec_id),
+        unrelated_button(step, ctl),
         rule_line(step),
         panel if panel is not None else next_line(step, last),
         html.Div("Feature summary", style={**SMALL, "margin": "18px 0 4px"}),

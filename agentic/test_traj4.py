@@ -233,14 +233,13 @@ def _path():
     return [s0, s1]
 
 
-def test_the_steps_row_shows_the_followed_rec_with_its_trust_and_the_next_one():
+def test_the_steps_row_shows_only_steps_that_exist_with_the_rec_followed_between():
     steps = _path()
     row = ui_traj.steps_row(steps, 1)
-    assert len(_all(row, "tj-step")) == 3                       # two steps and the next, not run
+    assert len(_all(row, "tj-step")) == 2                       # no placeholder for a step not made
     arrows = [_text(a) for a in _all(row, "tj-arrow")]
-    assert "do thing 2" in arrows[0] and "ACT · 0.76" in arrows[0]
-    assert "do thing 1" in arrows[1] and "next" in arrows[1]    # no ACT: the CONFIRM FIRST
-    assert "not run" in _text(row)
+    assert len(arrows) == 1 and "do thing 2" in arrows[0] and "ACT · 0.76" in arrows[0]
+    assert "not run" not in _text(row) and "next" not in _text(row)
 
 
 def test_box_a_says_what_following_the_rec_did():
@@ -274,17 +273,16 @@ def test_box_b_is_the_take_away_table_with_the_next_rec_and_the_features():
     assert "minimally spurious" in _text(_all(box, "tj-feature-row"))
 
 
-def test_an_untested_step_in_automatic_offers_two_buttons_and_no_instructions():
+def test_an_untested_step_offers_test_or_test_and_follow_in_both_modes():
     step = _step([(None, None), (None, None)], n=1)
     step["next"] = {**traj4.choose(step), "try": None}
-    box = ui_traj.part_b(step, ctl={**_ctl(), "mode": "auto"})
-    assert _acts(box) == [("test", 0), ("auto", 0)]
-    labels = [_text(b) for b in _all(box, "tj-act")]
-    assert labels == ["Test step 1 \u00b7 25 min",
-                      "Test step 1, then make and test step 2 \u00b7 about 1 hour"]
-    text = _text(box)
-    assert "agentic.auto4" not in text and "choose" not in text and "at the top, set" not in text
-    assert _all(box, "tj-what-next") == []
+    for mode in ("auto", "step"):
+        box = ui_traj.part_b(step, ctl={**_ctl(), "mode": mode})
+        assert _acts(box) == [("test", 0), ("auto", 0)]
+        assert [_text(b) for b in _all(box, "tj-act")] == [
+            "Test step 1 \u00b7 25 min",
+            "Test step 1, then follow the best rec to step 2 \u00b7 about 1 hour"]
+        assert "agentic.auto4" not in _text(box) and "at the top, set" not in _text(box)
     # while a program works, and with nothing to press with, no buttons
     assert _acts(ui_traj.part_b(step, ctl={**_ctl(busy=True), "mode": "auto"})) == []
     assert _acts(ui_traj.part_b(step)) == [] and "Not tested yet." in _text(ui_traj.part_b(step))
@@ -635,13 +633,14 @@ def test_what_next_on_an_untested_step_is_test_it():
     step = _step([(None, None), (None, None)], n=1)
     step["next"] = {**traj4.choose(step), "try": None, "on": "", "by_hand": False}
     box = ui_traj.part_b(step, ctl=_ctl())
-    assert _acts(box) == [("test", 0)]
-    assert "click a rec above to follow it" in _text(box)
+    assert _acts(box) == [("test", 0), ("auto", 0)]
+    assert "press \u201cfollow this rec\u201d on one above" in _text(box)
     assert len(_all(box, "tj-plain-rec")) == 2 and _all(box, "tj-plain-rec")[0].id["rank"] == 1
     # chosen by hand: it can be followed without the tries
     step["next"] = {**traj4.choose(step, rank=2), "try": None, "on": "fire_1", "by_hand": True}
     box = ui_traj.part_b(step, ctl=_ctl())
-    assert _acts(box) == [("test", 0), ("edit", 2)] and "you chose it" in _text(box)
+    assert _acts(box) == [("test", 0), ("auto", 0), ("edit", 2)] and "you chose it" in _text(box)
+    assert "Make step 2 \u00b7 remove fire_1" in _text(box)
 
 
 def test_a_waiting_picture_asks_for_a_yes_before_the_model_is_asked():
@@ -658,10 +657,10 @@ def test_a_waiting_picture_asks_for_a_yes_before_the_model_is_asked():
 def test_while_a_program_works_the_panel_offers_nothing():
     box = ui_traj.part_b(_path()[1], ctl=_ctl(busy=True))
     assert _acts(box) == [] and "Working" in _text(box)
-    # an earlier step, or automatic mode, has no panel
+    # an earlier step has no panel; the newest step has it in both modes
     assert _all(ui_traj.part_b(_path()[1], last=False, ctl=_ctl()), "tj-what-next") == []
     assert _all(ui_traj.part_b(_path()[1]), "tj-what-next") == []
-    assert _all(ui_traj.part_b(_path()[1], ctl={**_ctl(), "mode": "auto"}), "tj-what-next") == []
+    assert len(_all(ui_traj.part_b(_path()[1], ctl={**_ctl(), "mode": "auto"}), "tj-what-next")) == 1
 
 
 def test_the_page_has_the_mode_switch_and_automatic_keeps_its_run_button():
@@ -750,22 +749,47 @@ def test_the_page_shows_the_tries_while_they_are_made():
 
 # ── box B in the scene page's own card format ───────────────────────────
 def test_box_b_uses_the_scene_pages_take_away_card(monkeypatch):
+    from agentic import auto4
     step = _path()[1]
-    step["_tbl"] = {"rows": []}
+    step["_tbl"], step["_info"] = {"rows": []}, {"run": "ui_1"}
     step["next"].update(on="spill_1", by_hand=False)
-    monkeypatch.setattr(uiv, "takeaway_block", lambda g: ["THE SCENE CARD"])
+    tests = [{"rank": 1, "target": "person_1", "about": "building_1", "tested": False, "also": [3]},
+             {"rank": 2, "target": "debris_1", "about": "debris_1", "tested": True, "also": []},
+             {"rank": None, "target": "tree_1", "about": "", "tested": False, "also": []}]
+    monkeypatch.setattr(auto4, "one_tests", lambda info, tried: tests)
+    # the scene page's card, with this page's buttons inside each rec's block
+    monkeypatch.setattr(uiv, "takeaway_block", lambda g, extra=None: [
+        "THE SCENE CARD", extra({"rank": 1}), extra({"rank": 2})])
     box = ui_traj.part_b(step, ctl=_ctl())
     assert "THE SCENE CARD" in _text(_all(box, "tj-take-card"))
     assert _all(box, "tj-take-row") == []                       # not the plain table as well
-    # the rec to follow is chosen with its number
-    picks = _all(box, "tj-rec-pick")
-    assert [(p.id["rank"], p.__dict__.get("data-chosen")) for p in picks] == [(1, "yes"), (2, "no")]
-    assert "press its number above" in _text(box)
+    one, two = _all(box, "tj-rec-buttons")
+    assert "following this rec" in _text(one) and "follow this rec" in _text(two)
+    assert "test it \u00b7 remove person_1, also tests #3 \u00b7 9 min" in _text(one)
+    assert "tested: debris_1 was removed" in _text(two) and _all(two, "tj-test-one") == []
+    assert [(b.id["do"], b.id["rank"]) for b in _all(box, "tj-test-one")] == [("one", 1), ("one", 0)]
+    assert "test an unrelated thing \u00b7 remove tree_1" in _text(_all(box, "tj-test-unrelated"))
+    # nothing to test with while a program works or a picture waits; follow stays
+    for ctl in (_ctl(busy=True), _ctl(pending={"n": 1, "step_rank": 1})):
+        assert _all(ui_traj.take_card(step, ctl), "tj-test-one") == []
+        assert ui_traj.unrelated_button(step, ctl) is None
+    # a rec with nothing realistic to remove says so
+    got = ui_traj.rec_buttons(step, _ctl(), 5, {5: {"rank": 5, "target": "", "about": "road_1"}})
+    assert "cannot be tested" in _text(got)
+    assert ui_traj.rec_buttons(step, None, 1, {}) is None
     # a card that cannot be drawn: the table stands in, nothing is lost
-    monkeypatch.setattr(uiv, "takeaway_block", lambda g: (_ for _ in ()).throw(ValueError("x")))
+    monkeypatch.setattr(uiv, "takeaway_block",
+                        lambda g, extra=None: (_ for _ in ()).throw(ValueError("x")))
     assert len(_all(ui_traj.part_b(step, ctl=_ctl()), "tj-take-row")) == 2
-    monkeypatch.setattr(uiv, "takeaway_block", lambda g: [])
+    monkeypatch.setattr(uiv, "takeaway_block", lambda g, extra=None: [])
     assert len(_all(ui_traj.part_b(step, ctl=_ctl()), "tj-take-row")) == 2
+
+
+def test_the_scene_cards_hook_adds_inside_a_rec_and_never_breaks_the_card():
+    assert uiv._extra_of(None, {"rank": 1}) == [] and uiv._extra_of("x", {}) == []
+    assert uiv._extra_of(lambda r: None, {}) == []
+    assert uiv._extra_of(lambda r: 1 / 0, {}) == []
+    assert uiv._extra_of(lambda r: f"for {r['rank']}", {"rank": 2}) == ["for 2"]
 
 
 # ── the path moves only on Follow ───────────────────────────────────────
@@ -832,7 +856,7 @@ def test_a_later_test_never_swaps_the_path_it_only_says_what_the_rule_thinks(tmp
     rule = steps[0]["next"]["rule"]
     assert (rule["rank"], rule["word"], rule["trust"]) == (2, A, 0.76)
     line = _text(ui_traj.rule_line(steps[0]))
-    assert "was followed with #1" in line and "would follow #2" in line and "press #2" in line
+    assert "was followed with #1" in line and "would follow #2" in line and "on #2" in line
     assert ui_traj.rule_line(_path()[0]) is None
     # a record for a rec this step does not have: the rule proposes, nothing is followed
     record["ui_0"] = {"rank": 9, "how": "hand", "followed": True}
@@ -847,7 +871,7 @@ def test_follow_is_instant_when_the_picture_exists():
     step["next"].update(on="spill_1", by_hand=False, **{"try": 4})
     box = ui_traj.part_b(step, ctl=_ctl())
     assert _acts(box) == [("follow", 1)]
-    assert "its picture exists already (try #4), nothing new is run" in _text(box)
+    assert "Make step 2 \u00b7 its picture exists already (try #4), nothing new is run" in _text(box)
 
 
 def test_the_automatic_path_puts_each_step_on_record(tmp_path, monkeypatch):
@@ -877,32 +901,6 @@ def test_one_try_is_one_part_of_a_step(tmp_path):
     got = auto4.act("ui_0", "ui_1", "one", rank=1, say=lambda _t: None, edits_dir=tmp_path,
                     one=lambda run, rank, say: 1 / 0)
     assert got["state"] == "failed"
-
-
-def test_the_test_buttons_under_the_card(monkeypatch):
-    from agentic import auto4
-    step = _path()[1]
-    step["_info"] = {"run": "ui_1"}
-    rows = [{"rank": 1, "target": "person_1", "about": "building_1", "tested": False, "also": []},
-            {"rank": 2, "target": "debris_1", "about": "debris_1", "tested": True, "also": []},
-            {"rank": 3, "target": "", "about": "road_1", "tested": False, "also": []},
-            {"rank": 4, "target": "smoke_1", "about": "smoke_1", "tested": False, "also": [5]},
-            {"rank": None, "target": "tree_1", "about": "", "tested": False, "also": []}]
-    monkeypatch.setattr(auto4, "one_tests", lambda info, tried: rows)
-    box = ui_traj.test_picker(step, _ctl())
-    assert [(b.id["do"], b.id["rank"]) for b in _all(box, "tj-test-one")] == [
-        ("one", 1), ("one", 4), ("one", 0)]
-    text = _text(box)
-    assert "#1 · remove person_1" in text and "#2 tested" in text
-    assert "#3 nothing to remove" in text and "remove smoke_1, also tests #5" in text
-    assert "an unrelated thing · remove tree_1" in text
-    # nothing to press while a program works, a picture waits, or no run can be read
-    assert ui_traj.test_picker(step, _ctl(busy=True)) is None
-    assert ui_traj.test_picker(step, _ctl(pending={"n": 1})) is None
-    assert ui_traj.test_picker({**step, "_info": None}, _ctl()) is None
-    assert ui_traj.test_picker(step, None) is None
-    monkeypatch.setattr(auto4, "one_tests", lambda info, tried: [])
-    assert ui_traj.test_picker(step, _ctl()) is None
 
 
 def test_the_recs_name_between_two_pictures_stays_on_one_line():

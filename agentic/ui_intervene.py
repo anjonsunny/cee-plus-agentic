@@ -4012,7 +4012,19 @@ def attention_hover(a: Any) -> str:
     return "  |  ".join(x for x in bits if x)
 
 
-def takeaway_block(g: Any) -> list:
+def _extra_of(extra: Any, r: Any) -> list:
+    """What a page adds inside a rec's block (the trajectory page: its
+    'follow' and 'test' buttons). A hook that breaks adds nothing."""
+    if not callable(extra):
+        return []
+    try:
+        x = extra(r)
+    except Exception:
+        return []
+    return [x] if x is not None else []
+
+
+def takeaway_block(g: Any, extra: Any = None) -> list:
     """The take-away card with the small red box beside it (Sunny,
     2026-12-04): a bold headline, then ONE ROW PER RECOMMENDATION with the
     features it declares as pills (green = moved it, struck out = did not,
@@ -4073,6 +4085,7 @@ def takeaway_block(g: Any) -> list:
                       style={"fontSize": "15px", "fontWeight": "700", "color": "#0f172a",
                              "lineHeight": "1.3"})]
             + ([do] if do is not None else [])
+            + _extra_of(extra, r)
             # the two words of the row, each beside its bar; trust is the third.
             # A red word only when a thing it never names moved it; held, or
             # not tested: no word, and the first word's hover says which
