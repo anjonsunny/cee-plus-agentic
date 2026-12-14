@@ -6914,6 +6914,9 @@ _TRAJ_PAGE = html.Div([
                            "border": "1px solid #cbd5e1", "background": "#fff"}),
         html.Span(id="traj-status", style={"fontSize": "13px"}),
     ], style={"display": "flex", "alignItems": "center", "gap": "10px", "marginTop": "12px"}),
+    html.Div(html.Div(id="traj-bar", style={"height": "100%", "width": "0%",
+                                            "background": "#2563eb"}),
+             id="traj-bar-wrap", style={"display": "none"}),
     dcc.Loading(html.Div(id="traj-body"), type="dot"),
     dcc.Store(id="traj-sel"), dcc.Store(id="traj-ver"), dcc.Store(id="traj-started"),
     dcc.Interval(id="traj-tick", interval=4000),
@@ -6980,8 +6983,10 @@ def traj_status_line(status: Any, depth: Any = 1) -> tuple[str, str]:
         mins = int((time.time() - float(status.get("started") or time.time())) / 60)
         what = {"testing": "testing its recs", "stepping": "making the next step"}.get(
             str(status.get("phase")), "working")
+        left = auto4.progress(status)["left"]
         return (f"running \u00b7 step {status.get('step')} \u00b7 {what} \u00b7 {mins} min"
-                f" \u00b7 {status.get('message') or ''}", "#2563eb")
+                + (f" \u00b7 about {left} min left" if left is not None else "")
+                + f" \u00b7 {status.get('message') or ''}", "#2563eb")
     if status.get("state") == "running":
         return "it stopped without saying why (the program is gone)", "#b91c1c"
     if status.get("state") in ("done", "stopped", "failed"):
@@ -7038,6 +7043,7 @@ def _busy() -> bool:
 
 @app.callback(Output("traj-status", "children"), Output("traj-status", "style"),
               Output("traj-ver", "data"), Output("traj-run", "disabled"),
+              Output("traj-bar", "style"), Output("traj-bar-wrap", "style"),
               Input("traj-tick", "n_intervals"), Input("traj-started", "data"),
               Input("url", "search"), Input("traj-depth", "value"),
               State("url", "pathname"), State("traj-ver", "data"))
@@ -7045,14 +7051,28 @@ def traj_progress(_n, _started, search, depth, pathname, ver):
     """The words beside the button, and a mark that changes when the path
     on disk has changed, so the page is drawn again only then."""
     if str(pathname or "").rstrip("/") != "/trajectory":
-        return dash.no_update, dash.no_update, dash.no_update, dash.no_update
+        return (dash.no_update,) * 6
     from agentic import auto4
     root = _traj_root(search)
     status = auto4.load_status(root) if root else {}
     words, col = traj_status_line(status, depth)
     mark = f"{root}|{status.get('state')}|{status.get('step')}|{status.get('phase')}"
     return (words, {"fontSize": "13px", "color": col},
-            mark if mark != ver else dash.no_update, auto4.alive(status))
+            mark if mark != ver else dash.no_update, auto4.alive(status),
+            *traj_bar_styles(status))
+
+
+def traj_bar_styles(status: Any) -> tuple[dict, dict]:
+    """(the filled part, the track) of the progress bar: shown only while
+    the path is being made."""
+    from agentic import auto4
+    share = auto4.progress(status)["share"]
+    if not auto4.alive(status) or share is None:
+        return {"height": "100%", "width": "0%"}, {"display": "none"}
+    return ({"height": "100%", "width": f"{max(2, round(share * 100))}%",
+             "background": "#2563eb", "transition": "width 1s"},
+            {"height": "8px", "borderRadius": "4px", "background": "#e2e8f0",
+             "overflow": "hidden", "marginTop": "8px"})
 
 
 @app.callback(Output("traj-body", "children"), Output("traj-title", "children"),

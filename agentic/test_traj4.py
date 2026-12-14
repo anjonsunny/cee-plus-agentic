@@ -441,3 +441,58 @@ def test_the_trajectory_page_has_one_run_button():
     for want in ("traj-run", "traj-stop", "traj-depth", "traj-status", "traj-body", "traj-tick"):
         assert got.count(want) == 1
     assert ui._traj_root("?run=ui_not_there") == "" and ui._traj_root(None) == ""
+
+
+# ── the progress bar ────────────────────────────────────────────────────
+def test_progress_lines_count_finished_edits_and_runs():
+    from agentic import auto4
+    assert auto4.unit_minutes("   caption: a street") == auto4.EDIT_MIN
+    assert auto4.unit_minutes("   failed: no model") == auto4.EDIT_MIN
+    assert auto4.unit_minutes("2. smoke_1: done in 5.2 min") == auto4.RUN_MIN
+    assert auto4.unit_minutes("2. not started: busy") == auto4.RUN_MIN
+    for other in ("2. smoke_1: probes 3/5", "1. own graph: smoke_1 · Remove the smoke.", None, 7):
+        assert auto4.unit_minutes(other) == 0.0
+
+
+def test_progress_is_a_share_and_the_minutes_left():
+    from agentic import auto4
+    assert auto4.progress({"total_min": 60, "done_min": 15}) == {"share": 0.25, "left": 45}
+    assert auto4.progress({"total_min": 60, "done_min": 90}) == {"share": 1.0, "left": 0}
+    for bad in (None, {}, {"total_min": 0, "done_min": 1}, {"total_min": "x", "done_min": 1},
+                {"total_min": True, "done_min": 1}):
+        assert auto4.progress(bad) == {"share": None, "left": None}
+
+
+def test_the_path_counts_its_work_as_it_goes(tmp_path, monkeypatch):
+    from agentic import auto4 as a4
+    tested, tries, seen = set(), {}, []
+    auto4 = _world(monkeypatch, tested, {"ui_0": 1, "ui_1": 1}, tries)
+
+    def test(run, say):
+        say("   caption: x"); say("1. a: done in 5 min")
+        seen.append(a4.progress(a4.load_status("ui_0", tmp_path)))
+        tested.add(run)
+
+    def make(run, target, rank, say):
+        tries[(run, rank)] = "ui_1"
+        return ""
+    got = auto4.trajectory("ui_0", "trust", 1, say=lambda _t: None, edits_dir=tmp_path,
+                           runs_dir=tmp_path, test=test, make=make)
+    # step 0 was not tested: one test more than the new step's own
+    assert got["total_min"] == a4.MAKE_MIN + 2 * a4.TEST_MIN
+    assert got["done_min"] == got["total_min"] and a4.progress(got)["share"] == 1.0
+    assert 0 < seen[0]["share"] < seen[1]["share"] < 1      # it moved while working
+
+
+def test_the_bar_shows_only_while_the_path_is_being_made():
+    import os
+    from agentic import ui
+    fill, track = ui.traj_bar_styles({"state": "running", "pid": os.getpid(),
+                                      "total_min": 60, "done_min": 15})
+    assert fill["width"] == "25%" and track["height"] == "8px"
+    for off in ({}, None, {"state": "done", "total_min": 60, "done_min": 60},
+                {"state": "running", "pid": os.getpid()}):
+        assert ui.traj_bar_styles(off)[1] == {"display": "none"}
+    words, _c = ui.traj_status_line({"state": "running", "pid": os.getpid(), "step": 0,
+                                     "total_min": 60, "done_min": 15}, 1)
+    assert "about 45 min left" in words

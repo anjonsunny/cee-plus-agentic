@@ -517,6 +517,34 @@ STATUS_FILE = "trajectory.json"
 STEP_MINUTES = 30          # measured on E: 3 edits + 3 runs, and the step's own edit + run
 
 
+EDIT_MIN, RUN_MIN = 2.5, 6.0     # measured on E: one edit, one run of the subject
+TEST_MIN = 3 * (EDIT_MIN + RUN_MIN)     # testing a step: three edits, three runs
+MAKE_MIN = EDIT_MIN + RUN_MIN           # making a step: one edit, one run
+
+
+def unit_minutes(text: Any) -> float:
+    """The minutes of work a progress line reports as finished: an edit
+    (its caption, or its failure), or a run (done, or not started)."""
+    t = str(text or "").strip()
+    if t.startswith(("caption:", "failed:")):
+        return EDIT_MIN
+    if " done in " in t or "not started:" in t:
+        return RUN_MIN
+    return 0.0
+
+
+def progress(status: Any) -> dict:
+    """{"share": 0..1, "left": minutes or None} of a status; share None
+    when the status says nothing about the work."""
+    status = _dict(status)
+    total, done = status.get("total_min"), status.get("done_min")
+    ok = all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (total, done))
+    if not ok or total <= 0:
+        return {"share": None, "left": None}
+    share = max(0.0, min(1.0, done / total))
+    return {"share": share, "left": max(0, int(round(total - min(done, total))))}
+
+
 def load_status(root: Any, edits_dir: Path | None = None) -> dict:
     try:
         data = json.loads((plan_dir(str(root), edits_dir) / STATUS_FILE).read_text())
@@ -587,6 +615,9 @@ def trajectory(root: str, by: str = "trust", depth: int = 1,
     test, make = test or _test_step, make or _make_step
     status = {"root": root, "by": by, "depth": depth, "state": "running", "pid": os.getpid(),
               "started": time.time(), "step": 0, "phase": "", "message": "", "made": 0,
+              # the work ahead, in minutes: each new step is made and tested; one more
+              # test when the path's last step is not tested yet (added when it is met)
+              "total_min": depth * (MAKE_MIN + TEST_MIN), "done_min": 0.0,
               "version": int(load_status(root, edits_dir).get("version") or 0)}
 
     def note(phase: str, message: str = "") -> None:
@@ -596,6 +627,7 @@ def trajectory(root: str, by: str = "trust", depth: int = 1,
     def line(text: str) -> None:
         say(text)
         status["message"] = str(text)[:200]
+        status["done_min"] += unit_minutes(text)
         _save_status(root, status, edits_dir)
 
     def end(state: str, message: str) -> dict:
@@ -614,8 +646,12 @@ def trajectory(root: str, by: str = "trust", depth: int = 1,
             if not s["ok"]:
                 return end("stopped", f"step {status['step']}: {s['why']}")
             if not s["n_tries"] and not load_plan(cur, edits_dir):
+                if not status["made"]:            # a step that was there, not tested
+                    status["total_min"] += TEST_MIN
+                at = status["done_min"]
                 note("testing", "three tries on this step's picture")
                 test(cur, line)
+                status["done_min"] = at + TEST_MIN  # whatever it took, this part is over
                 s = traj4.step_data(runs_dir / cur, runs_dir)
             nxt = traj4.choose(s, by)
             if nxt.get("rank") is None:
@@ -628,8 +664,10 @@ def trajectory(root: str, by: str = "trust", depth: int = 1,
                 if not on:
                     return end("stopped", f"rec #{nxt['rank']} cannot be shown as done: its "
                                           "action names nothing that can be removed")
+                at = status["done_min"]
                 note("stepping", f"rec #{nxt['rank']} done: {on} removed")
                 why = make(cur, on, nxt["rank"], line)
+                status["done_min"] = at + MAKE_MIN
                 if why:
                     return end("stopped", f"step {status['step'] + 1} was not made: {why}")
                 status["made"] += 1
