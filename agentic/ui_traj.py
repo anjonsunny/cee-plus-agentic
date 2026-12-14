@@ -365,10 +365,18 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
             html.Div(f"step {step['n']} · not tested yet: no tries were made on this step's "
                      "picture", className="tj-untested", style={**SMALL, "marginBottom": "10px"}),
             *recs,
-            html.Div(f"To test step {step['n']}: choose \u201conly test, add no step\u201d at the "
-                     f"top and press Run. To test it and then make step {step['n'] + 1}: choose "
-                     "\u201cadd 1 step\u201d and press Run."
-                     if last else "This step was passed without being tested.",
+            html.Div([
+                html.Div(f"Step {step['n']}'s recs have no instruction or trust yet. To get them, "
+                         "three things are removed from this picture, one at a time, and the "
+                         "model is asked again each time (about 25 min).",
+                         style={"marginBottom": "6px"}),
+                html.Div("• Only that: at the top, set the box left of Run to “only test, "
+                         "add no step”, then press Run."),
+                html.Div(f"• That, then step {step['n'] + 1} made and tested too: set the box "
+                         "to “add 1 step”, then press Run (about an hour)."),
+                html.Div("• Or switch to “step by step” at the top right: the buttons "
+                         "appear here, one at a time."),
+            ] if last else "This step was passed without being tested.",
                      className="tj-how", style={**SMALL, "marginTop": "10px"}),
             next_line(step, last),
         ], className="tj-part tj-part-b", style=BOX)

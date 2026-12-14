@@ -278,8 +278,9 @@ def test_an_untested_step_says_so_and_how_to_test_it():
     step = _step([(None, None), (None, None)], n=1)
     step["next"] = {**traj4.choose(step), "try": None}
     text = _text(ui_traj.part_b(step))
-    assert "not tested yet" in text and "To test step 1:" in text
-    assert "then make step 2" in text and "last step" not in text
+    assert "not tested yet" in text and "three things are removed from this picture" in text
+    assert "then step 2 made and tested too" in text and "last step" not in text
+    assert "set the box left of Run" in text and "step by step" in text
     assert "agentic.auto4" not in text                         # no command to type
     assert "Next to follow: none" in text
 
