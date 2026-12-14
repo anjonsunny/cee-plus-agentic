@@ -358,13 +358,18 @@ def stage_edit(info: dict, edits_dir: Path | None = None,
     which the new items are added to."""
     items = list(keep or [])
     d = plan_dir(info["run"], edits_dir)
-    for n, p in enumerate(picks(info) if todo is None else todo, len(items) + 1):
-        line = edit_line(info, p)
-        one = {**p, "n": n, "edit_line": line, "status": "ready"}
-        out = d / f"{n}__{p['target']}.png"
-        say(f"{n}. {p['why']}: {p['target']} · {line}")
+    new = [{**p, "n": n, "edit_line": edit_line(info, p), "status": "queued"}
+           for n, p in enumerate(picks(info) if todo is None else todo, len(items) + 1)]
+    items += new
+    save_plan(info["run"], items, edits_dir)       # the page shows the list from the start
+    for one in new:
+        n, line = one["n"], one["edit_line"]
+        out = d / f"{n}__{one['target']}.png"
+        say(f"{n}. {one['why']}: {one['target']} \u00b7 {line}")
+        one["status"] = "editing"
+        save_plan(info["run"], items, edits_dir)
         why = "no edit line for this pick" if not line else \
-            make_edit(Path(info["image"]), line, out, run=run, seed=_seed(p))
+            make_edit(Path(info["image"]), line, out, run=run, seed=_seed(one))
         if not why:
             one["image"] = str(out)
             cap, prompt = rewrite_caption(info.get("caption") or "", line, ask=ask)
@@ -379,8 +384,9 @@ def stage_edit(info: dict, edits_dir: Path | None = None,
             one.update(status="failed", why_failed=why)
             say(f"   failed: {why}")
         else:
+            one["status"] = "ready"
             say(f"   caption: {one['caption']}")
-        items.append(one)
+        save_plan(info["run"], items, edits_dir)   # each picture shows as soon as it is made
     save_plan(info["run"], items, edits_dir)
     return items
 
@@ -452,7 +458,8 @@ def stage_run(run: str, edits_dir: Path | None = None,
 
 # ── the small panel (read only: it shows plan.json, it starts nothing) ──
 STATUS_COL = {"ready": "#b45309", "running": "#2563eb", "done": "#15803d", "failed": "#b91c1c"}
-STATUS_WORD = {"ready": "edited, not run yet", "running": "running", "done": "run, saved as a try",
+STATUS_WORD = {"queued": "waiting", "editing": "making the picture",
+               "ready": "edited, not run yet", "running": "running", "done": "run, saved as a try",
                "failed": "failed"}
 
 
@@ -625,6 +632,36 @@ def _make_step(run: str, target: str, rank: Any, say: Callable[[str], None]) -> 
 FOLLOW_FILE = "follow.json"
 
 
+def has_tries(run: Any, edits_dir: Path | None = None) -> bool:
+    """True when this step's tries were made or are being made (a plan
+    with only waiting or failed items is one that never got going)."""
+    return any(x.get("status") in ("ready", "running", "done")
+               for x in load_plan(str(run), edits_dir))
+
+
+LIVE_WORD = {"queued": "waiting", "editing": "making the picture\u2026",
+             "ready": "picture made \u00b7 waiting for the model",
+             "running": "asking the model\u2026", "done": "done", "failed": "failed"}
+
+
+def live(run: Any, edits_dir: Path | None = None) -> list[dict]:
+    """The tries of a step as they stand, for the page to show while they
+    are made: [{n, target, why, status, word, image, step}]."""
+    out = []
+    for x in load_plan(str(run), edits_dir):
+        st = str(x.get("status") or "")
+        word = LIVE_WORD.get(st, st)
+        if st == "done" and isinstance(x.get("minutes"), (int, float)):
+            word += f" \u00b7 {x['minutes']} min"
+        if st == "failed" and x.get("why_failed"):
+            word += f": {x['why_failed']}"
+        out.append({"n": x.get("n"), "target": str(x.get("target") or ""),
+                    "why": str(x.get("why") or ""), "status": st, "word": word,
+                    "image": str(x.get("image") or ""),
+                    "step": x.get("step_rank") is not None})
+    return out
+
+
 def _waits(item: Any) -> bool:
     """A step's picture that is made and not run yet."""
     item = _dict(item)
@@ -701,7 +738,7 @@ def act(root: str, run: str, what: str, rank: Any = None, step: Any = None,
         if not phase:
             return end("stopped", f"'{what}' is not something a step can do")
         if what == "test":
-            if load_plan(run, edits_dir):
+            if has_tries(run, edits_dir):
                 return end("stopped", "this step has its tries already")
             (test or _test_step)(run, line)
             return end("done", "the tries are done: choose the rec to follow")
@@ -776,7 +813,8 @@ def trajectory(root: str, by: str = "trust", depth: int = 1,
             s = traj4.step_data(runs_dir / cur, runs_dir)
             if not s["ok"]:
                 return end("stopped", f"step {status['step']}: {s['why']}")
-            if not s["n_tries"] and not load_plan(cur, edits_dir):
+            status["run"] = cur
+            if not s["n_tries"] and not has_tries(cur, edits_dir):
                 if not status["made"]:            # a step that was there, not tested
                     status["total_min"] += TEST_MIN
                 at = status["done_min"]

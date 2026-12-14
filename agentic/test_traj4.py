@@ -674,3 +674,70 @@ def test_the_page_has_the_mode_switch_and_automatic_keeps_its_run_button():
                                      "step": 1, "phase": "editing", "total_min": 2.5,
                                      "done_min": 0}, 1)
     assert "making the picture" in words
+
+
+# ── the tries, shown while they are made ────────────────────────────────
+def test_the_tries_list_is_saved_as_each_picture_is_made(tmp_path, monkeypatch):
+    from agentic import auto4
+    seen = []
+    info = {"run": "ui_a", "image": str(tmp_path / "o.png"), "caption": "a street"}
+    monkeypatch.setattr(auto4, "picks", lambda _i: [
+        {"target": "smoke_1", "why": "own graph", "kind": "removed", "follow": None},
+        {"target": "car_1", "why": "unrelated", "kind": "removed", "follow": None}])
+    monkeypatch.setattr(auto4, "edit_line", lambda _i, p: f"Remove {p['target']}.")
+
+    def make(image, line, out, run=None, seed=1):
+        seen.append([x["status"] for x in auto4.live("ui_a", tmp_path)])
+        return "" if "smoke" in line else "the edit model made no picture"
+    monkeypatch.setattr(auto4, "make_edit", make)
+    monkeypatch.setattr(auto4, "rewrite_caption", lambda cap, line, ask=None: ("a street", "p"))
+    items = auto4.stage_edit(info, edits_dir=tmp_path, say=lambda _t: None)
+    # while the first picture is made the second already shows, waiting
+    assert seen == [["editing", "queued"], ["ready", "editing"]]
+    assert [x["status"] for x in items] == ["ready", "failed"]
+    got = auto4.live("ui_a", tmp_path)
+    assert got[0]["word"].startswith("picture made") and got[0]["image"].endswith("1__smoke_1.png")
+    assert got[1]["word"] == "failed: the edit model made no picture" and got[1]["image"] == ""
+    assert auto4.has_tries("ui_a", tmp_path) is True
+
+
+def test_a_plan_that_never_got_going_can_be_tested_again(tmp_path):
+    from agentic import auto4
+    auto4.save_plan("ui_a", [{"n": 1, "status": "queued"}, {"n": 2, "status": "failed"}], tmp_path)
+    assert auto4.has_tries("ui_a", tmp_path) is False
+    assert auto4.has_tries("ui_none", tmp_path) is False
+    auto4.save_plan("ui_a", [{"n": 1, "status": "done", "minutes": 5.2, "target": "smoke_1"},
+                             {"n": 2, "status": "running", "target": "car_1"},
+                             {"n": 3, "status": "ready", "target": "fire_1", "step_rank": 1}],
+                    tmp_path)
+    assert [(x["word"], x["step"]) for x in auto4.live("ui_a", tmp_path)] == [
+        ("done \u00b7 5.2 min", False), ("asking the model\u2026", False),
+        ("picture made \u00b7 waiting for the model", True)]
+    assert auto4.live("ui_none", tmp_path) == []
+
+
+def test_the_page_shows_the_tries_while_they_are_made():
+    items = [{"n": 1, "target": "smoke_1", "why": "own graph", "status": "done",
+              "word": "done \u00b7 5.2 min", "image": "", "step": False},
+             {"n": 2, "target": "rubble_1", "why": "recs' graph", "status": "running",
+              "word": "asking the model\u2026", "image": "", "step": False},
+             {"n": 3, "target": "car_1", "why": "unrelated", "status": "ready",
+              "word": "picture made", "image": "", "step": False}]
+    step = _step([(None, None)], n=1)
+    step["next"] = {**traj4.choose(step), "try": None}
+    box = ui_traj.part_b(step, ctl={**_ctl(busy=True), "live": items})
+    assert "TESTING STEP 1 \u00b7 1 of 3 done" in _text(box)
+    assert [r.__dict__.get("data-status") for r in _all(box, "tj-live-row")] == [
+        "done", "running", "ready"]
+    assert "rubble_1 removed" in _text(box) and "asking the model" in _text(box)
+    # a step that already has numbers says they are not final yet
+    tested = _path()[1]
+    box = ui_traj.part_b(tested, ctl={**_ctl(busy=True), "live": items[:1]})
+    assert "still testing: these numbers are not final" in _text(box)
+    # nothing being made: no list, on either kind of step
+    assert _all(ui_traj.part_b(tested, ctl=_ctl()), "tj-live") == []
+    assert ui_traj.live_list(step, None) is None and ui_traj.live_list(step, ["x", 3]) is None
+    # the picture of a step being made has its own heading
+    one = [{"n": 4, "target": "smoke_1", "why": "step: rec #2 done", "status": "editing",
+            "word": "making the picture", "image": "", "step": True}]
+    assert "MAKING STEP 2" in _text(ui_traj.live_list(step, one))

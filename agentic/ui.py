@@ -7139,6 +7139,8 @@ def traj_progress(_n, _started, search, depth, mode, pathname, ver):
     status = auto4.load_status(root) if root else {}
     words, col = traj_status_line(status, depth if mode == "auto" else None)
     mark = f"{root}|{status.get('state')}|{status.get('step')}|{status.get('phase')}"
+    if auto4.alive(status) and status.get("run"):    # each picture, each finished run
+        mark += "|" + ",".join(x["status"] for x in auto4.live(status["run"]))
     return (words, {"fontSize": "13px", "color": col},
             mark if mark != ver else dash.no_update, auto4.alive(status),
             *traj_bar_styles(status))
@@ -7171,8 +7173,12 @@ def traj_show(pathname, search, by, selected, _ver, mode, _pressed):
     root = _traj_root(search)
     busy = auto4.alive(auto4.load_status(root)) if root else False
 
+    working_on = str(auto4.load_status(root).get("run") or "") if busy else ""
+
     def ctl(newest: dict) -> dict:
         return {"busy": busy, "pending": auto4.pending(newest.get("run")),
+                # the tries of this step, shown while a program is making them
+                "live": auto4.live(newest.get("run")) if working_on == newest.get("run") else [],
                 "mode": "auto" if mode == "auto" else "step",
                 "act_id": lambda do, name, rank, n: {"type": "traj-act", "do": do, "run": name,
                                                      "rank": rank or 0, "step": n},

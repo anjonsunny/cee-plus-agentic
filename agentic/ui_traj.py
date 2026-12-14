@@ -341,10 +341,48 @@ def next_panel(step: dict, ctl: dict) -> Any:
     return html.Div(kids, className="tj-what-next", style=box)
 
 
+LIVE_COL = {"queued": GREY, "editing": BLUE, "ready": AMBER, "running": BLUE, "done": GREEN,
+            "failed": RED}
+
+
+def live_list(step: dict, items: Any) -> Any:
+    """The tries of this step WHILE they are made: one row each with its
+    edited picture as soon as there is one, and where it stands."""
+    items = [x for x in (items or []) if isinstance(x, dict)]
+    if not items:
+        return None
+    tests = [x for x in items if not x.get("step")]
+    done = sum(1 for x in tests if x.get("status") in ("done", "failed"))
+    rows = []
+    for x in items:
+        img = uiv.small_image(x.get("image"), 220) if x.get("image") else None
+        rows.append(html.Div([
+            html.Span(str(x.get("n") or ""), style={"width": "18px", "color": GREY}),
+            html.Img(src=img, style={"width": "110px", "borderRadius": "4px", "display": "block"})
+            if img else html.Div(style={"width": "110px", "height": "62px", "borderRadius": "4px",
+                                        "background": "#e2e8f0"}),
+            html.Div([html.Div(f"{x.get('target')} removed", style={"fontWeight": "600"}),
+                      html.Div(x.get("why"), style=SMALL)], style={"flex": "1", "minWidth": "0"}),
+            html.Span(x.get("word"), className="tj-live-word",
+                      style={"fontSize": "13px", "color": LIVE_COL.get(x.get("status"), GREY)}),
+        ], className="tj-live-row", **{"data-status": str(x.get("status"))},
+            style={"display": "flex", "alignItems": "center", "gap": "12px", "padding": "6px 0",
+                   "borderBottom": "1px solid #e2e8f0"}))
+    return html.Div([
+        html.Div(f"MAKING STEP {step['n'] + 1}"
+                 if any(x.get("step") and x.get("status") != "done" for x in items) or not tests
+                 else f"TESTING STEP {step['n']} \u00b7 {done} of {len(tests)} done",
+                 style={"fontSize": "11px", "fontWeight": "700", "letterSpacing": ".06em",
+                        "color": BLUE, "marginBottom": "4px"}),
+        *rows,
+    ], className="tj-live", style={"margin": "10px 0 14px"})
+
+
 def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
     head = [html.Div("B · Groundedness of the current recs",
                      style={"fontSize": "15px", "fontWeight": "600"})]
     rec_id = (ctl or {}).get("rec_id")
+    live = live_list(step, (ctl or {}).get("live"))
     panel = next_panel(step, ctl) if ctl and last and ctl.get("mode") != "auto" else None
     if not step.get("take"):
         chosen = (step.get("next") or {}).get("rank")
@@ -360,11 +398,11 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
             return html.Div(head + [
                 html.Div(f"step {step['n']} · not tested yet", className="tj-untested",
                          style={**SMALL, "marginBottom": "10px"}),
-                *recs, panel], className="tj-part tj-part-b", style=BOX)
+                *recs, live, panel], className="tj-part tj-part-b", style=BOX)
         return html.Div(head + [
             html.Div(f"step {step['n']} · not tested yet: no tries were made on this step's "
                      "picture", className="tj-untested", style={**SMALL, "marginBottom": "10px"}),
-            *recs,
+            *recs, live,
             html.Div([
                 html.Button(f"Test step {step['n']} \u00b7 25 min",
                             id=ctl["act_id"]("test", step["run"], None, step["n"]), n_clicks=0,
@@ -382,8 +420,10 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
         ], className="tj-part tj-part-b", style=BOX)
     tested = ", ".join(step.get("tested") or [])
     return html.Div(head + [
-        html.Div(f"step {step['n']} · {step.get('n_tries')} tries · tested: {tested}",
+        html.Div(f"step {step['n']} · {step.get('n_tries')} tries · tested: {tested}"
+                 + (" · still testing: these numbers are not final" if live else ""),
                  style={**SMALL, "marginBottom": "12px"}),
+        live,
         take_table(step, (step.get("next") or {}).get("rank"), rec_id),
         panel if panel is not None else next_line(step, last),
         html.Div("Feature summary", style={**SMALL, "margin": "18px 0 4px"}),
@@ -425,5 +465,5 @@ def page(run: Any, runs_dir: Any, by: str = traj4.BY_TRUST, selected: Any = None
                         "marginTop": "10px"}),
         part_a(step),
         part_b(step, last=sel == len(steps) - 1,
-               ctl=step_ctl(steps[-1]) if callable(step_ctl) else None),
+               ctl=step_ctl(step) if callable(step_ctl) else None),
     ]
