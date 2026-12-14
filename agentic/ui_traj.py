@@ -276,8 +276,9 @@ def part_b(step: dict, last: bool = True) -> Any:
             html.Div(f"step {step['n']} · not tested yet: no tries were made on this step's "
                      "picture", className="tj-untested", style={**SMALL, "marginBottom": "10px"}),
             *recs,
-            html.Div("To test it: choose \u201ctest the last step only\u201d at the top and press "
-                     "Run. To test it and go on: choose \u201cadd 1 step\u201d and press Run."
+            html.Div(f"To test step {step['n']}: choose \u201conly test, add no step\u201d at the "
+                     f"top and press Run. To test it and then make step {step['n'] + 1}: choose "
+                     "\u201cadd 1 step\u201d and press Run."
                      if last else "This step was passed without being tested.",
                      className="tj-how", style={**SMALL, "marginTop": "10px"}),
             next_line(step, last),

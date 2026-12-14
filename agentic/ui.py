@@ -6900,7 +6900,7 @@ _TRAJ_PAGE = html.Div([
     # this page only reads the progress it writes.
     html.Div([
         dcc.Dropdown(id="traj-depth", value=1, clearable=False, searchable=False,
-                     options=[{"label": "test the last step only", "value": 0},
+                     options=[{"label": "only test, add no step", "value": 0},
                               {"label": "add 1 step", "value": 1},
                               {"label": "add 2 steps", "value": 2},
                               {"label": "add 3 steps", "value": 3}],
