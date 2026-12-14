@@ -64,7 +64,7 @@ def test_three_picks_each_a_different_thing_each_removed():
         (auto4.PICK_UNRELATED, "tree_1", uiv.REMOVED, None)]
 
 
-def test_a_backdrop_hazard_is_passed_over_for_the_next_one():
+def test_a_hazard_that_cannot_be_removed_is_tested_through_the_one_it_threatens():
     objs = [_obj("building_1", "building", [0, 0, 900, 700]),
             _obj("rubble_1", "rubble", [300, 600, 500, 700]),
             _obj("person_1", "person", [320, 200, 380, 400])]
@@ -73,9 +73,41 @@ def test_a_backdrop_hazard_is_passed_over_for_the_next_one():
     info = _info(recs=recs, objs=objs, edges_b=[], cands=["building_1", "rubble_1", "person_1"])
     got = auto4.picks(info, {"a_pick": {"object_id": "building_1"},
                              "a_ranked": [{"threat": "building_1"}, {"threat": "rubble_1"}]})
-    assert [p["target"] for p in got] == ["rubble_1"]
+    # the building is not removed: the person it threatens is; the rubble is still picked
+    assert [(p["target"], p["about"]) for p in got] == [
+        ("person_1", "building_1"), ("rubble_1", "rubble_1")]
+    assert all(p["kind"] == "removed" and p["follow"] is None for p in got)
     # a pick that is not a thing of this run is passed over too
     assert auto4.picks(info, {"a_pick": {"object_id": "ghost_1"}}) == []
+
+
+def test_what_is_realistic_to_remove():
+    objs = [_obj("building_1", "building", [0, 0, 900, 700]),          # too big, and a building
+            _obj("house_2", "house", [10, 10, 60, 60]),                # small, still a house
+            _obj("road_1", "road", [0, 650, 200, 700]),
+            _obj("rubble_1", "rubble", [300, 600, 500, 700]),
+            _obj("fire_1", "fire", [0, 0, 900, 700]),                  # a fire filling the frame
+            _obj("thing_9", "apartment building", [10, 10, 60, 60]),
+            _obj("person_1", "person", [320, 200, 380, 400])]
+    cands = ["building_1", "house_2", "road_1", "rubble_1", "fire_1", "thing_9", "person_1"]
+    info = _info(recs=[], objs=objs, edges_b=[], cands=cands)
+    assert [c for c in cands if auto4.realistic(info, c)] == ["rubble_1", "person_1"]
+    assert auto4.realistic(info, "ghost_1") is False          # not a thing of this run
+    for bad in (None, {}, "x"):
+        assert auto4.realistic(bad, "rubble_1") is False
+
+
+def test_the_one_removed_for_a_hazard():
+    objs = [_obj("house_1", "house", [0, 0, 300, 300]), _obj("fire_1", "fire", [10, 10, 60, 60]),
+            _obj("dog_1", "dog", [400, 400, 450, 450]), _obj("person_1", "person", [500, 400, 540, 480])]
+    recs = [_rec(1, "Lead dog_1 away from house_1.", "house_1", ["person_1", "dog_1"]),
+            _rec(2, "Put out fire_1.", "fire_1", ["person_1"])]
+    info = _info(recs=recs, objs=objs, edges_b=[], cands=["house_1", "fire_1", "dog_1", "person_1"])
+    assert auto4.removal_for(info, "fire_1") == "fire_1"          # realistic: the hazard itself
+    assert auto4.removal_for(info, "house_1") == "dog_1"          # the one the action is done to
+    assert auto4.removal_for(info, "house_1", used={"dog_1"}) == "person_1"
+    assert auto4.removal_for(info, "house_1", used={"dog_1", "person_1"}) == ""
+    assert auto4.removal_for(info, "ghost_1") == "" and auto4.removal_for(None, "fire_1") == ""
 
 
 def test_unrelated_leaves_out_named_things_sources_backdrops_and_taken():

@@ -714,6 +714,11 @@ def test_a_plan_that_never_got_going_can_be_tested_again(tmp_path):
         ("done \u00b7 5.2 min", False), ("asking the model\u2026", False),
         ("picture made \u00b7 waiting for the model", True)]
     assert auto4.live("ui_none", tmp_path) == []
+    # a hazard tested through the one it threatens says so in its row
+    auto4.save_plan("ui_b", [{"n": 1, "status": "queued", "target": "person_1",
+                              "why": "recs' graph", "about": "building_1"}], tmp_path)
+    assert auto4.live("ui_b", tmp_path)[0]["why"] == (
+        "recs' graph \u00b7 tests building_1 through the one it threatens")
 
 
 def test_the_page_shows_the_tries_while_they_are_made():

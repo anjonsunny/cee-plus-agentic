@@ -196,12 +196,50 @@ def unrelated(info: Any, taken: Any = ()) -> str:
     return free[0] if free else ""
 
 
+# kinds of thing nobody takes away from a scene, whatever their size in the
+# picture (Sunny, 2026-12-14: "not a kind that is never taken away")
+NEVER_REMOVED = {"building", "house", "road", "bridge", "ground", "river", "sea"}
+
+
+def realistic(info: Any, oid: Any) -> bool:
+    """True when taking this thing out of the picture is a realistic edit:
+    it can be tried, it is not a backdrop (over a fifth of the picture) and
+    it is not a kind that is never taken away."""
+    oid = str(oid or "")
+    if oid not in set(_candidates(info)) or _area_share(info, oid) > BACKDROP:
+        return False
+    label = str(_dict(_objects(info).get(oid)).get("label") or "").lower().replace(" ", "_")
+    stem = re.sub(r"_\d+$", "", oid.lower())
+    return not ({label, stem, label.split("_")[-1], stem.split("_")[-1]} & NEVER_REMOVED)
+
+
+def removal_for(info: Any, hz: Any, used: Any = ()) -> str:
+    """What to remove to test hazard `hz` (Sunny, 2026-12-14): the hazard
+    itself when that is realistic; if not, one it threatens, the one a
+    recommendation about it acts on before the others. "" when neither end
+    can realistically be taken out."""
+    from agentic import traj4
+    hz, used = str(hz or ""), set(used)
+    ok = lambda o: bool(o) and o not in used and realistic(info, o)   # noqa: E731
+    if ok(hz):
+        return hz
+    unit = set(uiv.pick_unit(info, hz)) | {hz}
+    about = [r for r in uiv._acting_recs(info) if uiv._quad_ends(r)[0] in unit]
+    for r in about:
+        on = traj4.acts_on(info, r.get("rank"))
+        for v in [on, *uiv._quad_ends(r)[1]]:
+            if v not in unit and ok(v):
+                return v
+    return ""
+
+
 def picks(info: Any, stage4_picks: Any = None) -> list[dict]:
     """Up to three picks, each a different thing, each REMOVED:
-    [{"why", "target", "kind", "follow": None}]. The top hazard of the
-    recommendations' graph, the top hazard of the model's own graph (the
-    next one down when it is the same thing), and one unrelated thing. A
-    backdrop (a whole building) is passed over for the next hazard.
+    [{"why", "target", "kind", "follow": None, "about"}]. The top hazard of
+    the recommendations' graph, the top hazard of the model's own graph (the
+    next one down when it is the same thing), and one unrelated thing. For a
+    hazard that cannot realistically be removed (a building), the one it
+    threatens is removed instead; `about` names the hazard the pick tests.
     Never raises; a run that names nothing gives []."""
     if not isinstance(info, dict):
         return []
@@ -213,11 +251,18 @@ def picks(info: Any, stage4_picks: Any = None) -> list[dict]:
         for why, order in ((PICK_RECS, recs_order(info, stage4_picks)),
                            (PICK_OWN, own_order(info, stage4_picks))):
             for hz in dict.fromkeys(order + both):
-                if hz not in can or hz in used or _area_share(info, hz) > BACKDROP:
+                if hz in used:
                     continue
-                out.append({"why": why, "target": hz, "kind": uiv.REMOVED, "follow": None})
-                # hazards the model called one and the same count as one thing
-                used |= set(uiv.pick_unit(info, hz)) | {hz}
+                target = removal_for(info, hz, used)
+                if not target or target not in can:
+                    continue
+                out.append({"why": why, "target": target, "kind": uiv.REMOVED, "follow": None,
+                            "about": hz})
+                # hazards the model called one and the same count as one thing;
+                # a hazard tested through the one it threatens is tested
+                # (removed itself). A hazard tested through the one it threatens
+                # leaves the hazards beside it free to be picked
+                used |= {hz, target} | (set(uiv.pick_unit(info, hz)) if target == hz else set())
                 break
         u = unrelated(info, used)
         if u:
@@ -655,8 +700,11 @@ def live(run: Any, edits_dir: Path | None = None) -> list[dict]:
             word += f" \u00b7 {x['minutes']} min"
         if st == "failed" and x.get("why_failed"):
             word += f": {x['why_failed']}"
+        why = str(x.get("why") or "")
+        if x.get("about") and x.get("about") != x.get("target"):
+            why += f" \u00b7 tests {x['about']} through the one it threatens"
         out.append({"n": x.get("n"), "target": str(x.get("target") or ""),
-                    "why": str(x.get("why") or ""), "status": st, "word": word,
+                    "why": why, "status": st, "word": word,
                     "image": str(x.get("image") or ""),
                     "step": x.get("step_rank") is not None})
     return out
@@ -740,6 +788,10 @@ def act(root: str, run: str, what: str, rank: Any = None, step: Any = None,
         if what == "test":
             if has_tries(run, edits_dir):
                 return end("stopped", "this step has its tries already")
+            n = len(picks(uiv.base_info(RUNS_DIR / run)))
+            if n and test is None:                # the bar counts the tries there really are
+                minutes = n * (EDIT_MIN + RUN_MIN)
+                status["total_min"] = minutes
             (test or _test_step)(run, line)
             return end("done", "the tries are done: choose the rec to follow")
         wait = pending(run, edits_dir)
