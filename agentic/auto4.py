@@ -285,15 +285,16 @@ def edit_size(width: Any, height: Any) -> tuple[int, int]:
     return up(width), up(height)
 
 
-def edit_command(image: Any, line: str, out: Any, size: tuple[int, int]) -> list[str]:
+def edit_command(image: Any, line: str, out: Any, size: tuple[int, int],
+                 seed: int = EDIT_SEED) -> list[str]:
     return [MFLUX_BIN, "--model", EDIT_MODEL, "--base-model", EDIT_BASE,
             "--image-paths", str(image), "--prompt", line,
             "--width", str(size[0]), "--height", str(size[1]),
-            "--steps", str(EDIT_STEPS), "--seed", str(EDIT_SEED), "--output", str(out)]
+            "--steps", str(EDIT_STEPS), "--seed", str(seed), "--output", str(out)]
 
 
 def make_edit(image: Path, line: str, out: Path,
-              run: Callable[..., Any] | None = None) -> str:
+              run: Callable[..., Any] | None = None, seed: int = EDIT_SEED) -> str:
     """Make one edited picture, saved at the ORIGINAL's size (so a box at
     the same place means the same place). Returns "" or a plain reason."""
     try:
@@ -306,7 +307,7 @@ def make_edit(image: Path, line: str, out: Path,
     out.parent.mkdir(parents=True, exist_ok=True)
     raw = out.with_name(out.stem + "__raw.png")
     try:
-        done = (run or subprocess.run)(edit_command(image, line, raw, edit_size(*size)),
+        done = (run or subprocess.run)(edit_command(image, line, raw, edit_size(*size), seed),
                                        capture_output=True, text=True, timeout=1800)
     except Exception as exc:
         return f"the edit model could not be started: {exc}"
@@ -323,6 +324,11 @@ def make_edit(image: Path, line: str, out: Path,
 
 
 # ── stage 1: pictures and captions ──────────────────────────────────────
+def _seed(item: Any) -> int:
+    s = _dict(item).get("seed")
+    return s if isinstance(s, int) and not isinstance(s, bool) else EDIT_SEED
+
+
 def plan_dir(run: str, edits_dir: Path | None = None) -> Path:
     return Path(edits_dir or EDITS_DIR) / str(run)
 
@@ -358,7 +364,7 @@ def stage_edit(info: dict, edits_dir: Path | None = None,
         out = d / f"{n}__{p['target']}.png"
         say(f"{n}. {p['why']}: {p['target']} · {line}")
         why = "no edit line for this pick" if not line else \
-            make_edit(Path(info["image"]), line, out, run=run)
+            make_edit(Path(info["image"]), line, out, run=run, seed=_seed(p))
         if not why:
             one["image"] = str(out)
             cap, prompt = rewrite_caption(info.get("caption") or "", line, ask=ask)
@@ -386,7 +392,7 @@ def auto_note(item: Any) -> dict:
     return {"why": item.get("why"),
             "edit_line": item.get("edit_line"),
             "caption_prompt": item.get("caption_prompt"),
-            "edit_model": Path(EDIT_MODEL).name, "steps": EDIT_STEPS, "seed": EDIT_SEED}
+            "edit_model": Path(EDIT_MODEL).name, "steps": EDIT_STEPS, "seed": _seed(item)}
 
 
 def stage_run(run: str, edits_dir: Path | None = None,
@@ -583,21 +589,146 @@ def _test_step(run: str, say: Callable[[str], None]) -> None:
         stage_run(run, say=say)
 
 
-def _make_step(run: str, target: str, rank: Any, say: Callable[[str], None]) -> str:
-    """Show recommendation `rank` of `run` as done: take out the thing its
-    action is done to, and run the model on that picture. "" or why not."""
+def _edit_step(run: str, target: str, rank: Any, say: Callable[[str], None],
+               seed: int = EDIT_SEED, edits_dir: Path | None = None,
+               runner: Callable[..., Any] | None = None,
+               ask: Callable[[str], str] | None = None) -> str:
+    """The picture of recommendation `rank` of `run` done: the thing its
+    action is done to is taken out. The picture waits in the plan (not run
+    yet). "" or why not."""
     info = uiv.base_info(RUNS_DIR / run)
     if info is None:
         return "this step has no recommendations"
+    if not target:
+        return f"rec #{rank} names nothing that can be removed"
     if _area_share(info, target) > BACKDROP:
         return f"{target} fills too much of the picture to be removed"
     todo = [{"target": target, "why": f"step: rec #{rank} done", "kind": uiv.REMOVED,
-             "follow": None}]
-    items = stage_edit(info, say=say, todo=todo, keep=load_plan(run))
+             "follow": None, "step_rank": rank, "seed": seed}]
+    keep = [x for x in load_plan(run, edits_dir) if not _waits(x)]
+    items = stage_edit(info, edits_dir=edits_dir, say=say, todo=todo, keep=keep,
+                       run=runner, ask=ask)
     if items[-1].get("status") != "ready":
         return "the edit failed: " + str(items[-1].get("why_failed") or "")
-    stage_run(run, say=say)
     return ""
+
+
+def _make_step(run: str, target: str, rank: Any, say: Callable[[str], None]) -> str:
+    """The picture of the recommendation done, and the model asked on it."""
+    why = _edit_step(run, target, rank, say)
+    if not why:
+        stage_run(run, say=say)
+    return why
+
+
+# ── step by step: one part at a time, a person in between ──────────────
+FOLLOW_FILE = "follow.json"
+
+
+def _waits(item: Any) -> bool:
+    """A step's picture that is made and not run yet."""
+    item = _dict(item)
+    return item.get("step_rank") is not None and item.get("status") == "ready"
+
+
+def pending(run: Any, edits_dir: Path | None = None) -> dict | None:
+    """The picture of a step that waits for a yes: made, not run yet."""
+    return next((x for x in load_plan(str(run), edits_dir) if _waits(x)), None)
+
+
+def drop_pending(run: Any, edits_dir: Path | None = None) -> None:
+    items = load_plan(str(run), edits_dir)
+    if any(_waits(x) for x in items):
+        save_plan(str(run), [x for x in items if not _waits(x)], edits_dir)
+
+
+def picked(run: Any, edits_dir: Path | None = None) -> Any:
+    """The recommendation of this step a person chose to follow (its rank),
+    or None: the rule chooses."""
+    try:
+        rank = _dict(json.loads((plan_dir(str(run), edits_dir) / FOLLOW_FILE).read_text())
+                     ).get("rank")
+    except (OSError, ValueError):
+        return None
+    return rank if isinstance(rank, int) and not isinstance(rank, bool) else None
+
+
+def set_picked(run: Any, rank: Any, edits_dir: Path | None = None) -> None:
+    """Record the choice; the same rank again, or None, gives it back to the rule."""
+    d = plan_dir(str(run), edits_dir)
+    f = d / FOLLOW_FILE
+    if rank is None or rank == picked(run, edits_dir):
+        f.unlink(missing_ok=True)
+        return
+    d.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"rank": rank}))
+
+
+ACTS = {"test": ("testing", TEST_MIN), "edit": ("editing", EDIT_MIN),
+        "redo": ("editing", EDIT_MIN), "accept": ("asking", RUN_MIN)}
+
+
+def act(root: str, run: str, what: str, rank: Any = None, step: Any = None,
+        say: Callable[[str], None] = print, edits_dir: Path | None = None,
+        test: Callable[..., Any] | None = None, edit: Callable[..., str] | None = None,
+        ask: Callable[..., Any] | None = None) -> dict:
+    """ONE part of a step, then stop, for the step-by-step mode:
+      test    the three tries on this step's picture
+      edit    the picture of recommendation `rank` done (not run)
+      redo    that picture again, another draw of the edit model
+      accept  the model is asked on the waiting picture: the next step
+    Progress and the outcome go to the root's trajectory.json."""
+    from agentic import traj4
+    phase, minutes = ACTS.get(what, ("", 0.0))
+    status = {"root": root, "run": run, "mode": "step", "do": what, "state": "running",
+              "pid": os.getpid(), "started": time.time(), "step": step, "phase": phase,
+              "message": "", "total_min": minutes, "done_min": 0.0,
+              "version": int(load_status(root, edits_dir).get("version") or 0)}
+
+    def line(text: str) -> None:
+        say(text)
+        status["message"] = str(text)[:200]
+        status["done_min"] = min(minutes, status["done_min"] + unit_minutes(text))
+        _save_status(root, status, edits_dir)
+
+    def end(state: str, message: str) -> dict:
+        status.update(state=state, phase="", message=message, done_min=minutes)
+        _save_status(root, status, edits_dir)
+        say(message)
+        return status
+    _save_status(root, status, edits_dir)
+    try:
+        if not phase:
+            return end("stopped", f"'{what}' is not something a step can do")
+        if what == "test":
+            if load_plan(run, edits_dir):
+                return end("stopped", "this step has its tries already")
+            (test or _test_step)(run, line)
+            return end("done", "the tries are done: choose the rec to follow")
+        wait = pending(run, edits_dir)
+        if what == "accept":
+            if wait is None:
+                return end("stopped", "no picture is waiting")
+            (ask or (lambda r, s: stage_run(r, say=s)))(run, line)
+            now = next((x for x in load_plan(run, edits_dir)
+                        if x.get("n") == wait.get("n")), {})
+            if now.get("status") != "done":
+                return end("stopped", "the model was not asked: "
+                           + str(now.get("why_failed") or "the run did not finish"))
+            return end("done", "the next step is made")
+        if what == "redo":
+            if wait is None:
+                return end("stopped", "no picture is waiting")
+            target, rank, seed = wait.get("target"), wait.get("step_rank"), _seed(wait) + 1
+        else:
+            info = uiv.base_info(RUNS_DIR / run)
+            target, seed = traj4.acts_on(info, rank), EDIT_SEED
+        why = (edit or _edit_step)(run, str(target or ""), rank, line, seed)
+        if why:
+            return end("stopped", why)
+        return end("done", "the picture is made: look at it, then ask the model")
+    except Exception as exc:
+        return end("failed", f"{type(exc).__name__}: {exc}")
 
 
 def trajectory(root: str, by: str = "trust", depth: int = 1,
@@ -653,7 +784,7 @@ def trajectory(root: str, by: str = "trust", depth: int = 1,
                 test(cur, line)
                 status["done_min"] = at + TEST_MIN  # whatever it took, this part is over
                 s = traj4.step_data(runs_dir / cur, runs_dir)
-            nxt = traj4.choose(s, by)
+            nxt = traj4.choose(s, by, rank=picked(cur, edits_dir))
             if nxt.get("rank") is None:
                 return end("done", f"step {status['step']}: {nxt.get('why')}")
             one = traj4.step_try(s, nxt["rank"])
@@ -682,13 +813,22 @@ def trajectory(root: str, by: str = "trust", depth: int = 1,
 
 def main(argv: list[str]) -> int:
     args = [a for a in argv if not a.startswith("--")]
-    if not args or not ({"--edit", "--run", "--picks", "--trajectory"} & set(argv)):
+    if not args or not ({"--edit", "--run", "--picks", "--trajectory", "--do"} & set(argv)):
         print(__doc__)
         return 2
     run = args[0]
+
+    def opt(name: str, default: str) -> str:
+        return argv[argv.index(name) + 1] if name in argv[:-1] else default
+    if "--do" in argv:
+        def num(name: str) -> Any:
+            try:
+                return int(opt(name, ""))
+            except ValueError:
+                return None
+        got = act(run, opt("--on", run), opt("--do", ""), num("--rank"), num("--step"))
+        return 0 if got.get("state") == "done" else 1
     if "--trajectory" in argv:
-        def opt(name: str, default: str) -> str:
-            return argv[argv.index(name) + 1] if name in argv[:-1] else default
         try:
             depth = max(0, min(5, int(opt("--depth", "1"))))
         except ValueError:

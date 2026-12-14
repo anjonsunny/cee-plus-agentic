@@ -175,7 +175,7 @@ def part_a(step: dict) -> Any:
 
 
 # ── B ───────────────────────────────────────────────────────────────────
-def take_table(step: dict, next_rank: Any) -> Any:
+def take_table(step: dict, next_rank: Any, rec_id: Any = None) -> Any:
     rows = [html.Tr([html.Th(x, style=TH) for x in
                      ("Recommendation", "Instruction", "Grounded", "Spurious", "Trust",
                       "Moved by")])]
@@ -217,7 +217,11 @@ def take_table(step: dict, next_rank: Any) -> Any:
             html.Td(movers or html.Span("\u2013", style={"color": GREY}),
                     style={**TD, "overflowWrap": "anywhere", "lineHeight": "1.5"}),
         ], className="tj-take-row", **{"data-next": "yes" if chosen else "no"},
-            style={"background": "#eff6ff"} if chosen else {}))
+            **({"id": rec_id(step["run"], r.get("rank")), "n_clicks": 0,
+                "title": "click to follow this rec (click again to give the choice back)"}
+               if rec_id else {}),
+            style={**({"background": "#eff6ff"} if chosen else {}),
+                   **({"cursor": "pointer"} if rec_id else {})}))
     return html.Table([html.Colgroup([html.Col(style={"width": w}) for w in
                                       ("27%", "17%", "10%", "10%", "13%", "23%")]),
                        html.Tbody(rows)], className="tj-take",
@@ -266,12 +270,97 @@ def next_line(step: dict, last: bool) -> Any:
     ], className="tj-next", style={"marginTop": "14px"})
 
 
-def part_b(step: dict, last: bool = True) -> Any:
+BTN = {"padding": "7px 14px", "borderRadius": "6px", "cursor": "pointer", "fontSize": "13px",
+       "border": "1px solid #cbd5e1", "background": "#fff"}
+BTN_GO = {**BTN, "background": BLUE, "color": "#fff", "border": "none", "fontWeight": "700"}
+
+
+def next_panel(step: dict, ctl: dict) -> Any:
+    """STEP BY STEP: the one thing to do next at the newest step, as a
+    button. `ctl`: {"act_id": f(do, run, rank, step), "pending": the waiting
+    picture or None, "busy": a program is working}."""
+    act_id, wait, n = ctl["act_id"], ctl.get("pending"), step["n"]
+    nxt = step.get("next") or {}
+    box = {"marginTop": "16px", "padding": "12px 14px", "borderRadius": "8px",
+           "background": "#f1f5f9"}
+    head = html.Div("WHAT NEXT", style={"fontSize": "11px", "fontWeight": "700",
+                                        "letterSpacing": ".06em", "color": GREY,
+                                        "marginBottom": "6px"})
+    if ctl.get("busy"):
+        return html.Div([head, html.Div("Working. See the line and the bar at the top.",
+                                        style={"color": BLUE})],
+                        className="tj-what-next", style=box)
+
+    def button(label: str, do: str, rank: Any = None, go: bool = False) -> Any:
+        return html.Button(label, id=act_id(do, step["run"], rank, n), n_clicks=0,
+                           className="tj-act", **{"data-do": do}, style=BTN_GO if go else BTN)
+    if wait:
+        before = uiv.small_image(step.get("image"), 480) if step.get("image") else None
+        after = uiv.small_image(wait.get("image"), 480) if wait.get("image") else None
+
+        def pic(src: Any, label: str) -> Any:
+            return html.Div([html.Img(src=src, style={"width": "100%", "borderRadius": "6px",
+                                                      "display": "block"}) if src else None,
+                             html.Div(label, style=SMALL)], style={"flex": "1", "minWidth": "0"})
+        return html.Div([
+            head,
+            html.Div([html.B(f"Rec #{wait.get('step_rank')} done: "),
+                      f"{wait.get('target')} removed. Does the picture show that, and only that?"]),
+            html.Div(wait.get("edit_line"), style={**SMALL, "margin": "2px 0 8px"}),
+            html.Div([pic(before, f"step {n}"), pic(after, f"step {n + 1}, if you say yes")],
+                     style={"display": "flex", "gap": "12px"}),
+            html.Div([button("Looks right · ask the model (about 6 min)", "accept", go=True),
+                      button("Redo the edit (about 3 min)", "redo"),
+                      button("Drop it", "drop")],
+                     style={"display": "flex", "gap": "8px", "marginTop": "10px"}),
+        ], className="tj-what-next tj-review", style=box)
+    kids: list = [head]
+    tested = bool(step.get("take"))
+    if not tested:
+        kids.append(html.Div([button(f"Test step {n}'s recs (about 25 min)", "test", go=True),
+                              html.Span("  three things are removed, one at a time, and the model "
+                                        "is asked each time", style=SMALL)]))
+    if nxt.get("rank") is None:
+        kids.append(html.Div(("To move on without testing, click a rec above to follow it."
+                              if not tested else str(nxt.get("why") or "")),
+                             style={**SMALL, "marginTop": "8px"}))
+    else:
+        how = ("you chose it" if nxt.get("by_hand") else str(nxt.get("why") or ""))
+        kids.append(html.Div(["Follow ", html.B(f"#{nxt['rank']} {_short(nxt.get('action'), 70)}"),
+                              "  ", rec_tag(nxt.get("word"), nxt.get("trust"))],
+                             style={"marginTop": "8px" if not tested else "0"}))
+        kids.append(html.Div(how + " · click another rec above to follow that one",
+                             style={**SMALL, "marginBottom": "8px"}))
+        if not nxt.get("on"):
+            kids.append(html.Div("Its action names nothing that can be removed from the picture, "
+                                 "so it cannot be shown as done. Choose another rec.",
+                                 className="tj-cannot", style={"color": RED, "fontSize": "13px"}))
+        else:
+            kids.append(button(f"Follow it · remove {nxt['on']} and show me the picture "
+                               "(about 3 min)", "edit", nxt["rank"], go=tested))
+    return html.Div(kids, className="tj-what-next", style=box)
+
+
+def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
     head = [html.Div("B · Groundedness of the current recs",
                      style={"fontSize": "15px", "fontWeight": "600"})]
+    rec_id = (ctl or {}).get("rec_id")
+    panel = next_panel(step, ctl) if ctl and last else None
     if not step.get("take"):
-        recs = [html.Div(f"#{r['rank']} {_short(r['action'], 90)}", style={"padding": "2px 0"})
+        chosen = (step.get("next") or {}).get("rank")
+        recs = [html.Div([f"#{r['rank']} {_short(r['action'], 90)}",
+                          html.Span(" next", style={"color": BLUE, "fontSize": "12px",
+                                                    "fontWeight": "700"})
+                          if r["rank"] == chosen else None],
+                         className="tj-plain-rec",
+                         **({"id": rec_id(step["run"], r["rank"]), "n_clicks": 0} if rec_id else {}),
+                         style={"padding": "3px 0", **({"cursor": "pointer"} if rec_id else {})})
                 for r in step.get("recs") or []]
+        if panel is not None:
+            return html.Div(head + [
+                html.Div(f"step {step['n']} · not tested yet", className="tj-untested",
+                         style={**SMALL, "marginBottom": "10px"}),
+                *recs, panel], className="tj-part tj-part-b", style=BOX)
         return html.Div(head + [
             html.Div(f"step {step['n']} · not tested yet: no tries were made on this step's "
                      "picture", className="tj-untested", style={**SMALL, "marginBottom": "10px"}),
@@ -287,8 +376,8 @@ def part_b(step: dict, last: bool = True) -> Any:
     return html.Div(head + [
         html.Div(f"step {step['n']} · {step.get('n_tries')} tries · tested: {tested}",
                  style={**SMALL, "marginBottom": "12px"}),
-        take_table(step, (step.get("next") or {}).get("rank")),
-        next_line(step, last),
+        take_table(step, (step.get("next") or {}).get("rank"), rec_id),
+        panel if panel is not None else next_line(step, last),
         html.Div("Feature summary", style={**SMALL, "margin": "18px 0 4px"}),
         feature_table(step),
     ], className="tj-part tj-part-b", style=BOX)
@@ -296,7 +385,7 @@ def part_b(step: dict, last: bool = True) -> Any:
 
 # ── the page ────────────────────────────────────────────────────────────
 def page(run: Any, runs_dir: Any, by: str = traj4.BY_TRUST, selected: Any = None,
-         open_id: Any = None) -> list:
+         open_id: Any = None, step_ctl: Any = None, picked: Any = None) -> list:
     """The whole page for one run. A run that is an edited run opens the
     path of the original it came from. Plain words when there is nothing
     to show. Never raises."""
@@ -307,7 +396,7 @@ def page(run: Any, runs_dir: Any, by: str = traj4.BY_TRUST, selected: Any = None
                          "TRAJECTORY link.", className="tj-empty", style={"color": GREY})]
     try:
         root = traj4.root_of(runs_dir / name, runs_dir)
-        steps = traj4.path(root, runs_dir, by)
+        steps = traj4.path(root, runs_dir, by, picked=picked)
     except Exception as exc:
         return [html.Div(f"This run's path could not be read: {exc}", className="tj-empty",
                          style={"color": RED})]
@@ -327,5 +416,6 @@ def page(run: Any, runs_dir: Any, by: str = traj4.BY_TRUST, selected: Any = None
                  style={"display": "flex", "gap": "12px", "alignItems": "center",
                         "marginTop": "10px"}),
         part_a(step),
-        part_b(step, last=sel == len(steps) - 1),
+        part_b(step, last=sel == len(steps) - 1,
+               ctl=step_ctl(steps[-1]) if callable(step_ctl) else None),
     ]

@@ -158,10 +158,14 @@ def _trust(row: Any) -> Any:
     return _num(_dict(_dict(row).get("bars")).get("trust"))
 
 
-def choose(step: Any, by: str = BY_TRUST) -> dict:
+BY_HAND = "chosen by hand"
+
+
+def choose(step: Any, by: str = BY_TRUST, rank: Any = None) -> dict:
     """The recommendation to follow next:
       {"rank", "action", "word", "trust", "weak", "passed": [..], "why"}
-    `rank` None when there is none to follow; `why` says so in plain words."""
+    `rank` None when there is none to follow; `why` says so in plain words.
+    A `rank` a person chose (one of this step's own) wins over the rule."""
     from agentic import grounding4
     step = _dict(step)
     recs = [r for r in _list(step.get("recs")) if isinstance(r, dict)]
@@ -174,6 +178,10 @@ def choose(step: Any, by: str = BY_TRUST) -> dict:
         row = take.get(r["rank"])
         return {"rank": r["rank"], "action": r["action"], "word": _word(row),
                 "trust": _trust(row), "weak": weak, "passed": list(passed), "why": why}
+    hand = next((r for r in recs if isinstance(rank, int) and not isinstance(rank, bool)
+                 and r.get("rank") == rank), None)
+    if hand is not None:
+        return one(hand, BY_HAND)
     if by == BY_RANK:
         return one(recs[0], "the model's own top recommendation")
     if not take:
@@ -272,7 +280,8 @@ def root_of(run_dir: Any, runs_dir: Any) -> Path:
     return d
 
 
-def path(base_dir: Any, runs_dir: Any, by: str = BY_TRUST, depth: int = MAX_DEPTH) -> list[dict]:
+def path(base_dir: Any, runs_dir: Any, by: str = BY_TRUST, depth: int = MAX_DEPTH,
+         picked: Any = None) -> list[dict]:
     """The steps of the path from `base_dir`, each
       {**step_data, "n": k, "came": None | {rank, action, word, trust, weak,
        after: after_following(..)}, "next": choose(..) + {"try": index or None}}
@@ -287,9 +296,18 @@ def path(base_dir: Any, runs_dir: Any, by: str = BY_TRUST, depth: int = MAX_DEPT
         seen.add(cur.name)
         s = step_data(cur, runs_dir)
         s["n"], s["came"] = len(steps), came
-        nxt = choose(s, by) if s["ok"] else {"rank": None, "why": s["why"], "passed": []}
+        hand = None
+        if callable(picked):
+            try:
+                hand = picked(cur.name)
+            except Exception:
+                hand = None
+        nxt = choose(s, by, rank=hand) if s["ok"] else {"rank": None, "why": s["why"],
+                                                        "passed": []}
         one = step_try(s, nxt.get("rank"))
         nxt["try"] = one.get("index") if one else None
+        nxt["on"] = acts_on(s["_info"], nxt.get("rank")) if nxt.get("rank") is not None else ""
+        nxt["by_hand"] = nxt.get("why") == BY_HAND
         s["next"] = nxt
         steps.append(s)
         if not one:

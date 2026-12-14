@@ -326,7 +326,7 @@ def _world(monkeypatch, tested, follow, tries):
         return {"ok": name != "ui_bad", "why": "unreadable", "run": name,
                 "n_tries": 3 if name in tested else 0, "_info": {"run": name}}
     monkeypatch.setattr(traj4, "step_data", step_data)
-    monkeypatch.setattr(traj4, "choose", lambda s, by: (
+    monkeypatch.setattr(traj4, "choose", lambda s, by, rank=None: (
         {"rank": follow.get(s["run"]), "why": "nothing to follow"}))
     monkeypatch.setattr(traj4, "step_try", lambda s, rank: (
         {"after_run": tries[(s["run"], rank)]} if (s["run"], rank) in tries else None))
@@ -498,3 +498,172 @@ def test_the_bar_shows_only_while_the_path_is_being_made():
     words, _c = ui.traj_status_line({"state": "running", "pid": os.getpid(), "step": 0,
                                      "total_min": 60, "done_min": 15}, 1)
     assert "about 45 min left" in words
+
+
+# ── step by step ────────────────────────────────────────────────────────
+def test_a_rec_chosen_by_hand_wins_over_the_rule():
+    step = _step([(C, 0.4), (A, 0.76), (N, 0.05)])
+    got = traj4.choose(step, rank=3)
+    assert (got["rank"], got["word"], got["why"]) == (3, N, traj4.BY_HAND)
+    assert traj4.choose(step, traj4.BY_RANK, rank=2)["rank"] == 2
+    # a rank that is not one of this step's recs: the rule chooses
+    for bad in (9, "2", None, True):
+        assert traj4.choose(step, rank=bad)["rank"] == 2
+    # an untested step can be followed by hand
+    assert traj4.choose(_step([(None, None), (None, None)]), rank=2)["rank"] == 2
+
+
+def test_the_choice_is_kept_and_given_back(tmp_path):
+    from agentic import auto4
+    assert auto4.picked("ui_a", tmp_path) is None
+    auto4.set_picked("ui_a", 3, tmp_path)
+    assert auto4.picked("ui_a", tmp_path) == 3
+    auto4.set_picked("ui_a", 2, tmp_path)
+    assert auto4.picked("ui_a", tmp_path) == 2
+    auto4.set_picked("ui_a", 2, tmp_path)                 # the same again: back to the rule
+    assert auto4.picked("ui_a", tmp_path) is None
+    auto4.set_picked("ui_a", None, tmp_path)              # nothing to clear: no error
+    (tmp_path / "ui_a" / auto4.FOLLOW_FILE).write_text("{torn")
+    assert auto4.picked("ui_a", tmp_path) is None
+    (tmp_path / "ui_a" / auto4.FOLLOW_FILE).write_text('{"rank": "2"}')
+    assert auto4.picked("ui_a", tmp_path) is None
+
+
+def test_a_waiting_picture_is_found_and_dropped(tmp_path):
+    from agentic import auto4
+    auto4.save_plan("ui_a", [{"n": 1, "target": "smoke_1", "status": "done"},
+                             {"n": 2, "target": "x", "status": "ready"},     # a test, not a step
+                             {"n": 3, "target": "fire_1", "status": "ready", "step_rank": 2},
+                             {"n": 4, "target": "car_1", "status": "done", "step_rank": 1}],
+                    tmp_path)
+    assert auto4.pending("ui_a", tmp_path)["n"] == 3
+    auto4.drop_pending("ui_a", tmp_path)
+    assert auto4.pending("ui_a", tmp_path) is None
+    assert [x["n"] for x in auto4.load_plan("ui_a", tmp_path)] == [1, 2, 4]
+    assert auto4.pending("ui_none", tmp_path) is None
+    auto4.drop_pending("ui_none", tmp_path)
+
+
+def test_each_part_of_a_step_runs_alone_and_says_how_it_ended(tmp_path):
+    from agentic import auto4
+    quiet = dict(say=lambda _t: None, edits_dir=tmp_path)
+    calls = []
+    got = auto4.act("ui_r", "ui_a", "test", test=lambda run, say: calls.append(run), **quiet)
+    assert calls == ["ui_a"] and got["state"] == "done" and "choose the rec" in got["message"]
+    assert auto4.load_status("ui_r", tmp_path)["do"] == "test"
+    # a step that has its tries is not tested twice
+    auto4.save_plan("ui_a", [{"n": 1, "status": "done"}], tmp_path)
+    got = auto4.act("ui_r", "ui_a", "test", test=lambda run, say: calls.append("again"), **quiet)
+    assert got["state"] == "stopped" and "again" not in calls
+
+    def edit(run, target, rank, say, seed):
+        calls.append((run, target, rank, seed))
+        auto4.save_plan(run, auto4.load_plan(run, tmp_path) + [
+            {"n": 2, "target": "fire_1", "status": "ready", "step_rank": rank, "seed": seed}],
+            tmp_path)
+        return ""
+    got = auto4.act("ui_r", "ui_a", "edit", rank=2, edit=edit, **quiet)
+    assert got["state"] == "done" and "look at it" in got["message"]
+    assert calls[-1] == ("ui_a", "", 2, auto4.EDIT_SEED)        # no such run: no target found
+    # redo: the same rec and thing, another draw
+    got = auto4.act("ui_r", "ui_a", "redo", edit=edit, **quiet)
+    assert calls[-1] == ("ui_a", "fire_1", 2, auto4.EDIT_SEED + 1) and got["state"] == "done"
+
+    def ask(run, say):
+        items = auto4.load_plan(run, tmp_path)
+        items[1]["status"] = "done"                               # n == 2, the first waiting
+        auto4.save_plan(run, [x for i, x in enumerate(items) if i < 2], tmp_path)
+    got = auto4.act("ui_r", "ui_a", "accept", ask=ask, **quiet)
+    assert got["state"] == "done" and got["message"] == "the next step is made"
+    # nothing waits now: accept and redo say so; an edit that fails says why
+    assert auto4.act("ui_r", "ui_a", "accept", ask=ask, **quiet)["state"] == "stopped"
+    assert auto4.act("ui_r", "ui_a", "redo", edit=edit, **quiet)["message"] == "no picture is waiting"
+    got = auto4.act("ui_r", "ui_a", "edit", rank=1, edit=lambda *a: "the edit failed: x", **quiet)
+    assert (got["state"], got["message"]) == ("stopped", "the edit failed: x")
+    assert auto4.act("ui_r", "ui_a", "dance", **quiet)["state"] == "stopped"
+
+    def boom(*a):
+        raise RuntimeError("no memory")
+    assert auto4.act("ui_r", "ui_b", "test", test=boom, **quiet)["state"] == "failed"
+
+
+def test_another_draw_of_the_edit_uses_another_seed():
+    from agentic import auto4
+    cmd = auto4.edit_command("a.png", "Remove x.", "b.png", (512, 512), 7)
+    assert cmd[cmd.index("--seed") + 1] == "7"
+    cmd = auto4.edit_command("a.png", "Remove x.", "b.png", (512, 512))
+    assert cmd[cmd.index("--seed") + 1] == str(auto4.EDIT_SEED)
+    assert auto4.auto_note({"seed": 4})["seed"] == 4
+    assert auto4.auto_note({"seed": "4"})["seed"] == auto4.EDIT_SEED
+
+
+def _ctl(pending=None, busy=False):
+    return {"busy": busy, "pending": pending,
+            "act_id": lambda do, run, rank, n: {"type": "traj-act", "do": do, "run": run,
+                                                "rank": rank or 0, "step": n},
+            "rec_id": lambda run, rank: {"type": "traj-rec", "run": run, "rank": rank}}
+
+
+def _acts(node):
+    return [(b.__dict__.get("data-do"), b.id.get("rank")) for b in _all(node, "tj-act")]
+
+
+def test_what_next_on_a_tested_step_is_follow_the_chosen_rec():
+    step = _path()[1]
+    step["next"].update(on="spill_1", by_hand=False)
+    box = ui_traj.part_b(step, ctl=_ctl())
+    assert _acts(box) == [("edit", 1)]
+    text = _text(box)
+    assert "WHAT NEXT" in text and "remove spill_1 and show me the picture" in text
+    assert "Next to follow:" not in text                         # the panel stands in for it
+    # the recs of the table can be clicked to choose another
+    assert [r.id for r in _all(box, "tj-take-row")] == [
+        {"type": "traj-rec", "run": "ui_s1", "rank": 1}, {"type": "traj-rec", "run": "ui_s1", "rank": 2}]
+    # a rec that names nothing removable: no button, the reason
+    step["next"].update(on="")
+    box = ui_traj.part_b(step, ctl=_ctl())
+    assert _acts(box) == [] and len(_all(box, "tj-cannot")) == 1
+
+
+def test_what_next_on_an_untested_step_is_test_it():
+    step = _step([(None, None), (None, None)], n=1)
+    step["next"] = {**traj4.choose(step), "try": None, "on": "", "by_hand": False}
+    box = ui_traj.part_b(step, ctl=_ctl())
+    assert _acts(box) == [("test", 0)]
+    assert "click a rec above to follow it" in _text(box)
+    assert len(_all(box, "tj-plain-rec")) == 2 and _all(box, "tj-plain-rec")[0].id["rank"] == 1
+    # chosen by hand: it can be followed without the tries
+    step["next"] = {**traj4.choose(step, rank=2), "try": None, "on": "fire_1", "by_hand": True}
+    box = ui_traj.part_b(step, ctl=_ctl())
+    assert _acts(box) == [("test", 0), ("edit", 2)] and "you chose it" in _text(box)
+
+
+def test_a_waiting_picture_asks_for_a_yes_before_the_model_is_asked():
+    step = _path()[1]
+    wait = {"n": 4, "target": "spill_1", "step_rank": 1, "status": "ready",
+            "edit_line": "Remove the spill. Keep everything else the same.", "image": ""}
+    box = ui_traj.part_b(step, ctl=_ctl(pending=wait))
+    assert _acts(box) == [("accept", 0), ("redo", 0), ("drop", 0)]
+    text = " ".join(_text(box).split())
+    assert "Rec #1 done: spill_1 removed" in text and "Remove the spill." in text
+    assert "step 2, if you say yes" in text
+
+
+def test_while_a_program_works_the_panel_offers_nothing():
+    box = ui_traj.part_b(_path()[1], ctl=_ctl(busy=True))
+    assert _acts(box) == [] and "Working" in _text(box)
+    # an earlier step, or automatic mode, has no panel
+    assert _all(ui_traj.part_b(_path()[1], last=False, ctl=_ctl()), "tj-what-next") == []
+    assert _all(ui_traj.part_b(_path()[1]), "tj-what-next") == []
+
+
+def test_the_page_has_the_mode_switch_and_automatic_keeps_its_run_button():
+    from agentic import ui
+    assert ui.traj_mode_show("auto")["display"] == "flex"
+    assert ui.traj_mode_show("step") == {"display": "none"}
+    assert ui.traj_mode_show(None) == {"display": "none"}
+    assert ui.traj_status_line({}, None)[0] == "nothing is running"
+    words, _c = ui.traj_status_line({"state": "running", "pid": __import__("os").getpid(),
+                                     "step": 1, "phase": "editing", "total_min": 2.5,
+                                     "done_min": 0}, 1)
+    assert "making the picture" in words
