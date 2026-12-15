@@ -908,3 +908,22 @@ def test_the_recs_name_between_two_pictures_stays_on_one_line():
     arrows = _all(row, "tj-arrow")
     assert arrows and all(a.children[0].style["whiteSpace"] == "nowrap"
                           and a.children[0].title for a in arrows)
+
+
+def test_the_page_body_is_not_inside_a_loading_wrapper():
+    """The progress question runs every 4 seconds; a loading wrapper round
+    the body hid the whole page each time."""
+    from dash import dcc
+    from agentic import ui
+
+    def walk(node, inside=False):
+        if getattr(node, "id", None) == "traj-body":
+            return [inside]
+        kids = getattr(node, "children", None)
+        kids = kids if isinstance(kids, (list, tuple)) else [kids]
+        out = []
+        for k in kids:
+            if k is not None and not isinstance(k, (str, int, float)):
+                out += walk(k, inside or isinstance(node, dcc.Loading))
+        return out
+    assert walk(ui.app.layout) == [False]

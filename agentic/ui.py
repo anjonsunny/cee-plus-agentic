@@ -6923,7 +6923,9 @@ _TRAJ_PAGE = html.Div([
     html.Div(html.Div(id="traj-bar", style={"height": "100%", "width": "0%",
                                             "background": "#2563eb"}),
              id="traj-bar-wrap", style={"display": "none"}),
-    dcc.Loading(html.Div(id="traj-body"), type="dot"),
+    # no dcc.Loading here: the 4-second progress question made it hide the
+    # whole page each time (Sunny, 2026-12-15: "the whole page glitches")
+    html.Div(id="traj-body"),
     dcc.Store(id="traj-sel"), dcc.Store(id="traj-ver"), dcc.Store(id="traj-started"),
     dcc.Interval(id="traj-tick", interval=4000),
 ], id="traj-wrap", style={"maxWidth": "1100px", "margin": "0 auto", "padding": "18px 22px",
