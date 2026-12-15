@@ -1456,3 +1456,66 @@ def test_the_current_recs_carry_the_tag_tested_or_not():
     assert len(_all(box, "tj-from")) == len([r for r in step["recs"]
                                              if traj4.came_from(step, r["rank"])])
     assert _all(ui_traj.part_b(path[0], ctl=_ctl()), "tj-from") == []
+
+
+# ── the followed rec's label is saved, and loaded ───────────────────────
+def test_the_label_of_a_followed_rec_is_saved_with_the_record(tmp_path):
+    from agentic import auto4
+    auto4.mark_followed("ui_a", 2, "trust", tmp_path, label={"word": "ACT", "trust": 0.59})
+    assert auto4.follow_of("ui_a", tmp_path) == {"rank": 2, "how": "trust", "followed": True,
+                                                 "word": "ACT", "trust": 0.59}
+    # a choice that is not a step yet keeps no label
+    auto4.set_follow("ui_b", 1, "hand", False, tmp_path, label={"word": "ACT", "trust": 1.0})
+    assert auto4.follow_of("ui_b", tmp_path) == {"rank": 1, "how": "hand", "followed": False}
+    # a label that cannot be read is not saved; the record itself is
+    for bad in (None, 7, "ACT", {}, {"word": ""}, {"word": 3, "trust": 0.5}, {"trust": 0.5}):
+        auto4.set_follow("ui_c", 1, "rank", True, tmp_path, label=bad)
+        assert auto4.follow_of("ui_c", tmp_path) == {"rank": 1, "how": "rank", "followed": True}
+    auto4.set_follow("ui_c", 1, "rank", True, tmp_path, label={"word": "ACT", "trust": "high"})
+    assert auto4.follow_of("ui_c", tmp_path)["trust"] is None
+    # a torn label in the file: the record still reads, without it
+    (tmp_path / "ui_c" / auto4.FOLLOW_FILE).write_text(
+        '{"rank": 1, "followed": true, "word": ["ACT"], "trust": true}')
+    assert "word" not in auto4.follow_of("ui_c", tmp_path)
+
+
+def test_with_no_label_given_the_recs_own_reading_is_saved(tmp_path, monkeypatch):
+    from agentic import auto4
+    take = [{"rank": 1, "instruction": {"word": "CONFIRM FIRST"}, "bars": {"trust": 0.3}},
+            {"rank": 2, "instruction": {"word": "ACT"}, "bars": {"trust": 0.76}}]
+    monkeypatch.setattr(traj4, "step_data", lambda d, r: {"take": take})
+    assert auto4.label_of("ui_a", 2, tmp_path) == {"word": "ACT", "trust": 0.76}
+    assert auto4.label_of("ui_a", 9, tmp_path) is None
+    auto4.mark_followed("ui_a", 2, "trust", tmp_path, runs_dir=tmp_path)
+    assert auto4.follow_of("ui_a", tmp_path)["word"] == "ACT"
+    # an old record gets its label once; a second call changes nothing
+    auto4.set_follow("ui_old", 1, "trust", True, tmp_path)
+    assert auto4.stamp_label("ui_old", tmp_path, tmp_path) is True
+    assert auto4.follow_of("ui_old", tmp_path)["word"] == "CONFIRM FIRST"
+    assert auto4.stamp_label("ui_old", tmp_path, tmp_path) is False
+    assert auto4.stamp_label("ui_none", tmp_path, tmp_path) is False
+    # a step that cannot be read: nothing is invented
+    monkeypatch.setattr(traj4, "step_data", lambda d, r: 1 / 0)
+    assert auto4.label_of("ui_a", 2, tmp_path) is None
+
+
+def test_the_timeline_loads_the_saved_label_and_does_not_work_it_out_again(tmp_path, monkeypatch):
+    record: dict = {"ui_0": {"rank": 2, "how": "trust", "followed": True}}
+    picked = _two_runs(monkeypatch, record)
+    came = traj4.path(tmp_path / "ui_0", tmp_path, picked=picked)[1]["came"]
+    assert (came["word"], came["trust"]) == (A, 0.76) and "saved" not in came   # an old record
+    # saved, and today's reading is another one (as on a draw with a part missing)
+    record["ui_0"] = {**record["ui_0"], "word": "ACT", "trust": 0.59}
+    steps = traj4.path(tmp_path / "ui_0", tmp_path, picked=picked)
+    came = steps[1]["came"]
+    assert (came["word"], came["trust"], came["saved"]) == ("ACT", 0.59, True)
+    assert came["now"] == {"word": A, "trust": 0.76}
+    row = ui_traj.steps_row(steps, 1)
+    assert "ACT · 0.59" in _text(_all(row, "tj-arrow")[0])
+    assert "now" in _text(_all(row, "tj-now-note")[0])
+    # saved and the same as today: no note
+    record["ui_0"] = {**record["ui_0"], "word": A, "trust": 0.76}
+    steps = traj4.path(tmp_path / "ui_0", tmp_path, picked=picked)
+    assert "now" not in steps[1]["came"] and _all(ui_traj.steps_row(steps, 1), "tj-now-note") == []
+    for bad in (None, 7, "x", {}, {"now": "x"}):
+        assert ui_traj.now_note(bad) is None

@@ -445,10 +445,23 @@ def path(base_dir: Any, runs_dir: Any, by: str = BY_TRUST, depth: int = MAX_DEPT
         if not one or (callable(picked) and not nxt["followed"]):
             break
         came = {k: nxt.get(k) for k in ("rank", "action", "word", "trust", "weak", "why")}
+        saved = _dict(rec) if nxt["followed"] else {}
+        if isinstance(saved.get("word"), str) and saved["word"]:
+            # what the rec read WHEN IT WAS FOLLOWED is on record: load it, do
+            # not work it out again (Sunny, 2026-12-15). What it reads now is
+            # kept beside it only when that differs.
+            now = {"word": came.get("word"), "trust": came.get("trust")}
+            came["word"], came["trust"], came["saved"] = saved["word"], saved.get("trust"), True
+            if (now["word"], _r2(now["trust"])) != (came["word"], _r2(came["trust"])):
+                came["now"] = now
         came["after"] = after_following(s, one, nxt.get("rank"))
         came["prev_trust"] = {r.get("rank"): _trust(r) for r in s["take"]}
         cur = Path(str(runs_dir)) / str(one.get("after_run"))
     return steps
+
+
+def _r2(x: Any) -> Any:
+    return round(float(x), 2) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
 
 
 def came_from(step: Any, rank: Any) -> Any:

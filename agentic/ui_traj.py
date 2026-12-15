@@ -93,6 +93,19 @@ ONE_LINE = {"whiteSpace": "nowrap", "overflow": "hidden", "textOverflow": "ellip
             "marginBottom": "4px"}
 
 
+def now_note(came: Any) -> Any:
+    """Under a followed rec's saved pill, only when the rec reads
+    differently today (tries were added since): 'now ACT \u00b7 0.61'."""
+    now = came.get("now") if isinstance(came, dict) else None
+    if not isinstance(now, dict):
+        return None
+    t = now.get("trust")
+    return html.Div("now " + (str(now.get("word") or "") or "NOT TESTED")
+                    + (f" \u00b7 {_f(t)}" if isinstance(t, (int, float)) else ""),
+                    className="tj-now-note", title="the pill is what it read when it was followed",
+                    style={"fontSize": "11px", "color": GREY})
+
+
 def steps_row(steps: list[dict], selected: int) -> Any:
     kids: list = []
     for s in steps:
@@ -101,7 +114,8 @@ def steps_row(steps: list[dict], selected: int) -> Any:
             kids.append(html.Div([html.Div(str(came.get("action") or ""), style=ONE_LINE,
                                            title=str(came.get("action") or "")),
                                   rec_tag(came.get("word"), came.get("trust")),
-                                  html.Div("followed →", style=SMALL)],
+                                  html.Div("followed →", style=SMALL),
+                                  now_note(came)],
                                  className="tj-arrow",
                                  style={"width": "150px", "textAlign": "center", "fontSize": "12px",
                                         "alignSelf": "center"}))

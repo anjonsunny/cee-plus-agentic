@@ -967,6 +967,8 @@ def drop_pending(run: Any, edits_dir: Path | None = None) -> None:
 def follow_of(run: Any, edits_dir: Path | None = None) -> dict | None:
     """What is on record for the rec to follow at this step:
       {"rank", "how": "hand" | "trust" | "rank", "followed": bool}
+    and, on a followed record that has them, "word" and "trust": what the
+    rec read WHEN IT WAS FOLLOWED (see `set_follow`).
     `followed` False: a rec chosen, the step not taken yet. None: nothing
     on record, the rule proposes."""
     try:
@@ -977,7 +979,12 @@ def follow_of(run: Any, edits_dir: Path | None = None) -> dict | None:
     if not isinstance(rank, int) or isinstance(rank, bool):
         return None
     how = d.get("how") if d.get("how") in ("hand", "trust", "rank") else "hand"
-    return {"rank": rank, "how": how, "followed": d.get("followed") is True}
+    out = {"rank": rank, "how": how, "followed": d.get("followed") is True}
+    if out["followed"] and isinstance(d.get("word"), str) and d["word"].strip():
+        t = d.get("trust")
+        out["word"] = d["word"].strip()
+        out["trust"] = float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else None
+    return out
 
 
 def picked(run: Any, edits_dir: Path | None = None) -> Any:
@@ -987,17 +994,43 @@ def picked(run: Any, edits_dir: Path | None = None) -> Any:
 
 
 def set_follow(run: Any, rank: Any, how: str = "hand", followed: bool = False,
-               edits_dir: Path | None = None) -> None:
+               edits_dir: Path | None = None, label: Any = None) -> None:
     """Write the record. THE PATH MOVES ONLY ON A RECORD WITH followed=True
-    (Sunny, 2026-12-14: a test must never make a step, or swap one)."""
+    (Sunny, 2026-12-14: a test must never make a step, or swap one).
+    `label` ({"word", "trust"}): what the rec read at that moment, kept on
+    a FOLLOWED record so the timeline loads it and never works it out
+    again (Sunny, 2026-12-15: "why not save it and load it")."""
     d = plan_dir(str(run), edits_dir)
     if rank is None:
         (d / FOLLOW_FILE).unlink(missing_ok=True)
         return
     d.mkdir(parents=True, exist_ok=True)
-    (d / FOLLOW_FILE).write_text(json.dumps(
-        {"rank": rank, "how": how if how in ("hand", "trust", "rank") else "hand",
-         "followed": bool(followed), "at": time.time()}))
+    rec = {"rank": rank, "how": how if how in ("hand", "trust", "rank") else "hand",
+           "followed": bool(followed), "at": time.time()}
+    label = _dict(label)
+    if followed and isinstance(label.get("word"), str) and label["word"].strip():
+        t = label.get("trust")
+        rec["word"] = label["word"].strip()
+        rec["trust"] = t if isinstance(t, (int, float)) and not isinstance(t, bool) else None
+    (d / FOLLOW_FILE).write_text(json.dumps(rec))
+
+
+def label_of(run: Any, rank: Any, runs_dir: Path | None = None) -> dict | None:
+    """What rec `rank` of this step reads now, from its tries:
+    {"word", "trust"}. None when it cannot be read (nothing is invented)."""
+    try:
+        from agentic import traj4
+        runs_dir = Path(runs_dir or RUNS_DIR)
+        s = traj4.step_data(runs_dir / str(run), runs_dir)
+        row = next((r for r in s.get("take") or [] if r.get("rank") == rank), None)
+        word = str(_dict(_dict(row).get("instruction")).get("word") or "")
+        if not word:
+            return None
+        t = _dict(_dict(row).get("bars")).get("trust")
+        return {"word": word,
+                "trust": t if isinstance(t, (int, float)) and not isinstance(t, bool) else None}
+    except Exception:
+        return None
 
 
 def set_picked(run: Any, rank: Any, edits_dir: Path | None = None) -> None:
@@ -1015,11 +1048,33 @@ def set_picked(run: Any, rank: Any, edits_dir: Path | None = None) -> None:
         set_follow(run, rank, "hand", False, edits_dir)
 
 
-def mark_followed(run: Any, rank: Any, by: str = "hand", edits_dir: Path | None = None) -> None:
-    """The step was taken with this rec. A choice a person made keeps 'hand'."""
+def mark_followed(run: Any, rank: Any, by: str = "hand", edits_dir: Path | None = None,
+                  runs_dir: Path | None = None, label: Any = None) -> None:
+    """The step was taken with this rec. A choice a person made keeps 'hand'.
+    What the rec reads at this moment is saved with it."""
     rec = follow_of(run, edits_dir)
     how = "hand" if rec and rec["rank"] == rank and rec["how"] == "hand" else by
-    set_follow(run, rank, how, True, edits_dir)
+    set_follow(run, rank, how, True, edits_dir,
+               label=label if label is not None else label_of(run, rank, runs_dir))
+
+
+def stamp_label(run: Any, edits_dir: Path | None = None, runs_dir: Path | None = None) -> bool:
+    """A followed record made before labels were saved gets its label once
+    (what the rec reads now). Nothing else of the record changes. True when
+    one was written."""
+    try:
+        f = plan_dir(str(run), edits_dir) / FOLLOW_FILE
+        d = _dict(json.loads(f.read_text()))
+    except (OSError, ValueError):
+        return False
+    rec = follow_of(run, edits_dir)
+    if not rec or not rec["followed"] or rec.get("word"):
+        return False
+    label = label_of(run, rec["rank"], runs_dir)
+    if not label:
+        return False
+    f.write_text(json.dumps({**d, **label}))
+    return True
 
 
 ACTS = {"one": ("testing", EDIT_MIN + RUN_MIN), "test": ("testing", TEST_MIN),
