@@ -250,10 +250,11 @@ def test_the_steps_row_shows_only_steps_that_exist_with_the_rec_followed_between
 def test_box_a_says_what_following_the_rec_did():
     box = ui_traj.part_a(_path()[1])
     text = _text(box)
-    assert "A · After following the previous rec" in text
+    assert "A · What was done" in text
     assert "step 0 → step 1" in text and "try #4: fire_1 removed · auto edit" in text
-    assert [x.__dict__.get("data-status") for x in _all(box, "tj-rec-line")] == [
-        traj4.KEPT, traj4.FOLLOWED, traj4.GONE, traj4.NEW]
+    # box A names ONE rec, the one that was done; the rest of the list is in box B
+    assert [x.__dict__.get("data-status") for x in _all(box, "tj-rec-line")] == [traj4.FOLLOWED]
+    assert len(_all(box, "tj-gone")) == 1 and _text(_all(box, "tj-gone")[0]).startswith("gone: ")
     levels = [_text(x) for x in _all(box, "tj-level")]
     assert levels[0].strip().endswith("8") and levels[1].strip().endswith("6")
     assert "ACT · 0.76" in text
@@ -265,7 +266,7 @@ def test_box_b_is_the_take_away_table_with_the_next_rec_and_the_features():
     step = _path()[1]
     box = ui_traj.part_b(step)
     text = _text(box)
-    assert "B · Groundedness of the current recs" in text
+    assert "B · The recs now, and how grounded they are" in text
     rows = _all(box, "tj-take-row")
     assert [r.__dict__.get("data-next") for r in rows] == ["yes", "no"]
     assert "CONFIRM FIRST" in _text(rows[0]) and "▼ 0.55" in _text(rows[0])   # trust fell
@@ -1406,14 +1407,19 @@ def test_box_a_shows_the_counts_and_each_kept_recs_way():
                              "after": traj4.after_following(prev, {"index": 4}, 1)}}
     box = ui_traj.part_a(step)
     assert [_text(x) for x in _all(_all(box, "tj-sum-ways")[0], "tj-pill")] == [
-        "\u2191 1 escalated", "\u2193 1 eased", "\u2192 1 same"]
+        "\u2191 1 escalated", "\u2193 1 eased", "\u2192 1 same", "+ 1 new"]
     # only that: no blocks for the recs, 'now' or at risk
     assert len(_all(box, "tj-level")) == 2 and _all(box, "tj-sum-now") == []
     assert _all(box, "tj-sum-risk") == [] and _all(box, "tj-sum-recs") == []
-    assert [x.__dict__.get("data-way") for x in _all(box, "tj-rec-line")] == [
-        "", "escalated", "eased", "same", ""]
-    ways = [_text(x) for x in _all(box, "tj-rec-way")]
-    assert ways == ["escalated · minutes → now, rank 2 → 1", "eased · later", "same", "new"]
+    assert _all(box, "tj-rec-way") == [] and _all(box, "tj-gone") == []
+    # each rec of the CURRENT list says where it comes from
+    tag = lambda k: " ".join(_text(ui_traj.from_tag(step, k)).split())      # noqa: E731
+    assert tag(1) == "\u2191 escalated minutes \u2192 now \u00b7 was #2 at the step before"
+    assert tag(2) == "\u2193 eased later \u00b7 was #3 at the step before"
+    assert tag(3) == "\u2192 same was #4 at the step before"
+    assert tag(4) == "+ new" and ui_traj.from_tag(step, 4).__dict__.get("data-from") == "new"
+    assert traj4.came_from(step, 1) == {"status": traj4.KEPT, "way": "escalated", "was": 2,
+                                        "why": ["minutes → now", "rank 2 → 1"]}
     assert "overall" not in _text(box).lower()                 # counts, never one blended word
 
 
@@ -1430,3 +1436,23 @@ def test_no_pill_for_a_count_of_zero():
     got = ui_traj.sum_lines({"kept": 1, "eased": 0, "escalated": 1, "same": 0})
     assert [_text(x) for x in _all(got, "tj-pill")] == ["\u2191 1 escalated"]
     assert ui_traj.sum_lines({"recs": (1, 0), "done": 1, "eased": 0}) is None
+
+
+def test_a_rec_of_the_first_step_has_no_where_from():
+    assert ui_traj.from_tag(_path()[0], 1) is None and traj4.came_from(_path()[0], 1) is None
+    for bad in (None, 7, "x", {}, {"came": "x"}, {"came": {"after": {"recs": "x"}}},
+                {"came": {"after": {"recs": [None], "paired": {1: 9}}}}):
+        assert traj4.came_from(bad, 1) is None and ui_traj.from_tag(bad, 1) is None
+    # the step before is readable but its rec has no word: it reads 'same', nothing invented
+    odd = {"came": {"after": {"recs": [{"rank": 2, "way": "louder", "why": [3, None]}],
+                              "paired": {1: 2}}}}
+    assert traj4.came_from(odd, 1) == {"status": traj4.KEPT, "way": "same", "was": 2, "why": []}
+
+
+def test_the_current_recs_carry_the_tag_tested_or_not():
+    path = _path()
+    step = {**path[1], "take": []}                # not tested yet: the plain list of recs
+    box = ui_traj.part_b(step, ctl=_ctl())
+    assert len(_all(box, "tj-from")) == len([r for r in step["recs"]
+                                             if traj4.came_from(step, r["rank"])])
+    assert _all(ui_traj.part_b(path[0], ctl=_ctl()), "tj-from") == []

@@ -135,44 +135,50 @@ def part_a(step: dict) -> Any:
     lv = after.get("level") or (None, None)
     how = (f"shown by try #{edit.get('try')}: {edit.get('target')} {edit.get('kind')}"
            + (" · auto edit" if edit.get("source") == "auto" else " · edit by hand"))
-    lines = []
-    for r in after.get("recs") or []:
-        mark, col = STATUS.get(r.get("status"), ("→", GREY))
-        gone = r.get("status") == traj4.GONE
-        word = str(r.get("status") or "")
-        if r.get("way") in WAY:                   # a kept rec: calmer, more pressing, or the same
-            mark, col = WAY[r["way"]]
-            why = [w for w in (r.get("why") or []) if isinstance(w, str)]
-            word = r["way"] + (" \u00b7 " + ", ".join(why[:2]) if why else "")
-        lines.append(html.Div([
-            html.Span(mark, style={"width": "20px", "textAlign": "center", "color": col,
-                                   "fontWeight": "700"}),
-            html.Span(_short(r.get("action"), 70), title=str(r.get("action") or ""),
-                      style={"fontWeight": "600" if r.get("status") == traj4.FOLLOWED else "400",
-                             **({"textDecoration": "line-through", "color": GREY} if gone else {})}),
-            rec_tag(came.get("word"), came.get("trust")) if r.get("status") == traj4.FOLLOWED
-            else html.Span(word, className="tj-rec-way", style={"fontSize": "12px", "color": col,
-                                                                "whiteSpace": "nowrap"}),
-        ], className="tj-rec-line", **{"data-status": str(r.get("status")),
-                                       "data-way": str(r.get("way") or "")},
-            style={"display": "flex", "alignItems": "center", "gap": "8px", "padding": "3px 0"}))
+    gone = [r for r in after.get("recs") or []
+            if isinstance(r, dict) and r.get("status") == traj4.GONE]
     return html.Div([
-        html.Div("A · After following the previous rec",
-                 style={"fontSize": "15px", "fontWeight": "600"}),
-        html.Div(f"step {step['n'] - 1} → step {step['n']} · assumed done, and to have "
-                 f"worked · {how}", style={**SMALL, "marginBottom": "12px"}),
+        html.Div("A \u00b7 What was done", style={"fontSize": "15px", "fontWeight": "600"}),
+        html.Div(f"step {step['n'] - 1} \u2192 step {step['n']} \u00b7 assumed done, and to have "
+                 f"worked \u00b7 {how}", style={**SMALL, "marginBottom": "12px"}),
         html.Div([
-            html.Div([html.Div("Danger level", style={**SMALL, "marginBottom": "4px"}),
-                      level_blocks("before", lv[0]), level_blocks("after", lv[1]),
-                      sum_lines(after.get("sum"))],
-                     style={"flex": "1"}),
-            html.Div([html.Div("The recs", style={**SMALL, "marginBottom": "4px"}), *lines],
-                     style={"flex": "1.6", "minWidth": "0"}),
-        ], style={"display": "flex", "gap": "28px"}),
+            html.Span("\u2713", style={"color": BLUE, "fontWeight": "700", "width": "20px"}),
+            html.Span(str(came.get("action") or ""), style={"fontWeight": "600"}),
+            rec_tag(came.get("word"), came.get("trust")),
+        ], className="tj-rec-line tj-done", **{"data-status": traj4.FOLLOWED},
+            style={"display": "flex", "alignItems": "center", "gap": "8px", "marginBottom": "10px"}),
+        html.Div([html.Div("Danger level", style={**SMALL, "marginBottom": "4px"}),
+                  level_blocks("before", lv[0]), level_blocks("after", lv[1])]),
+        sum_lines(after.get("sum")),
+        *[html.Div(["gone: ", html.Span(_short(r.get("action"), 110),
+                                        style={"textDecoration": "line-through"})],
+                   className="tj-gone", title=str(r.get("action") or ""),
+                   style={**SMALL, "marginTop": "6px"}) for r in gone],
         html.Div("on weak ground: no rec read ACT, so a CONFIRM FIRST was followed",
                  className="tj-weak", style={"fontSize": "12px", "color": AMBER, "marginTop": "8px"})
         if came.get("weak") else None,
     ], className="tj-part tj-part-a", style=BOX)
+
+
+def from_tag(step: dict, rank: Any) -> Any:
+    """On a rec of the CURRENT list: where it comes from. A pill
+    (escalated / eased / same / new) and, in small words, why and which
+    rec it was at the step before. None on the first step."""
+    f = traj4.came_from(step, rank)
+    if not f:
+        return None
+    if f.get("status") == traj4.NEW:
+        return html.Div(_pill("+ new", GREEN, "tj-pill-new"), className="tj-from",
+                        **{"data-from": "new"}, style={"margin": "2px 0 4px"})
+    way = f.get("way")
+    mark, col = WAY.get(way, WAY[traj4.SAME])
+    # 'rank 2 \u2192 1' says the same as 'was #2': keep the reasons that are about the rec
+    why = [w for w in f.get("why") or [] if isinstance(w, str) and not w.startswith("rank ")]
+    return html.Div([_pill(f"{mark} {way}", "#94a3b8" if way == traj4.SAME else col,
+                           f"tj-pill-{way}"),
+                     html.Span(" \u00b7 ".join(why[:2] + [f"was #{f.get('was')} at the step before"]),
+                               style=SMALL)],
+                    className="tj-from", **{"data-from": str(way)}, style={"margin": "2px 0 4px"})
 
 
 WAY = {traj4.EASED: ("\u2193", GREEN), traj4.ESCALATED: ("\u2191", RED),
@@ -228,7 +234,7 @@ def sum_lines(s: Any) -> Any:
     n = lambda k: _int(s.get(k)) or 0                                    # noqa: E731
     ways = [_pill(f"{mark} {n(k)} {k}", col, f"tj-pill-{k}")
             for k, mark, col in (("escalated", "\u2191", RED), ("eased", "\u2193", GREEN),
-                                 ("same", "\u2192", "#94a3b8")) if n(k)]
+                                 ("same", "\u2192", "#94a3b8"), ("new", "+", GREEN)) if n(k)]
     if not ways:
         return None
     return html.Div([html.Div("The other recs became", style={**SMALL, "margin": "12px 0 2px"}),
@@ -535,7 +541,9 @@ def take_card(step: dict, ctl: Any = None) -> Any:
         from agentic import grounding4
         tests = {t["rank"]: t for t in one_tests(step) if t.get("rank") is not None}
         kids = uiv.takeaway_block(grounding4.gist(step["_tbl"]), attention=False,
-                                  extra=lambda r: rec_buttons(step, ctl, r.get("rank"), tests))
+                                  extra=lambda r: html.Div([
+                                      from_tag(step, r.get("rank")),
+                                      rec_buttons(step, ctl, r.get("rank"), tests)]))
     except Exception:
         return None
     return html.Div(kids, className="tj-take-card") if kids else None
@@ -677,7 +685,7 @@ def live_list(step: dict, items: Any) -> Any:
 
 
 def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
-    head = [html.Div("B · Groundedness of the current recs",
+    head = [html.Div("B · The recs now, and how grounded they are",
                      style={"fontSize": "15px", "fontWeight": "600"})]
     rec_id = (ctl or {}).get("rec_id")
     live = (ctl or {}).get("live") or None
@@ -688,6 +696,7 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
         # not tested: each rec still has its own two buttons
         tests = {t["rank"]: t for t in one_tests(step) if t.get("rank") is not None}
         recs = [html.Div([html.Div(f"#{r['rank']} {_short(r['action'], 110)}"),
+                          from_tag(step, r["rank"]),
                           rec_buttons(step, ctl if last else None, r["rank"], tests)],
                          className="tj-plain-rec", style={"padding": "5px 0"})
                 for r in step.get("recs") or []]

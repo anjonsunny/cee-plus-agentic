@@ -451,6 +451,30 @@ def path(base_dir: Any, runs_dir: Any, by: str = BY_TRUST, depth: int = MAX_DEPT
     return steps
 
 
+def came_from(step: Any, rank: Any) -> Any:
+    """Where a recommendation of THIS step comes from, read off the step
+    before (Sunny, 2026-12-15: the old list in box A and the current list
+    in box B showed the same rec twice, in two wordings):
+      {"status": "new"}                                a rec the step before did not have
+      {"status": "kept", "way", "why": [..], "was": n} it was rec #n there; `way` is
+                                                       eased / escalated / same
+    None on the first step, or when the step before cannot be read."""
+    came = _dict(_dict(step).get("came"))
+    after = _dict(came.get("after"))
+    if not came or not _list(after.get("recs")):
+        return None
+    was = _dict(after.get("paired")).get(rank)
+    if was is None:
+        return {"status": NEW}
+    row = next((r for r in _list(after.get("recs"))
+                if isinstance(r, dict) and r.get("rank") == was), None)
+    if row is None:
+        return None
+    way = row.get("way") if row.get("way") in (EASED, ESCALATED, SAME) else SAME
+    return {"status": KEPT, "way": way, "was": was,
+            "why": [w for w in _list(row.get("why")) if isinstance(w, str)]}
+
+
 def trust_before(step: Any, rank: Any) -> Any:
     """The trust a recommendation of this step had at the step BEFORE, when
     it was already there: {"trust", "rank"} or None (a new recommendation,
