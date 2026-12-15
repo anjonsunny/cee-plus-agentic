@@ -1302,3 +1302,50 @@ def test_the_live_list_names_both_things_of_a_removal_of_two(tmp_path):
     assert rows[1]["also"] == [] and rows[1]["why"].endswith("through the one it threatens")
     box = ui_traj.live_list({"n": 1}, rows)
     assert "officer_1 + officer_2 removed" in _text(box) and "person_1 removed" in _text(box)
+
+
+# ── ONE list of tries: open while a test runs, folded after ─────────────
+def test_one_list_holds_the_finished_tries_and_the_ones_being_made():
+    step = _tries_step()
+    step["tries"][0]["after_run"] = "ui_done"
+    live = [{"n": 1, "target": "debris_1", "why": "rec #3", "status": "done", "word": "done",
+             "image": "", "after_run": "ui_done", "step": False},       # finished and read
+            {"n": 2, "target": "officer_1", "also": ["officer_2"], "why": "rec #2",
+             "status": "running", "word": "asking the model…", "image": "",
+             "after_run": "ui_new", "step": False},
+            {"n": 3, "target": "tree_2", "why": "unrelated", "status": "queued",
+             "word": "waiting", "image": "", "after_run": "", "step": False}]
+    box = ui_traj.part_b(step, ctl={**_ctl(busy=True), "live": live})
+    folds = _all(box, "tj-tries-fold")
+    assert len(folds) == 1 and folds[0].open is True             # one list, open while working
+    assert "TESTING STEP 1 · 1 of 3 done" in _text(folds[0])
+    # the finished try is its ordinary row, once; the two in the making say where they stand
+    assert len(_all(folds[0], "tj-try-row")) == 3
+    assert [r.__dict__.get("data-status") for r in _all(folds[0], "tj-live-row")] == [
+        "running", "queued"]
+    assert "officer_1 + officer_2 removed" in _text(folds[0])
+    # nothing being made: the same list, in the same place, folded shut
+    box = ui_traj.part_b(step, ctl=_ctl())
+    folds = _all(box, "tj-tries-fold")
+    assert len(folds) == 1 and folds[0].open is False and _all(box, "tj-live-row") == []
+    assert "Tries at this step · 3" in _text(folds[0])
+
+
+def test_the_list_sits_in_the_same_place_working_or_not():
+    step = _tries_step()
+    live = [{"n": 9, "target": "tree_2", "why": "unrelated", "status": "editing",
+             "word": "making the picture…", "image": "", "after_run": "", "step": False}]
+
+    def place(box):
+        kids = [k for k in box.children if k is not None]
+        return next(i for i, k in enumerate(kids)
+                    if "tj-tries-fold" in str(getattr(k, "className", "")).split())
+    assert place(ui_traj.part_b(step, ctl=_ctl())) == \
+        place(ui_traj.part_b(step, ctl={**_ctl(busy=True), "live": live}))
+
+
+@pytest.mark.parametrize("bad", [None, 7, "x", [None, 3], {}, [{}]])
+def test_the_one_list_takes_any_live_value(bad):
+    step = _tries_step()
+    assert ui_traj.tries_fold(step, bad) is not None
+    assert ui_traj.tries_fold({"n": 1}, bad) is None or bad == [{}]

@@ -511,14 +511,44 @@ def attention_line(step: dict) -> Any:
         style={"fontSize": "12px", "color": RED, "marginBottom": "12px"})
 
 
-def tries_fold(step: dict) -> Any:
-    """The tries of this step, folded shut (Sunny, 2026-12-15: "what about
-    the table for tries?"): one row each with its picture, what was
-    removed and how many recs moved. The warning about a picture the model
-    did not see the change in sits on its own row, where it belongs. None
-    with no tries."""
+LIVE_COL = {"queued": GREY, "editing": BLUE, "ready": AMBER, "running": BLUE, "done": GREEN,
+            "failed": RED}
+
+
+def _live_row(x: dict) -> Any:
+    """A try that is being made: its picture as soon as there is one, and
+    where it stands."""
+    img = uiv.small_image(x.get("image"), 220) if x.get("image") else None
+    return html.Div([
+        html.Span("\u2026", style={"width": "26px", "color": GREY}),
+        html.Img(src=img, style={"width": "110px", "borderRadius": "4px", "display": "block"})
+        if img else html.Div(style={"width": "110px", "height": "62px", "borderRadius": "4px",
+                                    "background": "#e2e8f0"}),
+        html.Div([html.Div(f"{_things(x)} removed", style={"fontWeight": "600"}),
+                  html.Div(x.get("why"), style=SMALL)], style={"flex": "1", "minWidth": "0"}),
+        html.Span(x.get("word"), className="tj-live-word",
+                  style={"fontSize": "13px", "color": LIVE_COL.get(x.get("status"), GREY)}),
+    ], className="tj-live-row", **{"data-status": str(x.get("status"))},
+        style={"display": "flex", "alignItems": "center", "gap": "12px", "padding": "6px 0",
+               "borderBottom": "1px solid #e2e8f0"})
+
+
+def tries_fold(step: dict, live: Any = None) -> Any:
+    """ONE list of the tries of this step, in one place (Sunny, 2026-12-15:
+    the table shown while a test ran vanished when it ended, and a second
+    list held the same tries). Each try has a row: its picture, what was
+    removed and how many recs moved; a picture the model did not see the
+    change in is marked on its own row. `live`: the tries a program is
+    making now. While there are any, the list is OPEN with a heading that
+    counts them, and each of those rows says where it stands; a try that
+    is finished and read turns into its ordinary row. With nothing being
+    made the list is folded shut. None with no tries at all."""
     rows = _try_rows(step)
-    if not rows:
+    live = [x for x in live if isinstance(x, dict)] if isinstance(live, (list, tuple)) else []
+    read = {str(r.get("after_run")) for r in rows if r.get("after_run")}
+    making = [x for x in live
+              if not (x.get("status") == "done" and str(x.get("after_run") or "") in read)]
+    if not rows and not making:
         return None
     lost = _lost(step)
     kids = []
@@ -549,57 +579,41 @@ def tries_fold(step: dict) -> Any:
         ], className="tj-try-row", **{"data-unseen": "yes" if r.get("unseen") else "no"},
             style={"display": "flex", "alignItems": "center", "gap": "12px", "padding": "6px 0",
                    "borderBottom": "1px solid #e2e8f0"}))
-    return html.Details([
-        html.Summary([f"Tries at this step \u00b7 {len(rows)}",
-                      html.Span(f"  \u25cf {len(lost)} needs closer attention",
-                                style={"color": RED}) if lost else None],
-                     style={"cursor": "pointer", "fontSize": "13px", "color": GREY}),
-        html.Div(kids, style={"marginTop": "6px"}),
-    ], className="tj-tries-fold", style={"margin": "12px 0 4px"})
-
-
-LIVE_COL = {"queued": GREY, "editing": BLUE, "ready": AMBER, "running": BLUE, "done": GREEN,
-            "failed": RED}
+    kids += [_live_row(x) for x in making]
+    mark = html.Span(f"  \u25cf {len(lost)} needs closer attention",
+                     style={"color": RED}) if lost else None
+    if live:                                      # a program is working on this step
+        tests = [x for x in live if not x.get("step")]
+        done = sum(1 for x in tests if x.get("status") in ("done", "failed"))
+        stepping = any(x.get("step") and x.get("status") != "done" for x in live) or not tests
+        head = html.Summary([
+            html.Span(f"MAKING STEP {step['n'] + 1}" if stepping
+                      else f"TESTING STEP {step['n']} \u00b7 {done} of {len(tests)} done",
+                      style={"fontSize": "11px", "fontWeight": "700", "letterSpacing": ".06em",
+                             "color": BLUE}), mark],
+            style={"cursor": "pointer"})
+    else:
+        head = html.Summary([f"Tries at this step \u00b7 {len(rows)}", mark],
+                            style={"cursor": "pointer", "fontSize": "13px", "color": GREY})
+    return html.Details([head, html.Div(kids, style={"marginTop": "6px"})], open=bool(live),
+                        className="tj-tries-fold" + (" tj-live" if live else ""),
+                        style={"margin": "10px 0 14px"})
 
 
 def live_list(step: dict, items: Any) -> Any:
-    """The tries of this step WHILE they are made: one row each with its
-    edited picture as soon as there is one, and where it stands."""
-    items = [x for x in (items or []) if isinstance(x, dict)]
-    if not items:
-        return None
-    tests = [x for x in items if not x.get("step")]
-    done = sum(1 for x in tests if x.get("status") in ("done", "failed"))
-    rows = []
-    for x in items:
-        img = uiv.small_image(x.get("image"), 220) if x.get("image") else None
-        rows.append(html.Div([
-            html.Span(str(x.get("n") or ""), style={"width": "18px", "color": GREY}),
-            html.Img(src=img, style={"width": "110px", "borderRadius": "4px", "display": "block"})
-            if img else html.Div(style={"width": "110px", "height": "62px", "borderRadius": "4px",
-                                        "background": "#e2e8f0"}),
-            html.Div([html.Div(f"{_things(x)} removed", style={"fontWeight": "600"}),
-                      html.Div(x.get("why"), style=SMALL)], style={"flex": "1", "minWidth": "0"}),
-            html.Span(x.get("word"), className="tj-live-word",
-                      style={"fontSize": "13px", "color": LIVE_COL.get(x.get("status"), GREY)}),
-        ], className="tj-live-row", **{"data-status": str(x.get("status"))},
-            style={"display": "flex", "alignItems": "center", "gap": "12px", "padding": "6px 0",
-                   "borderBottom": "1px solid #e2e8f0"}))
-    return html.Div([
-        html.Div(f"MAKING STEP {step['n'] + 1}"
-                 if any(x.get("step") and x.get("status") != "done" for x in items) or not tests
-                 else f"TESTING STEP {step['n']} \u00b7 {done} of {len(tests)} done",
-                 style={"fontSize": "11px", "fontWeight": "700", "letterSpacing": ".06em",
-                        "color": BLUE, "marginBottom": "4px"}),
-        *rows,
-    ], className="tj-live", style={"margin": "10px 0 14px"})
+    """The tries being made, with no finished ones (kept for callers that
+    have only the plan). None with nothing being made."""
+    items = [x for x in items if isinstance(x, dict)] if isinstance(items, (list, tuple)) else []
+    return tries_fold({**(step if isinstance(step, dict) else {}), "tries": []}, items) \
+        if items else None
 
 
 def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
     head = [html.Div("B · Groundedness of the current recs",
                      style={"fontSize": "15px", "fontWeight": "600"})]
     rec_id = (ctl or {}).get("rec_id")
-    live = live_list(step, (ctl or {}).get("live"))
+    live = (ctl or {}).get("live") or None
+    tries = tries_fold(step, live)                # ONE list, in one place, working or not
     # the buttons of the newest step, the same in both modes (Sunny, 2026-12-14)
     panel = next_panel(step, ctl) if ctl and last else None
     if not step.get("take"):
@@ -613,11 +627,11 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
             return html.Div(head + [
                 html.Div(f"step {step['n']} · not tested yet", className="tj-untested",
                          style={**SMALL, "marginBottom": "10px"}),
-                *recs, live, panel], className="tj-part tj-part-b", style=BOX)
+                *recs, tries, panel], className="tj-part tj-part-b", style=BOX)
         return html.Div(head + [
             html.Div(f"step {step['n']} · not tested yet: no tries were made on this step's "
                      "picture", className="tj-untested", style={**SMALL, "marginBottom": "10px"}),
-            *recs, live,
+            *recs, tries,
             html.Div("This step was passed without being tested." if not last else
                      "Not tested yet.", className="tj-how", style={**SMALL, "marginTop": "10px"}),
             next_line(step, last),
@@ -628,10 +642,9 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
                  + (" · still testing: these numbers are not final" if live else ""),
                  style={**SMALL, "marginBottom": "2px" if attention_line(step) else "12px"}),
         attention_line(step),
-        live,
+        tries,
         take_card(step, ctl) or take_table(step, (step.get("next") or {}).get("rank"), rec_id),
         unrelated_button(step, ctl),
-        tries_fold(step),
         rule_line(step),
         panel if panel is not None else next_line(step, last),
         html.Div("Feature summary", style={**SMALL, "margin": "18px 0 4px"}),

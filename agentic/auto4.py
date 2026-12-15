@@ -942,6 +942,7 @@ def live(run: Any, edits_dir: Path | None = None) -> list[dict]:
         out.append({"n": x.get("n"), "target": str(x.get("target") or ""), "also": also,
                     "why": why, "status": st, "word": word,
                     "image": str(x.get("image") or ""),
+                    "after_run": str(x.get("after_run") or ""),
                     "step": x.get("step_rank") is not None})
     return out
 
