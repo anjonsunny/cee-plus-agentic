@@ -86,18 +86,23 @@ def _candidates(info: Any) -> list[str]:
 
 
 # ── names an edit model can read ────────────────────────────────────────
+DESC_WORDS = 16      # "Brief. Not too long." (Sunny, 2026-12-15)
+
+
 def plain_name(info: Any, oid: Any) -> str:
-    """'the rubble' for rubble_1; 'the tree (large green trees on the left
-    side of the scene)' when the scene has two trees: an id means nothing
-    to an edit model, and a label alone does not say which one."""
+    """'the person (man visible at an upper window, waving his hand for
+    help)' for person_1: an id means nothing to an edit model, and a label
+    alone does not say which one. The words in brackets are the subject
+    model's own description of the thing, cut to DESC_WORDS words; a thing
+    with no description is 'the rubble'. ALWAYS given (Sunny, 2026-12-15:
+    'remove the person' took the two officers and left the man)."""
     objs = _objects(info)
     o = objs.get(str(oid))
     if o is None:
         return str(oid or "").replace("_", " ").strip() or "the object"
     label = str(o.get("label") or oid).replace("_", " ").strip()
-    twins = [k for k, v in objs.items() if str(v.get("label") or "") == str(o.get("label") or "")]
-    desc = " ".join(str(o.get("description") or "").split())
-    return f"the {label}" + (f" ({desc})" if len(twins) > 1 and desc else "")
+    desc = " ".join(str(o.get("description") or "").split()[:DESC_WORDS]).strip(" ,;.")
+    return f"the {label}" + (f" ({desc})" if desc else "")
 
 
 def edit_line(info: Any, pick: Any) -> str:
@@ -250,23 +255,27 @@ def rec_target(info: Any, rank: Any) -> tuple[str, str]:
     return "", hz
 
 
-def one_tests(info: Any, tried: Any = ()) -> list[dict]:
+def one_tests(info: Any, tried: Any = (), unseen: Any = ()) -> list[dict]:
     """One row per recommendation, for the 'test' buttons (Sunny,
     2026-12-14: "a button for each rec that says test it"):
       {"rank", "target", "about", "tested", "also": other ranks the same
        removal tests}
     then one row {"rank": None, "target"} for an unrelated thing not tried
     yet (the spurious bar needs one). `tried`: the things already removed
-    on this step. Never raises."""
+    on this step. `unseen`: things whose removal the model did not see (it
+    still named them): such a try tested nothing, so the rec can be tested
+    again and its row says "again". Never raises."""
     out: list[dict] = []
     try:
         done: set[str] = set()
         for t in tried or ():
             done |= set(uiv.pick_unit(info, str(t))) | {str(t)}
+        lost = {str(u) for u in (unseen or ())} if isinstance(unseen, (list, tuple, set)) else set()
         for r in uiv._acting_recs(info):
             target, hz = rec_target(info, r.get("rank"))
             out.append({"rank": r.get("rank"), "target": target, "about": hz,
-                        "tested": bool(target) and target in done, "also": []})
+                        "tested": bool(target) and target in done, "also": [],
+                        "again": bool(target) and target in lost and target not in done})
         for a in out:
             a["also"] = [b["rank"] for b in out
                          if b is not a and a["target"] and b["target"] == a["target"]]
@@ -278,6 +287,16 @@ def one_tests(info: Any, tried: Any = ()) -> list[dict]:
     return out
 
 
+def unseen_on(run: str) -> set[str]:
+    """The things removed on this step that the model still named after
+    (and no other try of them was seen). Empty when it cannot be read."""
+    try:
+        from agentic import traj4
+        return {str(u) for u in traj4.step_data(RUNS_DIR / run, RUNS_DIR).get("unseen") or []}
+    except Exception:
+        return set()
+
+
 def _one_step(run: str, rank: Any, say: Callable[[str], None],
               edits_dir: Path | None = None) -> str:
     """ONE try on this step: the removal that tests rec `rank` (None: an
@@ -287,13 +306,18 @@ def _one_step(run: str, rank: Any, say: Callable[[str], None],
         return "this step's run cannot be read"
     keep = load_plan(run, edits_dir)
     tried = {str(x.get("target")) for x in keep if x.get("status") in ("ready", "running", "done")}
-    row = next((x for x in one_tests(info, tried) if x["rank"] == rank), None)
+    lost = unseen_on(run)
+    tried -= lost
+    row = next((x for x in one_tests(info, tried, lost) if x["rank"] == rank), None)
     if row is None or not row["target"]:
         return "nothing of this recommendation can realistically be removed"
     if row["tested"]:
         return f"{row['target']} was removed on this step already"
+    # a second go at the same thing is another draw of the picture
+    before = sum(1 for x in keep if str(x.get("target")) == row["target"])
     todo = [{"why": f"rec #{rank}" if rank is not None else PICK_UNRELATED,
              "target": row["target"], "kind": uiv.REMOVED, "follow": None,
+             "seed": EDIT_SEED + before,
              **({"about": row["about"]} if row["about"] else {})}]
     items = stage_edit(info, edits_dir, say=say, todo=todo, keep=keep)
     new = items[-1] if items else {}

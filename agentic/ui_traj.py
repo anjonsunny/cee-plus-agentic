@@ -384,8 +384,12 @@ def rec_buttons(step: dict, ctl: Any, rank: Any, tests: dict) -> Any:
                                   className="tj-test-none", style=SMALL))
         else:
             also = "".join(f", also tests #{k}" for k in t.get("also") or [])
+            if t.get("again"):
+                kids.append(html.Span(
+                    f"tried once, not counted: the model still saw {t['target']}",
+                    className="tj-test-lost", style={**SMALL, "color": AMBER, "marginRight": "8px"}))
             kids.append(html.Button(
-                f"test it \u00b7 remove {t['target']}{also} \u00b7 9 min",
+                f"test it{' again' if t.get('again') else ''} \u00b7 remove {t['target']}{also} \u00b7 9 min",
                 id=ctl["act_id"]("one", step["run"], rank, step["n"]), n_clicks=0,
                 className="tj-act tj-test-one", **{"data-do": "one"},
                 title="one picture, one run of the model"
@@ -399,7 +403,7 @@ def one_tests(step: dict) -> list[dict]:
     if not step.get("_info"):
         return []
     from agentic import auto4
-    return auto4.one_tests(step["_info"], step.get("tested") or [])
+    return auto4.one_tests(step["_info"], step.get("tested") or [], step.get("unseen") or [])
 
 
 def take_card(step: dict, ctl: Any = None) -> Any:
@@ -519,6 +523,8 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
     tested = ", ".join(step.get("tested") or [])
     return html.Div(head + [
         html.Div(f"step {step['n']} · {step.get('n_tries')} tries · tested: {tested}"
+                 + (f" · not counted: {', '.join(step['unseen'])} (the model still saw it)"
+                    if step.get("unseen") else "")
                  + (" · still testing: these numbers are not final" if live else ""),
                  style={**SMALL, "marginBottom": "12px"}),
         live,

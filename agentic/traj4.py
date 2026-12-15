@@ -80,7 +80,7 @@ def step_data(run_dir: Any, runs_dir: Any) -> dict:
     `ok` False (with `why`) when the run cannot be read. Never raises."""
     run_dir = Path(str(run_dir))
     out: dict = {"run": run_dir.name, "ok": False, "why": "", "image": "", "level": None,
-                 "recs": [], "n_tries": 0, "tested": [], "take": [], "features": [],
+                 "recs": [], "n_tries": 0, "tested": [], "unseen": [], "take": [], "features": [],
                  "_tbl": None, "_pairs": [], "_info": None}
     try:
         info = uiv.base_info(run_dir)
@@ -101,8 +101,16 @@ def step_data(run_dir: Any, runs_dir: Any) -> dict:
         before, pairs = uiv.try_pairs(run_dir, runs_dir, tries)
         tbl = grounding4.table(before, pairs, action4.load(run_dir),
                                unseen4.load_claims(run_dir))
+        # a removal the model did not see (it still named the thing) tested
+        # nothing: it is listed apart, and the thing can be tried again
+        cols = [c for c in _list(_dict(tbl).get("columns")) if isinstance(c, dict)]
+        seen = list(dict.fromkeys(str(c.get("target") or "") for c in cols if not c.get("unseen")))
+        lost = [t for t in dict.fromkeys(str(c.get("target") or "") for c in cols
+                                         if c.get("unseen")) if t not in seen]
         out.update(_tbl=tbl, _pairs=pairs, n_tries=len(pairs),
-                   tested=list(dict.fromkeys(str(t.get("target") or "") for t, _a in pairs)),
+                   tested=seen if cols else list(dict.fromkeys(
+                       str(t.get("target") or "") for t, _a in pairs)),
+                   unseen=lost,
                    take=[r for r in _list(_dict(grounding4.takeaway(grounding4.gist(tbl)))
                                           .get("rows")) if isinstance(r, dict)])
         cmp = declared4.compare(before, uiv.seen_pairs(tbl, pairs))

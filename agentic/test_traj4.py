@@ -756,7 +756,7 @@ def test_box_b_uses_the_scene_pages_take_away_card(monkeypatch):
     tests = [{"rank": 1, "target": "person_1", "about": "building_1", "tested": False, "also": [3]},
              {"rank": 2, "target": "debris_1", "about": "debris_1", "tested": True, "also": []},
              {"rank": None, "target": "tree_1", "about": "", "tested": False, "also": []}]
-    monkeypatch.setattr(auto4, "one_tests", lambda info, tried: tests)
+    monkeypatch.setattr(auto4, "one_tests", lambda info, tried, unseen=(): tests)
     # the scene page's card, with this page's buttons inside each rec's block
     monkeypatch.setattr(uiv, "takeaway_block", lambda g, extra=None: [
         "THE SCENE CARD", extra({"rank": 1}), extra({"rank": 2})])
@@ -927,3 +927,30 @@ def test_the_page_body_is_not_inside_a_loading_wrapper():
                 out += walk(k, inside or isinstance(node, dcc.Loading))
         return out
     assert walk(ui.app.layout) == [False]
+
+
+# ── a try the model did not see tested nothing ───────────────────────────
+def test_a_rec_whose_removal_was_not_seen_can_be_tested_again():
+    from agentic import auto4, test_auto4
+    info = test_auto4._info()
+    thing = next(r["target"] for r in auto4.one_tests(info) if r["rank"] and r["target"])
+    seen = {r["rank"]: r for r in auto4.one_tests(info, [thing]) if r["rank"]}
+    lost = {r["rank"]: r for r in auto4.one_tests(info, [], [thing]) if r["rank"]}
+    hit = [k for k, r in seen.items() if r["target"] == thing]
+    assert hit
+    for k in hit:
+        assert seen[k]["tested"] and not seen[k]["again"]
+        assert not lost[k]["tested"] and lost[k]["again"]
+
+
+@pytest.mark.parametrize("bad", [None, 7, "x", {"a": 1}, [None, 3]])
+def test_one_tests_takes_any_unseen_list(bad):
+    from agentic import auto4, test_auto4
+    rows = auto4.one_tests(test_auto4._info(), [], bad)
+    assert rows and all("again" in r for r in rows if r["rank"])
+
+
+def test_unseen_on_is_empty_for_a_run_that_cannot_be_read(tmp_path, monkeypatch):
+    from agentic import auto4
+    monkeypatch.setattr(auto4, "RUNS_DIR", tmp_path)
+    assert auto4.unseen_on("ui_nothing") == set()

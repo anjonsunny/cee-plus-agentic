@@ -128,11 +128,29 @@ def test_picks_never_raise_on_a_broken_run(bad):
     assert auto4.unrelated(bad) in ("", "a_1")
 
 
-def test_plain_names_say_which_one_only_when_there_are_two():
-    info = _info()
-    assert auto4.plain_name(info, "fire_1") == "the fire"
-    assert auto4.plain_name(info, "tree_1") == "the tree (tall tree on the right)"
+def test_plain_names_always_carry_the_models_own_description():
+    """'Remove the person' took the two officers and left the man at the
+    window (E, step 1): every thing is named with its description."""
+    info = _info(objs=[_obj("person_1", "person", [320, 200, 380, 400],
+                            "man visible at an upper window, waving his hand for help"),
+                       _obj("police_officer_1", "police_officer", [10, 10, 60, 90],
+                            "officer in dark uniform"),
+                       _obj("fire_1", "fire", [100, 100, 300, 300]),
+                       _obj("tree_1", "tree", [800, 100, 900, 400], "word " * 40),
+                       _obj("smoke_1", "smoke", [1, 1, 9, 9], None),
+                       _obj("fog_1", "fog", [1, 1, 9, 9], 7)])
+    assert auto4.plain_name(info, "person_1") == \
+        "the person (man visible at an upper window, waving his hand for help)"
+    assert auto4.plain_name(info, "police_officer_1") == "the police officer (officer in dark uniform)"
+    assert auto4.plain_name(info, "fire_1") == "the fire"            # nothing to add
+    assert auto4.plain_name(info, "smoke_1") == "the smoke"
+    assert auto4.plain_name(info, "fog_1") == "the fog (7)"
     assert auto4.plain_name(info, "ghost_9") == "ghost 9"
+    long = auto4.plain_name(info, "tree_1")                             # brief
+    assert len(long.split()) == 2 + auto4.DESC_WORDS and "\n" not in long
+    assert auto4.edit_line(info, {"target": "person_1"}) == \
+        "Remove the person (man visible at an upper window, waving his hand for help). " \
+        "Keep everything else the same."
 
 
 def test_the_edit_lines_are_one_line_and_carry_no_ids():
