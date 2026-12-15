@@ -1288,3 +1288,17 @@ def test_a_removal_of_two_is_started_with_both(tmp_path, monkeypatch):
     monkeypatch.setattr(agentic, "ui", fake, raising=False)
     auto4.stage_run("ui_r", tmp_path, say=lambda _t: None, wait=0)
     assert got["args"][1] == "officer_1" and got["args"][9] == ["officer_2"]
+
+
+def test_the_live_list_names_both_things_of_a_removal_of_two(tmp_path):
+    from agentic import auto4
+    auto4.save_plan("ui_r", [
+        {"n": 1, "target": "officer_1", "also": ["officer_2"], "about": "house_1",
+         "why": "rec #2", "status": "editing"},
+        {"n": 2, "target": "person_1", "about": "house_1", "why": "rec #1", "status": "done",
+         "also": "x"}], tmp_path)
+    rows = auto4.live("ui_r", tmp_path)
+    assert rows[0]["also"] == ["officer_2"] and rows[0]["why"].endswith("through the ones it threatens")
+    assert rows[1]["also"] == [] and rows[1]["why"].endswith("through the one it threatens")
+    box = ui_traj.live_list({"n": 1}, rows)
+    assert "officer_1 + officer_2 removed" in _text(box) and "person_1 removed" in _text(box)
