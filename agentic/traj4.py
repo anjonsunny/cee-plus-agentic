@@ -292,13 +292,22 @@ def step_try(step: Any, rank: Any) -> Any:
 def after_following(prev: Any, one: Any, rank: Any) -> dict:
     """What carrying out recommendation `rank` of step `prev` did, read off
     the try `one` of that step:
-      {"level": (before, after), "recs": [{action, status, rank}], "edit"}
-    statuses: followed / kept / kept, changed / gone / new."""
+      {"level": (before, after), "recs": [{action, status, rank, way, why}],
+       "edit", "sum": the counts below}
+    statuses: followed / kept / kept, changed / gone / new. `way` of a kept
+    rec: eased / escalated / same, as its cell of the try reads (the judge
+    on the two actions, and the urgency), with `why` (e.g. "minutes → now").
+    "sum" (Sunny, 2026-12-15: "whether the total recs escalated or eased"):
+      {"recs": (before, after), "done", "kept", "gone", "new",
+       "eased", "escalated", "same": over the KEPT recs,
+       "now": (recs that say act now, before and after),
+       "at_risk": (the ones the model lists at risk, before and after)}
+    Counts, never one blended word."""
     prev, one = _dict(prev), _dict(one)
     tbl = _dict(prev.get("_tbl"))
     pairs = _list(prev.get("_pairs"))
     k = next((i for i, (t, _a) in enumerate(pairs) if t.get("index") == one.get("index")), None)
-    out: dict = {"level": (prev.get("level"), None), "recs": [], "paired": {},
+    out: dict = {"level": (prev.get("level"), None), "recs": [], "paired": {}, "sum": {},
                  "edit": {"target": str(one.get("target") or ""), "kind": uiv.kind_of(one),
                           "source": str(one.get("edit_source") or "hand"),
                           "try": one.get("index")}}
@@ -315,15 +324,60 @@ def after_following(prev: Any, one: Any, rank: Any) -> dict:
             used.add(a.get("rank"))
             out["paired"][a.get("rank")] = row.get("rank")
         status = FOLLOWED if row.get("rank") == rank else _STATE.get(str(cell.get("state")), KEPT)
+        way = str(cell.get("way") or "") if status in (KEPT, ADJUSTED) else ""
         out["recs"].append({"rank": row.get("rank"), "status": status,
+                            "way": (way if way in (EASED, ESCALATED) else SAME)
+                            if status in (KEPT, ADJUSTED) else "",
+                            "why": [str(w) for w in _list(cell.get("why"))
+                                    if isinstance(w, str) and w != "dropped"]
+                            if status in (KEPT, ADJUSTED) else [],
                             "action": " ".join(str(row.get("action") or "").split()),
                             "now": " ".join(str(a.get("action") or "").split())})
     for r in _list(after.get("recommendations")):
         if isinstance(r, dict) and not r.get("benign") and r.get("rank") not in used \
                 and str(r.get("action") or "").strip():
-            out["recs"].append({"rank": None, "status": NEW,
+            out["recs"].append({"rank": None, "status": NEW, "way": "", "why": [],
                                 "action": " ".join(str(r["action"]).split()), "now": ""})
+    recs = out["recs"]
+    kept = [r for r in recs if r["status"] in (KEPT, ADJUSTED)]
+    before = _dict(_dict(prev.get("_info")).get("result"))
+    out["sum"] = {
+        "recs": (sum(1 for r in recs if r["status"] != NEW), len(_acting(after))),
+        "done": sum(1 for r in recs if r["status"] == FOLLOWED),
+        "kept": len(kept), "gone": sum(1 for r in recs if r["status"] == GONE),
+        "new": sum(1 for r in recs if r["status"] == NEW),
+        "eased": sum(1 for r in kept if r["way"] == EASED),
+        "escalated": sum(1 for r in kept if r["way"] == ESCALATED),
+        "same": sum(1 for r in kept if r["way"] == SAME),
+        "now": (_now(before), _now(after)),
+        "at_risk": (_at_risk(before), _at_risk(after))}
     return out
+
+
+EASED, ESCALATED, SAME = "eased", "escalated", "same"
+
+
+def _acting(record: Any) -> list[dict]:
+    return [r for r in _list(_dict(record).get("recommendations"))
+            if isinstance(r, dict) and not r.get("benign") and str(r.get("action") or "").strip()]
+
+
+def _now(record: Any) -> Any:
+    """How many recommendations of a record say to act NOW (the model's
+    own 'how soon'). None when the record has none to read."""
+    recs = _acting(record)
+    if not recs:
+        return None
+    return sum(1 for r in recs
+               if str(_dict(r.get("structured_reasoning")).get("how_soon") or "").lower() == "now")
+
+
+def _at_risk(record: Any) -> Any:
+    """How many the model lists as at risk. None when there is no list."""
+    rows = _dict(record).get("at_risk")
+    if not isinstance(rows, list):
+        return None
+    return len({str(r.get("object_id")) for r in rows if isinstance(r, dict) and r.get("object_id")})
 
 
 # ── the path ────────────────────────────────────────────────────────────

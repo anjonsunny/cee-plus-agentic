@@ -1349,3 +1349,78 @@ def test_the_one_list_takes_any_live_value(bad):
     step = _tries_step()
     assert ui_traj.tries_fold(step, bad) is not None
     assert ui_traj.tries_fold({"n": 1}, bad) is None or bad == [{}]
+
+
+# ── box A: what following a rec did to the whole list, as counts ────────
+def _prev_ways():
+    sr = lambda soon: {"structured_reasoning": {"how_soon": soon}}          # noqa: E731
+    before = {"recommendations": [{"rank": 1, "action": "a", **sr("now")},
+                                  {"rank": 2, "action": "b", **sr("minutes")},
+                                  {"rank": 3, "action": "c", **sr("minutes")},
+                                  {"rank": 4, "action": "d", **sr("later")}],
+              "at_risk": [{"object_id": "p_1"}, {"object_id": "o_1"}, {"object_id": "o_1"}, None]}
+    after = {"disaster_level": 7,
+             "recommendations": [{"rank": 1, "action": "b now", **sr("NOW")},
+                                 {"rank": 2, "action": "c", **sr("now")},
+                                 {"rank": 3, "action": "d", **sr("later")},
+                                 {"rank": 4, "action": "brand new", **sr("minutes")},
+                                 {"rank": 5, "action": "all fine", "benign": True}],
+             "at_risk": [{"object_id": "o_1"}]}
+    cell = lambda k, way, why: {"state": "stays", "way": way, "why": why,   # noqa: E731
+                                "after": {"rank": k, "action": "x"}}
+    rows = [{"rank": 1, "action": "a", "cells": [{"state": "gone", "way": "", "why": ["dropped"]}]},
+            {"rank": 2, "action": "b", "cells": [cell(1, "escalated", ["minutes → now", "rank 2 → 1"])]},
+            {"rank": 3, "action": "c", "cells": [cell(2, "eased", [7, None, "later"])]},
+            {"rank": 4, "action": "d", "cells": [cell(3, "", [])]}]
+    return {"level": 8, "_tbl": {"rows": rows}, "_info": {"result": before},
+            "_pairs": [({"index": 4, "target": "p_1", "kind": "removed"}, after)]}
+
+
+def test_following_a_rec_is_summed_up_as_counts():
+    got = traj4.after_following(_prev_ways(), {"index": 4}, 1)
+    assert [(r["status"], r["way"], r["why"]) for r in got["recs"]] == [
+        (traj4.FOLLOWED, "", []),
+        (traj4.KEPT, "escalated", ["minutes → now", "rank 2 → 1"]),
+        (traj4.KEPT, "eased", ["later"]),
+        (traj4.KEPT, "same", []),
+        (traj4.NEW, "", [])]
+    assert got["sum"] == {"recs": (4, 4), "done": 1, "kept": 3, "gone": 0, "new": 1,
+                          "eased": 1, "escalated": 1, "same": 1,
+                          "now": (1, 2), "at_risk": (2, 1)}
+
+
+def test_what_cannot_be_counted_is_left_unknown_not_invented():
+    prev = _prev_ways()
+    del prev["_info"]
+    prev["_pairs"][0][1].pop("at_risk")
+    s = traj4.after_following(prev, {"index": 4}, 1)["sum"]
+    assert s["now"] == (None, 2) and s["at_risk"] == (None, None)
+    assert traj4.after_following(None, None, None)["sum"] == {}
+    for bad in (None, 7, "x", {"recommendations": "x", "at_risk": 3}, {"recommendations": [None]}):
+        assert traj4._now(bad) is None and traj4._at_risk(bad) is None
+
+
+def test_box_a_shows_the_counts_and_each_kept_recs_way():
+    prev = _prev_ways()
+    step = {"n": 2, "came": {"rank": 1, "word": "ACT", "trust": 1.0,
+                             "after": traj4.after_following(prev, {"index": 4}, 1)}}
+    box = ui_traj.part_a(step)
+    text = _text(_all(box, "tj-sum")[0])
+    assert "4 → 4" in _text(_all(box, "tj-sum-recs")[0])
+    assert "1 done · 3 kept · 1 new" in text and "gone" not in text
+    ways_line = " ".join(_text(_all(box, "tj-sum-ways")[0]).split())
+    assert "1 eased \u00b7 1 escalated \u00b7 1 same" in ways_line
+    assert "1 → 2" in _text(_all(box, "tj-sum-now")[0])
+    assert "2 → 1" in _text(_all(box, "tj-sum-risk")[0])
+    assert [x.__dict__.get("data-way") for x in _all(box, "tj-rec-line")] == [
+        "", "escalated", "eased", "same", ""]
+    ways = [_text(x) for x in _all(box, "tj-rec-way")]
+    assert ways == ["escalated · minutes → now, rank 2 → 1", "eased · later", "same", "new"]
+    assert "overall" not in _text(box).lower()                 # counts, never one blended word
+
+
+@pytest.mark.parametrize("bad", [None, 7, "x", [], {}, {"recs": "x", "now": [1], "kept": True}])
+def test_the_counts_take_any_value(bad):
+    got = ui_traj.sum_lines(bad)
+    assert got is None or "– → –" in _text(got)
+    assert ui_traj._pair(bad) == "– → –" and ui_traj._pair((3, None)) == "3 → –"

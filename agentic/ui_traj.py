@@ -139,6 +139,11 @@ def part_a(step: dict) -> Any:
     for r in after.get("recs") or []:
         mark, col = STATUS.get(r.get("status"), ("→", GREY))
         gone = r.get("status") == traj4.GONE
+        word = str(r.get("status") or "")
+        if r.get("way") in WAY:                   # a kept rec: calmer, more pressing, or the same
+            mark, col = WAY[r["way"]]
+            why = [w for w in (r.get("why") or []) if isinstance(w, str)]
+            word = r["way"] + (" \u00b7 " + ", ".join(why[:2]) if why else "")
         lines.append(html.Div([
             html.Span(mark, style={"width": "20px", "textAlign": "center", "color": col,
                                    "fontWeight": "700"}),
@@ -146,8 +151,10 @@ def part_a(step: dict) -> Any:
                       style={"fontWeight": "600" if r.get("status") == traj4.FOLLOWED else "400",
                              **({"textDecoration": "line-through", "color": GREY} if gone else {})}),
             rec_tag(came.get("word"), came.get("trust")) if r.get("status") == traj4.FOLLOWED
-            else html.Span(r.get("status"), style={"fontSize": "12px", "color": col}),
-        ], className="tj-rec-line", **{"data-status": str(r.get("status"))},
+            else html.Span(word, className="tj-rec-way", style={"fontSize": "12px", "color": col,
+                                                                "whiteSpace": "nowrap"}),
+        ], className="tj-rec-line", **{"data-status": str(r.get("status")),
+                                       "data-way": str(r.get("way") or "")},
             style={"display": "flex", "alignItems": "center", "gap": "8px", "padding": "3px 0"}))
     return html.Div([
         html.Div("A · After following the previous rec",
@@ -156,7 +163,8 @@ def part_a(step: dict) -> Any:
                  f"worked · {how}", style={**SMALL, "marginBottom": "12px"}),
         html.Div([
             html.Div([html.Div("Danger level", style={**SMALL, "marginBottom": "4px"}),
-                      level_blocks("before", lv[0]), level_blocks("after", lv[1])],
+                      level_blocks("before", lv[0]), level_blocks("after", lv[1]),
+                      sum_lines(after.get("sum"))],
                      style={"flex": "1"}),
             html.Div([html.Div("The recs", style={**SMALL, "marginBottom": "4px"}), *lines],
                      style={"flex": "1.6", "minWidth": "0"}),
@@ -165,6 +173,47 @@ def part_a(step: dict) -> Any:
                  className="tj-weak", style={"fontSize": "12px", "color": AMBER, "marginTop": "8px"})
         if came.get("weak") else None,
     ], className="tj-part tj-part-a", style=BOX)
+
+
+WAY = {traj4.EASED: ("\u2193", GREEN), traj4.ESCALATED: ("\u2191", RED),
+       traj4.SAME: ("\u2192", GREY)}
+
+
+def _pair(x: Any) -> str:
+    """'3 → 2' for a (before, after) pair; '–' for a side that is unknown."""
+    a, b = x if isinstance(x, (list, tuple)) and len(x) == 2 else (None, None)
+    one = lambda v: str(v) if isinstance(v, int) and not isinstance(v, bool) else "\u2013"  # noqa: E731
+    return f"{one(a)} \u2192 {one(b)}"
+
+
+def sum_lines(s: Any) -> Any:
+    """Under the danger level: what following the rec did to the whole
+    list (Sunny, 2026-12-15), as counts, never one blended word:
+    how many recs, how the kept ones went, how many say 'now', and how
+    many the model lists at risk. None with nothing to read."""
+    if not isinstance(s, dict) or not s:
+        return None
+    n = lambda k: s.get(k) if isinstance(s.get(k), int) and not isinstance(s.get(k), bool) else 0  # noqa: E731
+
+    def line(label: str, value: Any, note: Any = None, cls: str = "") -> Any:
+        return html.Div([html.Span(label, style={**SMALL, "width": "104px", "flex": "none"}),
+                         html.Span(value, style={"fontWeight": "600", "width": "52px",
+                                                 "flex": "none"}),
+                         html.Span(note, style={"fontSize": "12px"}) if note else None],
+                        className="tj-sum-line " + cls,
+                        style={"display": "flex", "alignItems": "baseline", "gap": "8px",
+                               "padding": "2px 0"})
+    parts = [f"{n(k)} {k}" for k in ("done", "kept", "gone", "new") if n(k)]
+    ways = [html.Span(f"{n('eased')} eased", style={"color": GREEN if n("eased") else GREY}),
+            " \u00b7 ",
+            html.Span(f"{n('escalated')} escalated", style={"color": RED if n("escalated") else GREY}),
+            " \u00b7 ", html.Span(f"{n('same')} same", style={"color": GREY})]
+    return html.Div([
+        line("Recs", _pair(s.get("recs")), " \u00b7 ".join(parts), "tj-sum-recs"),
+        line("The kept recs", str(n("kept")), ways, "tj-sum-ways") if n("kept") else None,
+        line("Say \u201cnow\u201d", _pair(s.get("now")), None, "tj-sum-now"),
+        line("At risk", _pair(s.get("at_risk")), "as the model lists them", "tj-sum-risk"),
+    ], className="tj-sum", style={"marginTop": "10px"})
 
 
 # ── B ───────────────────────────────────────────────────────────────────
