@@ -443,7 +443,7 @@ def take_card(step: dict, ctl: Any = None) -> Any:
     try:
         from agentic import grounding4
         tests = {t["rank"]: t for t in one_tests(step) if t.get("rank") is not None}
-        kids = uiv.takeaway_block(grounding4.gist(step["_tbl"]),
+        kids = uiv.takeaway_block(grounding4.gist(step["_tbl"]), attention=False,
                                   extra=lambda r: rec_buttons(step, ctl, r.get("rank"), tests))
     except Exception:
         return None
@@ -464,6 +464,75 @@ def unrelated_button(step: dict, ctl: Any) -> Any:
         className="tj-act tj-test-one", **{"data-do": "one"},
         style={**BTN, "padding": "3px 10px", "fontSize": "12px"}),
         className="tj-test-unrelated", style={"margin": "8px 0 0"})
+
+
+def _try_rows(step: Any) -> list[dict]:
+    rows = step.get("tries") if isinstance(step, dict) else None
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, (list, tuple)) else []
+
+
+def _lost(step: Any) -> list[dict]:
+    return [r for r in _try_rows(step) if r.get("unseen")]
+
+
+def attention_line(step: dict) -> Any:
+    """A very brief warning under the grey line: which try needs closer
+    attention (Sunny, 2026-12-15). None when every try was seen."""
+    lost = _lost(step)
+    if not lost:
+        return None
+    return html.Div("closer attention: " + " \u00b7 ".join(
+        f"try #{r.get('index')} (the model still saw {r.get('target')}"
+        + (f"; tried again as #{r['again']}" if r.get("again") else "") + ")" for r in lost),
+        className="tj-attention-line",
+        style={"fontSize": "12px", "color": RED, "marginBottom": "12px"})
+
+
+def tries_fold(step: dict) -> Any:
+    """The tries of this step, folded shut (Sunny, 2026-12-15: "what about
+    the table for tries?"): one row each with its picture, what was
+    removed and how many recs moved. The warning about a picture the model
+    did not see the change in sits on its own row, where it belongs. None
+    with no tries."""
+    rows = _try_rows(step)
+    if not rows:
+        return None
+    lost = _lost(step)
+    kids = []
+    for r in rows:
+        img = uiv.small_image(r.get("image"), 220) if r.get("image") else None
+        if r.get("unseen"):
+            word = html.Span(
+                "NOT COUNTED \u00b7 the model still saw " + str(r.get("target"))
+                + (f" (\u201c{r['still']}\u201d)" if r.get("still") else "")
+                + (f" \u00b7 tried again as #{r['again']}" if r.get("again") else ""),
+                className="tj-try-lost", style={"fontSize": "13px", "color": RED,
+                                                "fontWeight": "600"})
+        else:
+            n, of = r.get("moved"), r.get("of")
+            ok = all(isinstance(x, int) and not isinstance(x, bool) for x in (n, of))
+            word = html.Span(f"{n} of {of} recs moved" if ok else "",
+                             className="tj-try-moved", style={"fontSize": "13px", "color": INK})
+        kids.append(html.Div([
+            html.Span(f"#{r.get('index')}", style={"width": "26px", "color": GREY}),
+            html.Img(src=img, style={"width": "110px", "borderRadius": "4px", "display": "block"})
+            if img else html.Div(style={"width": "110px", "height": "62px", "borderRadius": "4px",
+                                        "background": "#e2e8f0"}),
+            html.Div([html.Div(f"{r.get('target')} {r.get('kind') or 'removed'}",
+                               style={"fontWeight": "600"}),
+                      html.Div("edit by hand" if r.get("by") == "hand" else "auto edit",
+                               style=SMALL)], style={"flex": "1", "minWidth": "0"}),
+            word,
+        ], className="tj-try-row", **{"data-unseen": "yes" if r.get("unseen") else "no"},
+            style={"display": "flex", "alignItems": "center", "gap": "12px", "padding": "6px 0",
+                   "borderBottom": "1px solid #e2e8f0"}))
+    return html.Details([
+        html.Summary([f"Tries at this step \u00b7 {len(rows)}",
+                      html.Span(f"  \u25cf {len(lost)} needs closer attention",
+                                style={"color": RED}) if lost else None],
+                     style={"cursor": "pointer", "fontSize": "13px", "color": GREY}),
+        html.Div(kids, style={"marginTop": "6px"}),
+    ], className="tj-tries-fold", style={"margin": "12px 0 4px"})
 
 
 LIVE_COL = {"queued": GREY, "editing": BLUE, "ready": AMBER, "running": BLUE, "done": GREEN,
@@ -533,13 +602,13 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
     tested = ", ".join(step.get("tested") or [])
     return html.Div(head + [
         html.Div(f"step {step['n']} · {step.get('n_tries')} tries · tested: {tested}"
-                 + (f" · not counted: {', '.join(step['unseen'])} (the model still saw it)"
-                    if step.get("unseen") else "")
                  + (" · still testing: these numbers are not final" if live else ""),
-                 style={**SMALL, "marginBottom": "12px"}),
+                 style={**SMALL, "marginBottom": "2px" if attention_line(step) else "12px"}),
+        attention_line(step),
         live,
         take_card(step, ctl) or take_table(step, (step.get("next") or {}).get("rank"), rec_id),
         unrelated_button(step, ctl),
+        tries_fold(step),
         rule_line(step),
         panel if panel is not None else next_line(step, last),
         html.Div("Feature summary", style={**SMALL, "margin": "18px 0 4px"}),

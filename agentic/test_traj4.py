@@ -672,7 +672,7 @@ def test_box_b_uses_the_scene_pages_take_away_card(monkeypatch):
              {"rank": None, "target": "tree_1", "about": "", "tested": False, "also": []}]
     monkeypatch.setattr(auto4, "one_tests", lambda info, tried, unseen=(): tests)
     # the scene page's card, with this page's buttons inside each rec's block
-    monkeypatch.setattr(uiv, "takeaway_block", lambda g, extra=None: [
+    monkeypatch.setattr(uiv, "takeaway_block", lambda g, extra=None, attention=True: [
         "THE SCENE CARD", extra({"rank": 1}), extra({"rank": 2})])
     box = ui_traj.part_b(step, ctl=_ctl())
     assert "THE SCENE CARD" in _text(_all(box, "tj-take-card"))
@@ -695,7 +695,7 @@ def test_box_b_uses_the_scene_pages_take_away_card(monkeypatch):
     monkeypatch.setattr(uiv, "takeaway_block",
                         lambda g, extra=None: (_ for _ in ()).throw(ValueError("x")))
     assert len(_all(ui_traj.part_b(step, ctl=_ctl()), "tj-take-row")) == 2
-    monkeypatch.setattr(uiv, "takeaway_block", lambda g, extra=None: [])
+    monkeypatch.setattr(uiv, "takeaway_block", lambda g, extra=None, attention=True: [])
     assert len(_all(ui_traj.part_b(step, ctl=_ctl()), "tj-take-row")) == 2
 
 
@@ -1111,3 +1111,84 @@ def test_full_auto_starts_the_path_with_the_steps_asked(monkeypatch):
     monkeypatch.setattr(ui, "_busy", lambda: True)
     assert ui.traj_auto_run(1, "?run=ui_r", "trust", 1) is dash.no_update
     assert spawned == []
+
+
+# ── the tries of a step, folded; the warning on its own try ──────────────
+def _tries_step():
+    step = _path()[1]
+    step["tries"] = [
+        {"index": 1, "target": "debris_1", "kind": "removed", "by": "auto", "image": "",
+         "moved": 1, "of": 3, "unseen": False, "still": "", "again": None},
+        {"index": 3, "target": "person_1", "kind": "removed", "by": "auto", "image": "",
+         "moved": 2, "of": 3, "unseen": True, "still": "trapped", "again": 4},
+        {"index": 4, "target": "person_1", "kind": "removed", "by": "hand", "image": "",
+         "moved": 1, "of": 3, "unseen": False, "still": "", "again": None}]
+    return step
+
+
+def test_the_tries_are_folded_and_the_warning_sits_on_its_try():
+    step = _tries_step()
+    box = ui_traj.part_b(step, ctl=_ctl())
+    fold = _all(box, "tj-tries-fold")
+    assert len(fold) == 1 and not getattr(fold[0], "open", False)       # shut by default
+    text = _text(fold[0])
+    assert "Tries at this step \u00b7 3" in text and "1 needs closer attention" in text
+    rows = _all(fold[0], "tj-try-row")
+    assert [r.__dict__.get("data-unseen") for r in rows] == ["no", "yes", "no"]
+    assert "1 of 3 recs moved" in _text(rows[0]) and "auto edit" in _text(rows[0])
+    assert "NOT COUNTED \u00b7 the model still saw person_1 (\u201ctrapped\u201d) " \
+           "\u00b7 tried again as #4" in _text(rows[1])
+    assert "recs moved" not in _text(rows[1]) and "edit by hand" in _text(rows[2])
+    # the very brief warning under the grey line
+    line = _all(box, "tj-attention-line")
+    assert len(line) == 1
+    assert _text(line[0]) == "closer attention: try #3 (the model still saw person_1; tried again as #4)"
+
+
+def test_no_warning_and_no_mark_when_every_try_was_seen():
+    step = _tries_step()
+    step["tries"] = [r for r in step["tries"] if not r["unseen"]]
+    box = ui_traj.part_b(step, ctl=_ctl())
+    assert _all(box, "tj-attention-line") == []
+    assert "needs closer attention" not in _text(_all(box, "tj-tries-fold")[0])
+
+
+@pytest.mark.parametrize("bad", [None, 7, "x", [], [None, 3, "y"], [{}], [{"unseen": True}]])
+def test_the_tries_fold_never_raises(bad):
+    step = _path()[1]
+    step["tries"] = bad
+    box = ui_traj.part_b(step, ctl=_ctl())
+    assert box is not None
+    assert ui_traj.tries_fold({"tries": bad}) is None or "Tries at this step" in _text(
+        ui_traj.tries_fold({"tries": bad}))
+
+
+def test_the_scene_pages_red_box_is_not_drawn_on_this_page():
+    from agentic import ui_intervene as uiv
+    g = {"unseen": [{"index": 3, "object": "person_1", "state": "trapped"}]}
+    try:
+        with_box = uiv.takeaway_block(g)
+        without = uiv.takeaway_block(g, attention=False)
+    except Exception:
+        pytest.skip("the card needs a fuller gist")
+    assert "CLOSER ATTENTION" not in _text(without)
+    if with_box:
+        assert "CLOSER ATTENTION" in _text(with_box)
+
+
+def test_try_rows_read_what_the_table_says_about_each_try(tmp_path):
+    (tmp_path / "ui_a").mkdir()
+    (tmp_path / "ui_a" / "pic.jpg").write_bytes(b"x")
+    pairs = [({"index": 1, "target": "person_1", "after_run": "ui_a", "edit_source": "auto"},
+              {"image_filename": "pic.jpg"}),
+             ({"index": 2, "target": "person_1", "after_run": "ui_gone"}, {"image_filename": "pic.jpg"}),
+             None, 7, ("x",), ({"index": 3}, None)]
+    cols = [{"index": 1, "unseen": True, "moved": 2, "of": 3, "attention": {"state": "trapped"}},
+            {"index": 2, "moved": 1, "of": 3}, None, "x"]
+    rows = traj4.try_rows(pairs, cols, tmp_path)
+    assert [r["index"] for r in rows] == [1, 2, 3]
+    assert rows[0]["unseen"] and rows[0]["still"] == "trapped" and rows[0]["again"] == 2
+    assert rows[0]["by"] == "auto" and rows[0]["image"].endswith("pic.jpg")
+    assert rows[1]["by"] == "hand" and rows[1]["image"] == "" and not rows[1]["unseen"]
+    for bad in (None, 7, "x", [None], {}):
+        assert traj4.try_rows(bad, bad, tmp_path) == []

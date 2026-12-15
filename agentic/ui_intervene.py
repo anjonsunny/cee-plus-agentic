@@ -4024,7 +4024,7 @@ def _extra_of(extra: Any, r: Any) -> list:
     return [x] if x is not None else []
 
 
-def takeaway_block(g: Any, extra: Any = None) -> list:
+def takeaway_block(g: Any, extra: Any = None, attention: bool = True) -> list:
     """The take-away card with the small red box beside it (Sunny,
     2026-12-04): a bold headline, then ONE ROW PER RECOMMENDATION with the
     features it declares as pills (green = moved it, struck out = did not,
@@ -4167,7 +4167,9 @@ def takeaway_block(g: Any, extra: Any = None) -> list:
             if isinstance(a, dict) and isinstance(a.get("object"), str) and a.get("object")
             and isinstance(a.get("state"), str) and a.get("state")]
     out = [card]
-    if seen:
+    # attention=False: the page shows that warning on the try itself
+    # (the trajectory page, whose tries sit in a folded list)
+    if seen and attention:
         out.append(html.Div(
             [html.Div(f"CLOSER ATTENTION \u00b7 {len(seen)}", className="iv-attention-flag",
                       title=ATTENTION_TIP,

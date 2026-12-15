@@ -80,7 +80,8 @@ def step_data(run_dir: Any, runs_dir: Any) -> dict:
     `ok` False (with `why`) when the run cannot be read. Never raises."""
     run_dir = Path(str(run_dir))
     out: dict = {"run": run_dir.name, "ok": False, "why": "", "image": "", "level": None,
-                 "recs": [], "n_tries": 0, "tested": [], "unseen": [], "take": [], "features": [],
+                 "recs": [], "n_tries": 0, "tested": [], "unseen": [], "tries": [], "take": [],
+                 "features": [],
                  "_tbl": None, "_pairs": [], "_info": None}
     try:
         info = uiv.base_info(run_dir)
@@ -110,7 +111,7 @@ def step_data(run_dir: Any, runs_dir: Any) -> dict:
         out.update(_tbl=tbl, _pairs=pairs, n_tries=len(pairs),
                    tested=seen if cols else list(dict.fromkeys(
                        str(t.get("target") or "") for t, _a in pairs)),
-                   unseen=lost,
+                   unseen=lost, tries=try_rows(pairs, cols, runs_dir),
                    take=[r for r in _list(_dict(grounding4.takeaway(grounding4.gist(tbl)))
                                           .get("rows")) if isinstance(r, dict)])
         cmp = declared4.compare(before, uiv.seen_pairs(tbl, pairs))
@@ -118,6 +119,39 @@ def step_data(run_dir: Any, runs_dir: Any) -> dict:
     except Exception as exc:                      # a record the tables cannot read
         out["why"] = f"the tries of this run could not be read: {exc}"
     return out
+
+
+def try_rows(pairs: Any, cols: Any, runs_dir: Any) -> list[dict]:
+    """One row per try of a step, for the folded list on the page:
+      {"index", "target", "kind", "by": hand | auto, "image", "moved", "of",
+       "unseen": the model still saw the thing, "still": the state it still
+       gave it, "again": the later try of the same thing that was seen}
+    Never raises; a broken pair is left out."""
+    rows: list[dict] = []
+    by_index = {c.get("index"): c for c in _list(cols) if isinstance(c, dict)}
+    for pair in _list(pairs):
+        try:
+            t, a = pair
+            t, a = _dict(t), _dict(a)
+            c = _dict(by_index.get(t.get("index")))
+            img = Path(str(runs_dir)) / str(t.get("after_run") or "") / str(a.get("image_filename") or "")
+            rows.append({"index": t.get("index"), "target": str(t.get("target") or ""),
+                         "kind": uiv.kind_of(t), "after_run": str(t.get("after_run") or ""),
+                         "by": "auto" if t.get("edit_source") == "auto" else "hand",
+                         "image": str(img) if a.get("image_filename") and img.is_file() else "",
+                         "moved": c.get("moved"), "of": c.get("of"),
+                         "unseen": bool(c.get("unseen")),
+                         "still": str(_dict(c.get("attention")).get("state")
+                                      or _dict(c.get("edit")).get("saw") or ""),
+                         "again": None})
+        except Exception:
+            continue
+    for r in rows:
+        if r["unseen"]:
+            r["again"] = next((o["index"] for o in rows if o["target"] == r["target"]
+                               and not o["unseen"] and isinstance(o["index"], int)
+                               and isinstance(r["index"], int) and o["index"] > r["index"]), None)
+    return rows
 
 
 def feature_rows(cmp: Any) -> list[dict]:
