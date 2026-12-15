@@ -6896,6 +6896,32 @@ _TRAJ_PAGE = html.Div([
     # ONE START (Sunny, 2026-12-14: "see a single UI and then start it").
     # The button starts agentic/auto4.trajectory as a program of its own;
     # this page only reads the progress it writes.
+    # FULL AUTO sits at the top (Sunny, 2026-12-15: "Full auto should be at
+    # the top"): it is about the whole path, not one step.
+    html.Div([
+        html.Span("FULL AUTO", style={"fontSize": "11px", "fontWeight": "700",
+                                      "letterSpacing": ".06em"}),
+        html.Span("steps", style={"fontSize": "12px", "color": "#64748b"}),
+        dcc.Input(id="traj-steps", type="number", min=1, max=5, step=1, value=1,
+                  persistence=True, persistence_type="session",
+                  style={"width": "54px", "padding": "6px", "borderRadius": "6px",
+                         "border": "1px solid #cbd5e1"}),
+        html.Button("Run", id="traj-auto-run", n_clicks=0,
+                    style={"fontWeight": "700", "padding": "6px 18px", "background": "#2563eb",
+                           "color": "#fff", "border": "none", "borderRadius": "6px",
+                           "cursor": "pointer"}),
+        html.Span("each step: test all recs, follow the best one \u00b7 about 43 min a step "
+                  "\u00b7 nobody checks the pictures",
+                  style={"fontSize": "12px", "color": "#64748b"}),
+        html.Span("best rec by", style={"fontSize": "12px", "color": "#64748b",
+                                        "marginLeft": "auto"}),
+        dcc.RadioItems(id="traj-by-pick", value="trust", inline=True,
+                       options=[{"label": " trust", "value": "trust"},
+                                {"label": " rank", "value": "rank"}],
+                       persistence=True, persistence_type="local", style={"fontSize": "12px"}),
+    ], id="traj-full-auto",
+        style={"display": "flex", "alignItems": "center", "gap": "10px", "marginTop": "12px",
+               "padding": "10px 12px", "borderRadius": "8px", "background": "#f1f5f9"}),
     html.Div([
         html.Button("Stop", id="traj-stop", n_clicks=0,
                     style={"padding": "6px 12px", "borderRadius": "6px", "cursor": "pointer",
@@ -7014,14 +7040,29 @@ def traj_steps(values: Any) -> int:
     return 1
 
 
-@app.callback(Output("traj-by", "data"),
-              Input({"type": "traj-pick-by", "run": ALL}, "value"), State("traj-by", "data"),
+@app.callback(Output("traj-by", "data"), Input("traj-by-pick", "value"),
+              State("traj-by", "data"))
+def traj_pick_by(value, now):
+    """'best rec by' at the top: what it says is kept for every button
+    that lets the rule pick. The same value again changes nothing."""
+    return value if value in ("trust", "rank") and value != now else dash.no_update
+
+
+@app.callback(Output("traj-started", "data", allow_duplicate=True),
+              Input("traj-auto-run", "n_clicks"),
+              State("url", "search"), State("traj-by", "data"), State("traj-steps", "value"),
               prevent_initial_call=True)
-def traj_pick_by(values, now):
-    """'pick the rec by' is drawn inside the step; what it says is kept
-    here. Being drawn again changes nothing (no loop)."""
-    v = next((x for x in (values or []) if x in ("trust", "rank")), None)
-    return v if v and v != now else dash.no_update
+def traj_auto_run(clicks, search, by, steps):
+    """FULL AUTO: the path walked with no hand in between, as a program of
+    its own (it takes the models in turn for a long time)."""
+    from agentic import auto4
+    root = _traj_root(search)
+    if not clicks or not root or auto4.alive(auto4.load_status(root)) or _busy():
+        return dash.no_update
+    _traj_spawn(root, ["--trajectory", "--by", "rank" if by == "rank" else "trust",
+                       "--depth", str(traj_steps(steps)), "--stop-at-new"],
+                {"step": 0, "phase": ""})
+    return time.time()
 
 
 def _traj_spawn(root: str, args: list[str], first: dict) -> None:
@@ -7048,12 +7089,11 @@ def _clicked() -> bool:
 @app.callback(Output("traj-started", "data", allow_duplicate=True),
               Input({"type": "traj-act", "do": ALL, "run": ALL, "rank": ALL, "step": ALL},
                     "n_clicks"),
-              State("url", "search"), State("traj-by", "data"),
-              State({"type": "traj-steps", "run": ALL}, "value"), prevent_initial_call=True)
-def traj_act(_clicks, search, by, steps=None):
-    """One button of the step's WHAT NEXT panel. WITH YOU: one part of a
-    step (agentic/auto4.act). FULL AUTO, and 'test all, then make the next
-    step': the path walked with no hand in between (auto4.trajectory)."""
+              State("url", "search"), State("traj-by", "data"), prevent_initial_call=True)
+def traj_act(_clicks, search, by):
+    """One button of the step's WHAT NEXT panel: one part of a step
+    (agentic/auto4.act), or 'test all, then make the next step' (the path
+    walked one step with no hand in between, auto4.trajectory)."""
     from agentic import auto4
     trig = ctx.triggered_id
     root = _traj_root(search)
@@ -7072,11 +7112,8 @@ def traj_act(_clicks, search, by, steps=None):
             auto4.mark_followed(run, rank, how)
             return time.time()
         return dash.no_update
-    if do in ("auto", "auto1"):
-        # auto1: test all recs, follow the best one, stop at the new step.
-        # auto: the same, as many times as the 'steps' box says.
-        n = traj_steps(steps) if do == "auto" else 1
-        _traj_spawn(root, ["--trajectory", "--by", how, "--depth", str(n), "--stop-at-new"],
+    if do == "auto1":                             # test all recs, follow the best one, stop
+        _traj_spawn(root, ["--trajectory", "--by", how, "--depth", "1", "--stop-at-new"],
                     {"step": trig.get("step"), "phase": ""})
         return time.time()
     if do not in auto4.ACTS:
@@ -7175,8 +7212,6 @@ def traj_show(pathname, search, by, selected, _ver, _pressed):
                 # the tries of this step, shown while a program is making them
                 "live": auto4.live(newest.get("run")) if working_on == newest.get("run") else [],
                 "by": "rank" if by == "rank" else "trust",
-                "by_id": lambda name: {"type": "traj-pick-by", "run": name},
-                "steps_id": lambda name: {"type": "traj-steps", "run": name},
                 # what 'test all recs' would remove on this step now
                 "todo": [] if busy else auto4.step_todo(newest.get("run")),
                 "act_id": lambda do, name, rank, n: {"type": "traj-act", "do": do, "run": name,

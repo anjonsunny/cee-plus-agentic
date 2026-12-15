@@ -870,14 +870,16 @@ def test_an_untested_step_offers_test_all_and_test_all_then_move_on():
     step = _step([(None, None), (None, None)], n=1)
     step["next"] = {**traj4.choose(step), "try": None}
     box = ui_traj.part_b(step, ctl={**_ctl(), "todo": TODO})
-    assert _acts(box) == [("all", 0), ("auto1", 0), ("auto", 0)]
+    assert _acts(box) == [("all", 0), ("auto1", 0)]
     assert [_text(b) for b in _all(box, "tj-act")] == [
         "Test all recs \u00b7 2 removals \u00b7 about 17 min",
-        "Test all, then make step 2 \u00b7 about 26 min", "Run"]
+        "Test all, then make step 2 \u00b7 about 26 min"]
     text = _text(box)
-    assert "WITH YOU" in text and "FULL AUTO" in text and "removes: fire_1, car_1" in text
-    assert "agentic.auto4" not in text and "at the top" not in text
-    assert len(_all(box, "tj-steps")) == 1 and len(_all(box, "tj-pick-by")) == 1
+    assert "WITH YOU" in text and "removes: fire_1, car_1" in text
+    assert "agentic.auto4" not in text
+    # FULL AUTO is at the top of the page, not on the step
+    assert "FULL AUTO" in text and len(_all(box, "tj-full-auto")) == 0
+    assert "the rule picks by trust" in text
     # while a program works, and with nothing to press with, no buttons
     assert _acts(ui_traj.part_b(step, ctl={**_ctl(busy=True), "todo": TODO})) == []
     assert _acts(ui_traj.part_b(step)) == [] and "Not tested yet." in _text(ui_traj.part_b(step))
@@ -888,7 +890,7 @@ def test_a_broken_todo_list_reads_as_nothing_to_test(bad):
     step = _path()[1]
     step["next"].update(on="spill_1", by_hand=False)
     box = ui_traj.part_b(step, ctl={**_ctl(), "todo": bad})
-    assert _acts(box) == [("edit", 1), ("auto", 0)]
+    assert _acts(box) == [("edit", 1)]
     assert len(_all(box, "tj-all-tested")) == 1
 
 
@@ -896,21 +898,21 @@ def test_what_next_on_a_tested_step_is_make_the_next_step():
     step = _path()[1]
     step["next"].update(on="spill_1", by_hand=False)
     box = ui_traj.part_b(step, ctl=_ctl())
-    assert _acts(box) == [("edit", 1), ("auto", 0)]
+    assert _acts(box) == [("edit", 1)]
     text = _text(box)
     assert "WHAT NEXT" in text and "remove spill_1 and show me the picture" in text
     assert "All recs of this step are tested." in text and "Next to follow:" not in text
     # a rec that names nothing removable: no button for it, the reason
     step["next"].update(on="")
     box = ui_traj.part_b(step, ctl=_ctl())
-    assert _acts(box) == [("auto", 0)] and len(_all(box, "tj-cannot")) == 1
+    assert _acts(box) == [] and len(_all(box, "tj-cannot")) == 1
 
 
 def test_an_untested_step_can_be_followed_by_hand():
     step = _step([(None, None), (None, None)], n=1)
     step["next"] = {**traj4.choose(step), "try": None, "on": "", "by_hand": False}
     box = ui_traj.part_b(step, ctl={**_ctl(), "todo": TODO})
-    assert _acts(box) == [("all", 0), ("auto1", 0), ("auto", 0)]
+    assert _acts(box) == [("all", 0), ("auto1", 0)]
     assert "press \u201cfollow this rec\u201d on one above" in _text(box)
     # each rec has its own 'follow this rec', tested or not
     assert len(_all(box, "tj-plain-rec")) == 2
@@ -918,7 +920,7 @@ def test_an_untested_step_can_be_followed_by_hand():
     # chosen by hand: it can be followed without the tries
     step["next"] = {**traj4.choose(step, rank=2), "try": None, "on": "fire_1", "by_hand": True}
     box = ui_traj.part_b(step, ctl={**_ctl(), "todo": TODO})
-    assert _acts(box) == [("all", 0), ("auto1", 0), ("edit", 2), ("auto", 0)]
+    assert _acts(box) == [("all", 0), ("auto1", 0), ("edit", 2)]
     assert "you chose it" in _text(box) and "Make step 2 \u00b7 remove fire_1" in _text(box)
 
 
@@ -926,24 +928,11 @@ def test_follow_is_instant_when_the_picture_exists():
     step = _path()[1]
     step["next"].update(on="spill_1", by_hand=False, **{"try": 4})
     box = ui_traj.part_b(step, ctl=_ctl())
-    assert _acts(box) == [("follow", 1), ("auto", 0)]
+    assert _acts(box) == [("follow", 1)]
     assert "Make step 2 \u00b7 its picture exists already (try #4), nothing new is run" in _text(box)
 
 
-def test_the_rule_choice_is_drawn_in_the_panel_with_what_is_on_record():
-    step = _path()[1]
-    step["next"].update(on="spill_1", by_hand=False)
-    for by in ("rank", "trust", None, 7):
-        box = ui_traj.part_b(step, ctl={**_ctl(), "by": by,
-                                        "by_id": lambda run: {"type": "traj-pick-by", "run": run},
-                                        "steps_id": lambda run: {"type": "traj-steps", "run": run}})
-        pick = _all(box, "tj-pick-by")[0]
-        assert pick.value == ("rank" if by == "rank" else "trust")
-        assert pick.id == {"type": "traj-pick-by", "run": "ui_s1"}
-        assert _all(box, "tj-steps")[0].id == {"type": "traj-steps", "run": "ui_s1"}
-
-
-def test_nothing_to_choose_at_the_top_of_the_page():
+def test_only_full_auto_is_at_the_top_of_the_page():
     from agentic import ui
 
     def ids(node, out):
@@ -956,7 +945,9 @@ def test_nothing_to_choose_at_the_top_of_the_page():
             ids(getattr(node, "children", None), out)
         return out
     got = ids(ui._TRAJ_PAGE, [])
-    for want in ("traj-stop", "traj-status", "traj-body", "traj-tick", "traj-by"):
+    # FULL AUTO is the one thing at the top: steps, Run, and how the rule picks
+    for want in ("traj-stop", "traj-status", "traj-body", "traj-tick", "traj-by",
+                 "traj-full-auto", "traj-steps", "traj-auto-run", "traj-by-pick"):
         assert got.count(want) == 1
     for gone in ("traj-run", "traj-depth", "traj-mode", "traj-auto-ctl"):
         assert gone not in got
@@ -987,15 +978,6 @@ def test_the_words_beside_the_stop_button():
 def test_the_steps_box_is_read_as_one_to_five(typed, want):
     from agentic import ui
     assert ui.traj_steps(typed) == want
-
-
-def test_pick_by_is_kept_and_being_drawn_again_changes_nothing():
-    import dash
-    from agentic import ui
-    assert ui.traj_pick_by(["rank"], "trust") == "rank"
-    assert ui.traj_pick_by(["trust"], "trust") is dash.no_update      # drawn again: no loop
-    for bad in ([], None, [None], ["x"], [7]):
-        assert ui.traj_pick_by(bad, "trust") is dash.no_update
 
 
 # ── test all recs: the engine ──────────────────────────────────────────
@@ -1090,3 +1072,42 @@ def test_no_callback_reads_a_control_that_is_gone():
     src = inspect.getsource(ui)
     for gone in ('"traj-by", "value"', '"traj-mode"', '"traj-depth"', '"traj-run"'):
         assert gone not in src
+
+
+def test_the_panel_says_how_the_rule_picks():
+    step = _path()[1]
+    step["next"].update(on="spill_1", by_hand=False)
+    for by, want in (("rank", "rank"), ("trust", "trust"), (None, "trust"), (7, "trust")):
+        box = ui_traj.part_b(step, ctl={**_ctl(), "by": by})
+        assert f"the rule picks by {want}" in _text(_all(box, "tj-by-note")[0])
+
+
+def test_best_rec_by_is_kept_and_the_same_value_changes_nothing():
+    import dash
+    from agentic import ui
+    assert ui.traj_pick_by("rank", "trust") == "rank"
+    assert ui.traj_pick_by("trust", "trust") is dash.no_update
+    for bad in ([], None, "x", 7, ["rank"]):
+        assert ui.traj_pick_by(bad, "trust") is dash.no_update
+
+
+def test_full_auto_starts_the_path_with_the_steps_asked(monkeypatch):
+    import dash
+    from agentic import auto4, ui
+    spawned = []
+    monkeypatch.setattr(ui, "_traj_spawn", lambda root, args, first: spawned.append((root, args)))
+    monkeypatch.setattr(ui, "_traj_root", lambda search: "ui_r" if search else "")
+    monkeypatch.setattr(ui, "_busy", lambda: False)
+    monkeypatch.setattr(auto4, "load_status", lambda root, edits_dir=None: {})
+    assert ui.traj_auto_run(1, "?run=ui_r", "rank", 3) is not dash.no_update
+    assert spawned == [("ui_r", ["--trajectory", "--by", "rank", "--depth", "3", "--stop-at-new"])]
+    spawned.clear()
+    ui.traj_auto_run(1, "?run=ui_r", None, "many")            # a bad box: one step, by trust
+    assert spawned[0][1][2:5] == ["trust", "--depth", "1"]
+    # not a real press, no run on the page, or something already working: nothing starts
+    spawned.clear()
+    assert ui.traj_auto_run(0, "?run=ui_r", "trust", 1) is dash.no_update
+    assert ui.traj_auto_run(1, "", "trust", 1) is dash.no_update
+    monkeypatch.setattr(ui, "_busy", lambda: True)
+    assert ui.traj_auto_run(1, "?run=ui_r", "trust", 1) is dash.no_update
+    assert spawned == []

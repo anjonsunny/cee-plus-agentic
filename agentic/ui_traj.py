@@ -269,13 +269,13 @@ BTN_GO = {**BTN, "background": BLUE, "color": "#fff", "border": "none", "fontWei
 
 
 def next_panel(step: dict, ctl: dict) -> Any:
-    """What can be done at the newest step, in two rows (Sunny, 2026-12-15):
-      WITH YOU   test all recs · make the next step · or both in one press
-      FULL AUTO  as many steps as the box says: test all, follow the best
-    A waiting picture comes first: look, then say yes. `ctl`: {"act_id":
-    f(do, run, rank, step), "pending": the waiting picture or None, "busy":
-    a program is working, "todo": the removals 'test all' would make,
-    "by": trust | rank, "by_id" / "steps_id": f(run)}."""
+    """What can be done at the newest step WITH YOU (Sunny, 2026-12-15):
+    test all recs · make the next step · or both in one press. (FULL AUTO
+    is at the top of the page: it is about the whole path.) A waiting
+    picture comes first: look, then say yes. `ctl`: {"act_id": f(do, run,
+    rank, step), "pending": the waiting picture or None, "busy": a program
+    is working, "todo": the removals 'test all' would make, "by": trust |
+    rank}."""
     act_id, wait, n = ctl["act_id"], ctl.get("pending"), step["n"]
     nxt = step.get("next") or {}
     box = {"marginTop": "16px", "padding": "12px 14px", "borderRadius": "8px",
@@ -312,7 +312,6 @@ def next_panel(step: dict, ctl: dict) -> Any:
                      style={"display": "flex", "gap": "8px", "marginTop": "10px"}),
         ], className="tj-what-next tj-review", style=box)
     from agentic import auto4
-    from dash import dcc
     unit = auto4.EDIT_MIN + auto4.RUN_MIN
     todo = ctl.get("todo") if isinstance(ctl.get("todo"), (list, tuple)) else []
     todo = [t for t in todo if isinstance(t, dict) and t.get("target")]
@@ -320,7 +319,6 @@ def next_panel(step: dict, ctl: dict) -> Any:
     label = {"fontSize": "11px", "fontWeight": "700", "letterSpacing": ".06em", "color": INK,
              "width": "86px", "flex": "none", "paddingTop": "8px"}
     by = "rank" if ctl.get("by") == "rank" else "trust"
-    by_id, steps_id = ctl.get("by_id"), ctl.get("steps_id")
 
     # ── WITH YOU: test, move on, or both (Sunny, 2026-12-15) ──
     mine: list = []
@@ -363,34 +361,11 @@ def next_panel(step: dict, ctl: dict) -> Any:
             mine.append(button(f"Make step {n + 1} \u00b7 remove {nxt['on']} and show me the "
                                "picture (about 3 min)", "edit", nxt["rank"], go=not todo))
 
-    # ── FULL AUTO: N times "test all recs, follow the best one" ──
-    auto: list = [
-        html.Span("steps", style={**SMALL, "paddingTop": "8px"}),
-        dcc.Input(id=steps_id(step["run"]) if steps_id else "tj-steps", type="number", min=1,
-                  max=5, step=1, value=1, persistence=True, persistence_type="session",
-                  className="tj-steps", style={"width": "54px", "padding": "6px",
-                                               "borderRadius": "6px", "border": "1px solid #cbd5e1"}),
-        button("Run", "auto"),
-        html.Span(f"each step: test all recs, follow the best one \u00b7 about "
-                  f"{auto4.STEP_MINUTES} min a step \u00b7 nobody checks the pictures",
-                  style={**SMALL, "paddingTop": "8px"}),
-    ]
-    pick = html.Div([
-        html.Span("the rule picks the rec by", style=SMALL),
-        dcc.RadioItems(id=by_id(step["run"]) if by_id else "tj-by", value=by, inline=True,
-                       options=[{"label": " trust (best tested rec)", "value": "trust"},
-                                {"label": " rank (the model\u2019s #1)", "value": "rank"}],
-                       className="tj-pick-by", style={"fontSize": "12px"}),
-    ], style={"display": "flex", "gap": "8px", "alignItems": "center", "marginTop": "12px"})
     kids = [head,
             html.Div([html.Div("WITH YOU", style=label), html.Div(mine, style={"flex": "1"})],
                      className="tj-with-you", style={"display": "flex", "gap": "10px"}),
-            html.Div([html.Div("FULL AUTO", style=label),
-                      html.Div(auto, style={"display": "flex", "gap": "8px", "flexWrap": "wrap"})],
-                     className="tj-full-auto",
-                     style={"display": "flex", "gap": "10px", "marginTop": "14px",
-                            "paddingTop": "12px", "borderTop": "1px solid #e2e8f0"}),
-            pick]
+            html.Div(f"the rule picks by {by} \u00b7 change it at the top, beside FULL AUTO",
+                     className="tj-by-note", style={**SMALL, "marginTop": "10px"})]
     return html.Div(kids, className="tj-what-next", style=box)
 
 
