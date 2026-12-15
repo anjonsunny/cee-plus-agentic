@@ -287,6 +287,86 @@ def one_tests(info: Any, tried: Any = (), unseen: Any = ()) -> list[dict]:
     return out
 
 
+MAX_DRAWS = 2      # a thing the model still saw is drawn once more, then left
+
+
+def all_tests(info: Any, tried: Any = (), unseen: Any = (), plan: Any = ()) -> list[dict]:
+    """TEST ALL RECS (Sunny, 2026-12-15): the removals still to make on a
+    step so every recommendation has its own try: one per rec, shared when
+    two recs are tested by the same thing, then one unrelated thing when
+    none was tried yet. A thing already drawn MAX_DRAWS times is left.
+    `plan`: the step's plan items (for the draws so far). Never raises."""
+    out: list[dict] = []
+    try:
+        rows = one_tests(info, tried, unseen)
+        draws: dict[str, int] = {}
+        for x in plan or ():
+            if isinstance(x, dict) and x.get("status") in ("ready", "running", "done"):
+                draws[str(x.get("target"))] = draws.get(str(x.get("target")), 0) + 1
+        recs = [r for r in rows if r.get("rank") is not None]
+        for r in recs:
+            t = r.get("target")
+            if not t or r.get("tested") or draws.get(t, 0) >= MAX_DRAWS \
+                    or any(o["target"] == t for o in out):
+                continue
+            out.append({"why": f"rec #{r['rank']}", "target": t, "kind": uiv.REMOVED,
+                        "follow": None, "seed": EDIT_SEED + draws.get(t, 0),
+                        **({"about": r["about"]} if r.get("about") else {})})
+        # an unrelated thing: only when none of the things tried is one
+        own: set[str] = set()
+        for r in recs:
+            for k in (r.get("target"), r.get("about")):
+                if k:
+                    own |= set(uiv.pick_unit(info, str(k))) | {str(k)}
+        seen = {str(t) for t in (tried or ())} if isinstance(tried, (list, tuple, set)) else set()
+        free = next((r for r in rows if r.get("rank") is None and r.get("target")), None)
+        if free and not (seen - own):
+            out.append({"why": PICK_UNRELATED, "target": free["target"], "kind": uiv.REMOVED,
+                        "follow": None, "seed": EDIT_SEED})
+    except Exception:
+        return out
+    return out
+
+
+def step_todo(run: str, edits_dir: Path | None = None) -> list[dict]:
+    """The removals 'test all recs' would make on this step now."""
+    info = uiv.base_info(RUNS_DIR / run)
+    if info is None:
+        return []
+    keep = load_plan(run, edits_dir)
+    lost = unseen_on(run)
+    tried = {str(x.get("target")) for x in keep
+             if x.get("status") in ("ready", "running", "done")} - lost
+    try:
+        from agentic import traj4
+        tried |= {str(t) for t in traj4.step_data(RUNS_DIR / run, RUNS_DIR).get("tested") or []}
+    except Exception:
+        pass
+    return all_tests(info, tried, lost, keep)
+
+
+def _test_all(run: str, say: Callable[[str], None], edits_dir: Path | None = None,
+              again: bool = False) -> str:
+    """Every removal of step_todo: the pictures, then the model on each.
+    `again`: a thing the model still saw is drawn once more (full auto has
+    nobody to look at the picture). "" or why nothing was done."""
+    info = uiv.base_info(RUNS_DIR / run)
+    if info is None:
+        return "this step's run cannot be read"
+    for go in range(2 if again else 1):
+        todo = step_todo(run, edits_dir)
+        if not todo:
+            return "" if go else "every recommendation of this step is tested already"
+        if go:
+            say("drawn again: " + ", ".join(t["target"] for t in todo))
+        keep = load_plan(run, edits_dir)
+        items = stage_edit(info, edits_dir, say=say, todo=todo, keep=keep)
+        new = {x.get("n") for x in items[len(keep):] if x.get("status") == "ready"}
+        if new:
+            stage_run(run, edits_dir, say=say, only=new)
+    return ""
+
+
 def unseen_on(run: str) -> set[str]:
     """The things removed on this step that the model still named after
     (and no other try of them was seen). Empty when it cannot be read."""
@@ -670,11 +750,11 @@ def plan_component(info: Any, edits_dir: Path | None = None) -> list:
 
 # ── the whole path, from one start (the RUN button of the trajectory page) ─
 STATUS_FILE = "trajectory.json"
-STEP_MINUTES = 30          # measured on E: 3 edits + 3 runs, and the step's own edit + run
+STEP_MINUTES = 43          # about: four removals to test a step, and the step's own edit + run
 
 
 EDIT_MIN, RUN_MIN = 2.5, 6.0     # measured on E: one edit, one run of the subject
-TEST_MIN = 3 * (EDIT_MIN + RUN_MIN)     # testing a step: three edits, three runs
+TEST_MIN = 4 * (EDIT_MIN + RUN_MIN)     # testing a step: about four removals (every rec + one unrelated)
 MAKE_MIN = EDIT_MIN + RUN_MIN           # making a step: one edit, one run
 
 
@@ -733,10 +813,15 @@ def _save_status(root: str, status: dict, edits_dir: Path | None = None) -> None
 
 
 def _test_step(run: str, say: Callable[[str], None]) -> None:
+    """The older test: the three picks (recs' graph, own graph, unrelated)."""
     info = uiv.base_info(RUNS_DIR / run)
     if info is not None:
         stage_edit(info, say=say)
         stage_run(run, say=say)
+
+
+def _test_all_auto(run: str, say: Callable[[str], None]) -> None:
+    _test_all(run, say, again=True)
 
 
 def _edit_step(run: str, target: str, rank: Any, say: Callable[[str], None],
@@ -763,9 +848,10 @@ def _edit_step(run: str, target: str, rank: Any, say: Callable[[str], None],
     return ""
 
 
-def _make_step(run: str, target: str, rank: Any, say: Callable[[str], None]) -> str:
+def _make_step(run: str, target: str, rank: Any, say: Callable[[str], None],
+               seed: int = EDIT_SEED) -> str:
     """The picture of the recommendation done, and the model asked on it."""
-    why = _edit_step(run, target, rank, say)
+    why = _edit_step(run, target, rank, say, seed)
     if not why:
         stage_run(run, say=say)
     return why
@@ -883,14 +969,16 @@ def mark_followed(run: Any, rank: Any, by: str = "hand", edits_dir: Path | None 
     set_follow(run, rank, how, True, edits_dir)
 
 
-ACTS = {"one": ("testing", EDIT_MIN + RUN_MIN), "test": ("testing", TEST_MIN), "edit": ("editing", EDIT_MIN),
+ACTS = {"one": ("testing", EDIT_MIN + RUN_MIN), "test": ("testing", TEST_MIN),
+        "all": ("testing", TEST_MIN), "edit": ("editing", EDIT_MIN),
         "redo": ("editing", EDIT_MIN), "accept": ("asking", RUN_MIN)}
 
 
 def act(root: str, run: str, what: str, rank: Any = None, step: Any = None,
         say: Callable[[str], None] = print, edits_dir: Path | None = None,
         test: Callable[..., Any] | None = None, edit: Callable[..., str] | None = None,
-        ask: Callable[..., Any] | None = None, one: Callable[..., str] | None = None) -> dict:
+        ask: Callable[..., Any] | None = None, one: Callable[..., str] | None = None,
+        every: Callable[..., str] | None = None) -> dict:
     """ONE part of a step, then stop, for the step-by-step mode:
       test    the three tries on this step's picture
       edit    the picture of recommendation `rank` done (not run)
@@ -922,6 +1010,12 @@ def act(root: str, run: str, what: str, rank: Any = None, step: Any = None,
         if what == "one":                         # one try: a rec's own thing, or an unrelated one
             why = (one or (lambda r, k, s: _one_step(r, k, s, edits_dir)))(run, rank, line)
             return end("stopped", why) if why else end("done", "the try is done")
+        if what == "all":                         # one removal for every rec not tested yet
+            if every is None:                     # the bar counts the removals there really are
+                minutes = max(1, len(step_todo(run, edits_dir))) * (EDIT_MIN + RUN_MIN)
+                status["total_min"] = minutes
+            why = (every or (lambda r, s: _test_all(r, s, edits_dir)))(run, line)
+            return end("stopped", why) if why else end("done", "the recs are tested")
         if what == "test":
             if has_tries(run, edits_dir):
                 return end("stopped", "this step has its tries already")
@@ -961,16 +1055,20 @@ def act(root: str, run: str, what: str, rank: Any = None, step: Any = None,
 def trajectory(root: str, by: str = "trust", depth: int = 1,
                say: Callable[[str], None] = print, edits_dir: Path | None = None,
                runs_dir: Path | None = None, test: Callable[..., Any] | None = None,
-               make: Callable[..., str] | None = None) -> dict:
+               make: Callable[..., str] | None = None, test_last: bool = True,
+               todo: Callable[..., list] | None = None) -> dict:
     """Walk the path from `root` and add up to `depth` NEW steps, with no
-    hand in between. At each step: test its recommendations when they are
-    not tested (three auto tries), choose the one to follow (agentic/traj4),
-    and, where no try shows it done, make that picture and run it. The last
-    step is tested too. What exists already is used, never made twice.
+    hand in between. At each step: test EVERY recommendation that is not
+    tested yet (one removal each, and an unrelated thing), choose the one to
+    follow (agentic/traj4), and, where no try shows it done, make that
+    picture and run it. The last step is tested too unless `test_last` is
+    False ("test all, then make the next step" stops at the new step). What
+    exists already is used, never made twice.
     Writes its progress to trajectory.json; returns the last status."""
     from agentic import traj4
     runs_dir = Path(runs_dir or RUNS_DIR)
-    test, make = test or _test_step, make or _make_step
+    test, make = test or _test_all_auto, make or _make_step
+    todo = todo or (lambda run: step_todo(run, edits_dir))
     status = {"root": root, "by": by, "depth": depth, "state": "running", "pid": os.getpid(),
               "started": time.time(), "step": 0, "phase": "", "message": "", "made": 0,
               # the work ahead, in minutes: each new step is made and tested; one more
@@ -1004,13 +1102,18 @@ def trajectory(root: str, by: str = "trust", depth: int = 1,
             if not s["ok"]:
                 return end("stopped", f"step {status['step']}: {s['why']}")
             status["run"] = cur
-            if not s["n_tries"] and not has_tries(cur, edits_dir):
-                if not status["made"]:            # a step that was there, not tested
-                    status["total_min"] += TEST_MIN
+            left = todo(cur)
+            if left and status["made"] >= depth and not test_last:
+                return end("done", f"{status['made']} new step(s) made")
+            if left:
+                mins = len(left) * (EDIT_MIN + RUN_MIN)
+                # the plan counted TEST_MIN for a step this run makes; one that was there adds
+                status["total_min"] += mins - (TEST_MIN if status["made"] else 0)
                 at = status["done_min"]
-                note("testing", "three tries on this step's picture")
+                note("testing", f"{len(left)} removal(s) on this step's picture: "
+                                + ", ".join(str(t.get("target")) for t in left))
                 test(cur, line)
-                status["done_min"] = at + TEST_MIN  # whatever it took, this part is over
+                status["done_min"] = at + mins    # whatever it took, this part is over
                 s = traj4.step_data(runs_dir / cur, runs_dir)
             nxt = traj4.choose(s, by, rank=picked(cur, edits_dir))
             if nxt.get("rank") is None:
@@ -1031,6 +1134,14 @@ def trajectory(root: str, by: str = "trust", depth: int = 1,
                     return end("stopped", f"step {status['step'] + 1} was not made: {why}")
                 status["made"] += 1
                 one = traj4.step_try(traj4.step_data(runs_dir / cur, runs_dir), nxt["rank"])
+                if one is None:                   # the model still saw it: one more draw
+                    note("stepping", f"rec #{nxt['rank']} done: {on} removed, drawn again")
+                    try:
+                        why = make(cur, on, nxt["rank"], line, EDIT_SEED + 1)
+                    except TypeError:
+                        why = "no second draw"
+                    one = None if why else traj4.step_try(
+                        traj4.step_data(runs_dir / cur, runs_dir), nxt["rank"])
                 if one is None:
                     return end("stopped", f"step {status['step'] + 1} was run but cannot be "
                                           "read (the model may not have seen the edit)")
@@ -1062,7 +1173,8 @@ def main(argv: list[str]) -> int:
             depth = max(0, min(5, int(opt("--depth", "1"))))
         except ValueError:
             depth = 1
-        got = trajectory(run, opt("--by", "trust"), depth)
+        got = trajectory(run, opt("--by", "trust"), depth,
+                         test_last="--stop-at-new" not in argv)
         return 0 if got.get("state") == "done" else 1
     if "--run" in argv:
         stage_run(run)

@@ -218,7 +218,11 @@ def step_try(step: Any, rank: Any) -> Any:
     info = step.get("_info")
     if rank is None or info is None:
         return None
-    pairs = [t for t, _a in _list(step.get("_pairs"))]
+    # a picture the model did not see the change in shows nothing done
+    # (E step 1: 'remove the person' took the officers; the man was still there)
+    lost = {c.get("index") for c in _list(_dict(step.get("_tbl")).get("columns"))
+            if isinstance(c, dict) and c.get("unseen")}
+    pairs = [t for t, _a in _list(step.get("_pairs")) if t.get("index") not in lost]
     for t in pairs:
         if uiv.followed(t) == rank:
             return t

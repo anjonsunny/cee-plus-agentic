@@ -269,9 +269,13 @@ BTN_GO = {**BTN, "background": BLUE, "color": "#fff", "border": "none", "fontWei
 
 
 def next_panel(step: dict, ctl: dict) -> Any:
-    """STEP BY STEP: the one thing to do next at the newest step, as a
-    button. `ctl`: {"act_id": f(do, run, rank, step), "pending": the waiting
-    picture or None, "busy": a program is working}."""
+    """What can be done at the newest step, in two rows (Sunny, 2026-12-15):
+      WITH YOU   test all recs · make the next step · or both in one press
+      FULL AUTO  as many steps as the box says: test all, follow the best
+    A waiting picture comes first: look, then say yes. `ctl`: {"act_id":
+    f(do, run, rank, step), "pending": the waiting picture or None, "busy":
+    a program is working, "todo": the removals 'test all' would make,
+    "by": trust | rank, "by_id" / "steps_id": f(run)}."""
     act_id, wait, n = ctl["act_id"], ctl.get("pending"), step["n"]
     nxt = step.get("next") or {}
     box = {"marginTop": "16px", "padding": "12px 14px", "borderRadius": "8px",
@@ -307,41 +311,86 @@ def next_panel(step: dict, ctl: dict) -> Any:
                       button("Drop it", "drop")],
                      style={"display": "flex", "gap": "8px", "marginTop": "10px"}),
         ], className="tj-what-next tj-review", style=box)
-    kids: list = [head]
-    tested = bool(step.get("take"))
-    if not tested:
-        # nothing tested yet: test, or test and go on (Sunny, 2026-12-14)
-        kids.append(html.Div([
-            button(f"Test step {n} \u00b7 25 min", "test", go=True),
-            button(f"Test step {n}, then follow the best rec to step {n + 1} \u00b7 about 1 hour",
-                   "auto")], className="tj-how", style={"display": "flex", "gap": "8px"}))
-        kids.append(html.Div("a test removes three things, one at a time, and asks the model each "
-                             "time \u00b7 or test one rec with its own button above",
-                             style={**SMALL, "marginTop": "4px"}))
+    from agentic import auto4
+    from dash import dcc
+    unit = auto4.EDIT_MIN + auto4.RUN_MIN
+    todo = ctl.get("todo") if isinstance(ctl.get("todo"), (list, tuple)) else []
+    todo = [t for t in todo if isinstance(t, dict) and t.get("target")]
+    test_min, both_min = int(len(todo) * unit + .5), int((len(todo) + 1) * unit + .5)
+    label = {"fontSize": "11px", "fontWeight": "700", "letterSpacing": ".06em", "color": INK,
+             "width": "86px", "flex": "none", "paddingTop": "8px"}
+    by = "rank" if ctl.get("by") == "rank" else "trust"
+    by_id, steps_id = ctl.get("by_id"), ctl.get("steps_id")
+
+    # ── WITH YOU: test, move on, or both (Sunny, 2026-12-15) ──
+    mine: list = []
+    row: list = []
+    if todo:
+        row.append(button(f"Test all recs \u00b7 {len(todo)} removal{'s' if len(todo) != 1 else ''}"
+                          f" \u00b7 about {test_min} min", "all", go=True))
+        row.append(button(f"Test all, then make step {n + 1} \u00b7 about {both_min} min",
+                          "auto1"))
+    else:
+        row.append(html.Span("All recs of this step are tested.", className="tj-all-tested",
+                             style={**SMALL, "paddingTop": "8px"}))
+    mine.append(html.Div(row, className="tj-how",
+                         style={"display": "flex", "gap": "8px", "flexWrap": "wrap"}))
+    if todo:
+        mine.append(html.Div("removes: " + ", ".join(str(t["target"]) for t in todo)
+                             + " \u00b7 one at a time, the model asked each time",
+                             className="tj-todo", style={**SMALL, "marginTop": "4px"}))
     if nxt.get("rank") is None:
-        kids.append(html.Div(("To move on without testing, press \u201cfollow this rec\u201d "
-                              "on one above."
-                              if not tested else str(nxt.get("why") or "")),
-                             style={**SMALL, "marginTop": "8px"}))
+        mine.append(html.Div(str(nxt.get("why") or "No rec to follow yet.")
+                             + " \u00b7 to move on anyway, press \u201cfollow this rec\u201d on one above",
+                             className="tj-no-next", style={**SMALL, "marginTop": "10px"}))
     else:
         how = ("you chose it" if nxt.get("by_hand") else str(nxt.get("why") or ""))
-        kids.append(html.Div([f"Make step {n + 1}: follow ",
+        mine.append(html.Div([f"Make step {n + 1}: follow ",
                               html.B(f"#{nxt['rank']} {_short(nxt.get('action'), 70)}"),
                               "  ", rec_tag(nxt.get("word"), nxt.get("trust"))],
-                             style={"marginTop": "8px" if not tested else "0"}))
-        kids.append(html.Div(how + " · to follow another, press \u201cfollow this rec\u201d on it",
-                             style={**SMALL, "marginBottom": "8px"}))
+                             style={"marginTop": "10px"}))
+        mine.append(html.Div(how + " \u00b7 to follow another, press \u201cfollow this rec\u201d on it",
+                             style={**SMALL, "marginBottom": "6px"}))
         if nxt.get("try") is not None:
-            kids.append(button(f"Make step {n + 1} \u00b7 its picture exists already "
+            mine.append(button(f"Make step {n + 1} \u00b7 its picture exists already "
                                f"(try #{nxt['try']}), nothing new is run", "follow", nxt["rank"],
-                               go=True))
+                               go=not todo))
         elif not nxt.get("on"):
-            kids.append(html.Div("Its action names nothing that can be removed from the picture, "
+            mine.append(html.Div("Its action names nothing that can be removed from the picture, "
                                  "so it cannot be shown as done. Choose another rec.",
                                  className="tj-cannot", style={"color": RED, "fontSize": "13px"}))
         else:
-            kids.append(button(f"Make step {n + 1} · remove {nxt['on']} and show me the "
-                               "picture (about 3 min)", "edit", nxt["rank"], go=tested))
+            mine.append(button(f"Make step {n + 1} \u00b7 remove {nxt['on']} and show me the "
+                               "picture (about 3 min)", "edit", nxt["rank"], go=not todo))
+
+    # ── FULL AUTO: N times "test all recs, follow the best one" ──
+    auto: list = [
+        html.Span("steps", style={**SMALL, "paddingTop": "8px"}),
+        dcc.Input(id=steps_id(step["run"]) if steps_id else "tj-steps", type="number", min=1,
+                  max=5, step=1, value=1, persistence=True, persistence_type="session",
+                  className="tj-steps", style={"width": "54px", "padding": "6px",
+                                               "borderRadius": "6px", "border": "1px solid #cbd5e1"}),
+        button("Run", "auto"),
+        html.Span(f"each step: test all recs, follow the best one \u00b7 about "
+                  f"{auto4.STEP_MINUTES} min a step \u00b7 nobody checks the pictures",
+                  style={**SMALL, "paddingTop": "8px"}),
+    ]
+    pick = html.Div([
+        html.Span("the rule picks the rec by", style=SMALL),
+        dcc.RadioItems(id=by_id(step["run"]) if by_id else "tj-by", value=by, inline=True,
+                       options=[{"label": " trust (best tested rec)", "value": "trust"},
+                                {"label": " rank (the model\u2019s #1)", "value": "rank"}],
+                       className="tj-pick-by", style={"fontSize": "12px"}),
+    ], style={"display": "flex", "gap": "8px", "alignItems": "center", "marginTop": "12px"})
+    kids = [head,
+            html.Div([html.Div("WITH YOU", style=label), html.Div(mine, style={"flex": "1"})],
+                     className="tj-with-you", style={"display": "flex", "gap": "10px"}),
+            html.Div([html.Div("FULL AUTO", style=label),
+                      html.Div(auto, style={"display": "flex", "gap": "8px", "flexWrap": "wrap"})],
+                     className="tj-full-auto",
+                     style={"display": "flex", "gap": "10px", "marginTop": "14px",
+                            "paddingTop": "12px", "borderTop": "1px solid #e2e8f0"}),
+            pick]
     return html.Div(kids, className="tj-what-next", style=box)
 
 
@@ -487,14 +536,11 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
     # the buttons of the newest step, the same in both modes (Sunny, 2026-12-14)
     panel = next_panel(step, ctl) if ctl and last else None
     if not step.get("take"):
-        chosen = (step.get("next") or {}).get("rank")
-        recs = [html.Div([f"#{r['rank']} {_short(r['action'], 90)}",
-                          html.Span(" next", style={"color": BLUE, "fontSize": "12px",
-                                                    "fontWeight": "700"})
-                          if r["rank"] == chosen else None],
-                         className="tj-plain-rec",
-                         **({"id": rec_id(step["run"], r["rank"]), "n_clicks": 0} if rec_id else {}),
-                         style={"padding": "3px 0", **({"cursor": "pointer"} if rec_id else {})})
+        # not tested: each rec still has its own two buttons
+        tests = {t["rank"]: t for t in one_tests(step) if t.get("rank") is not None}
+        recs = [html.Div([html.Div(f"#{r['rank']} {_short(r['action'], 110)}"),
+                          rec_buttons(step, ctl if last else None, r["rank"], tests)],
+                         className="tj-plain-rec", style={"padding": "5px 0"})
                 for r in step.get("recs") or []]
         if panel is not None:
             return html.Div(head + [
@@ -505,18 +551,7 @@ def part_b(step: dict, last: bool = True, ctl: Any = None) -> Any:
             html.Div(f"step {step['n']} · not tested yet: no tries were made on this step's "
                      "picture", className="tj-untested", style={**SMALL, "marginBottom": "10px"}),
             *recs, live,
-            html.Div([
-                html.Button(f"Test step {step['n']} \u00b7 25 min",
-                            id=ctl["act_id"]("test", step["run"], None, step["n"]), n_clicks=0,
-                            className="tj-act", **{"data-do": "test"}, style=BTN_GO),
-                html.Button(f"Test step {step['n']}, then make and test step {step['n'] + 1} "
-                            "\u00b7 about 1 hour",
-                            id=ctl["act_id"]("auto", step["run"], None, step["n"]), n_clicks=0,
-                            className="tj-act", **{"data-do": "auto"}, style=BTN),
-            ], className="tj-how", style={"display": "flex", "gap": "8px", "marginTop": "12px"})
-            if last and ctl and not ctl.get("busy") else
-            html.Div("Working. See the line and the bar at the top." if last and ctl else
-                     "This step was passed without being tested." if not last else
+            html.Div("This step was passed without being tested." if not last else
                      "Not tested yet.", className="tj-how", style={**SMALL, "marginTop": "10px"}),
             next_line(step, last),
         ], className="tj-part tj-part-b", style=BOX)
