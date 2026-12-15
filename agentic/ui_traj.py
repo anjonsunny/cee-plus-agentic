@@ -218,50 +218,21 @@ SUM_COL = {"done": BLUE, "kept": "#94a3b8", "gone": RED, "new": GREEN}
 
 
 def sum_lines(s: Any) -> Any:
-    """Under the danger level: what following the rec did to the whole
-    list (Sunny, 2026-12-15), drawn the way the danger level is: blocks
-    before and after, and pills, in colour; never one blended word.
-      the recs      one block per rec, coloured done / kept / gone / new
-      the kept recs a pill each for escalated, eased, same (none at 0)
-      say "now"     one block per rec, filled for those that say now
-      at risk       one block per one the model lists at risk
-    None with nothing to read."""
+    """Under the danger level, ONE thing (Sunny, 2026-12-15: "I just want
+    to show the escalation or eased"): how the recs that were kept went,
+    a coloured pill each for escalated, eased and same (none at 0). The
+    other counts stay in the data and are not drawn. None with no kept
+    rec to speak of."""
     if not isinstance(s, dict) or not s:
         return None
     n = lambda k: _int(s.get(k)) or 0                                    # noqa: E731
-    two = lambda k: (tuple(s[k]) if isinstance(s.get(k), (list, tuple))  # noqa: E731
-                     and len(s[k]) == 2 else (None, None))
-    head = lambda t: html.Div(t, style={**SMALL, "margin": "12px 0 4px"})  # noqa: E731
-    rb, ra = two("recs")
-    before = [SUM_COL["done"]] * n("done") + [SUM_COL["kept"]] * n("kept") + [SUM_COL["gone"]] * n("gone")
-    after = [SUM_COL["kept"]] * n("kept") + [SUM_COL["new"]] * n("new")
-    pills = [_pill(f"{n(k)} {k}", SUM_COL[k], f"tj-pill-{k}")
-             for k in ("done", "kept", "gone", "new") if n(k)]
     ways = [_pill(f"{mark} {n(k)} {k}", col, f"tj-pill-{k}")
             for k, mark, col in (("escalated", "\u2191", RED), ("eased", "\u2193", GREEN),
                                  ("same", "\u2192", "#94a3b8")) if n(k)]
-    nb, na = two("now")
-    kb, ka = two("at_risk")
-
-    def fill(k: Any, of: Any, col: str) -> list:
-        k, of = _int(k), _int(of)
-        if k is None:
-            return []
-        return [col] * k + [EMPTY] * max(0, (of or 0) - k)
-    most = max([x for x in (_int(kb), _int(ka)) if x is not None] or [0])
-    return html.Div([
-        html.Div([head("The recs"),
-                  blocks_row("before", before, rb), blocks_row("after", after, ra),
-                  html.Div(pills)], className="tj-sum-recs"),
-        html.Div([head("The kept recs became"), html.Div(ways)], className="tj-sum-ways")
-        if ways else None,
-        html.Div([head("Recs that say \u201cnow\u201d"),
-                  blocks_row("before", fill(nb, rb, AMBER), nb),
-                  blocks_row("after", fill(na, ra, AMBER), na)], className="tj-sum-now"),
-        html.Div([head("At risk, as the model lists them"),
-                  blocks_row("before", fill(kb, most, "#7c3aed"), kb),
-                  blocks_row("after", fill(ka, most, "#7c3aed"), ka)], className="tj-sum-risk"),
-    ], className="tj-sum")
+    if not ways:
+        return None
+    return html.Div([html.Div("The other recs became", style={**SMALL, "margin": "12px 0 2px"}),
+                     html.Div(ways)], className="tj-sum tj-sum-ways")
 
 
 # ── B ───────────────────────────────────────────────────────────────────
