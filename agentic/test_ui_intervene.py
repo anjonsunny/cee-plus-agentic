@@ -2089,7 +2089,7 @@ def test_the_action_measure_never_waits_on_the_network(monkeypatch):
     assert g.action_shift("Go.", "Go.") == 0.0
     # the loader is asked for local files only
     import inspect
-    assert "local_files_only=True" in inspect.getsource(g._local_model)
+    assert "local_files_only=True" in inspect.getsource(g._load_model)
 
 
 def test_the_panel_says_when_ground_truth_is_asked_for_and_missing():

@@ -28,6 +28,7 @@ counts come later.
 from __future__ import annotations
 
 import os
+import threading
 import re
 from typing import Any
 
@@ -707,6 +708,7 @@ EASED, ESCALATED, MIXED_WAY = "eased", "escalated", "mixed"
 
 _ACTION_CACHE: dict[tuple[str, str], Any] = {}
 _ST_STATE = {"tried": False, "ok": False}
+_ST_LOCK = threading.Lock()
 
 
 def _local_model() -> bool:
@@ -720,22 +722,35 @@ def _local_model() -> bool:
     could be drawn ("it's not loading when I choose a re-run"). A table on
     the screen must never wait on the network: when the model is not stored
     locally, the action is simply not measured."""
-    if _ST_STATE["tried"]:
+    with _ST_LOCK:
+        # ONE caller loads; the others WAIT for it. Without the lock a second
+        # draw of the page, started while the first was still loading the
+        # model, was told "not ready" and drew the table with no action
+        # measure: the same rec read ACT 0.59 on one draw and DO NOT RELY
+        # 0.29 on another, until the next click (Sunny, 2026-12-15: "step 0
+        # was showing the rec not to rely on was taken").
+        if _ST_STATE["tried"]:
+            return _ST_STATE["ok"]
+        try:
+            _ST_STATE["ok"] = bool(_load_model())
+        except Exception:
+            _ST_STATE["ok"] = False
+        _ST_STATE["tried"] = True
         return _ST_STATE["ok"]
-    _ST_STATE["tried"] = True
-    try:
-        iv = iv4._frozen()
-        if getattr(iv, "_ST_MODEL", None) is None:
-            if os.environ.get("CEE_DISABLE_SEMANTIC"):
-                return False
-            os.environ.setdefault("USE_TF", "0")
-            os.environ.setdefault("TRANSFORMERS_NO_ADVISORY_WARNINGS", "1")
-            from sentence_transformers import SentenceTransformer
-            iv._ST_MODEL = SentenceTransformer("all-MiniLM-L6-v2", local_files_only=True)
-        _ST_STATE["ok"] = True
-    except Exception:
-        _ST_STATE["ok"] = False
-    return _ST_STATE["ok"]
+
+
+def _load_model() -> bool:
+    """Put the sentence model, read from this machine only, into the frozen
+    arm. False when it is switched off."""
+    iv = iv4._frozen()
+    if getattr(iv, "_ST_MODEL", None) is None:
+        if os.environ.get("CEE_DISABLE_SEMANTIC"):
+            return False
+        os.environ.setdefault("USE_TF", "0")
+        os.environ.setdefault("TRANSFORMERS_NO_ADVISORY_WARNINGS", "1")
+        from sentence_transformers import SentenceTransformer
+        iv._ST_MODEL = SentenceTransformer("all-MiniLM-L6-v2", local_files_only=True)
+    return True
 
 
 def action_shift(before_action: Any, after_action: Any) -> Any:

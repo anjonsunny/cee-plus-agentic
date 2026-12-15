@@ -3283,3 +3283,40 @@ def test_the_card_reads_at_a_glance_counts_on_top_a_coloured_edge_one_bar_per_li
     assert _by_class(_by_class(row, "iv-take-legend-fold")[0], "iv-take-legend")
     for bad in (None, "x", [None, 3, {}, {"instruction": "x"}, {"instruction": {}}]):
         assert ui_iv.do_counts(bad) == []
+
+
+def test_two_draws_at_once_both_wait_for_the_sentence_model(monkeypatch):
+    """A second draw that starts while the first is loading the model must
+    not be told 'not ready': the same rec then read differently on two draws."""
+    import threading
+    import time
+    from agentic import grounding4
+    calls = []
+
+    def slow():
+        calls.append(1)
+        time.sleep(0.2)
+        return True
+    monkeypatch.setattr(grounding4, "_ST_STATE", {"tried": False, "ok": False})
+    monkeypatch.setattr(grounding4, "_load_model", slow)
+    got = []
+    ts = [threading.Thread(target=lambda: got.append(grounding4._local_model())) for _ in range(4)]
+    for t in ts:
+        t.start()
+        time.sleep(0.02)
+    for t in ts:
+        t.join()
+    assert got == [True] * 4 and len(calls) == 1
+
+
+def test_a_sentence_model_that_cannot_be_loaded_is_asked_once(monkeypatch):
+    from agentic import grounding4
+    calls = []
+
+    def broken():
+        calls.append(1)
+        raise OSError("not on this machine")
+    monkeypatch.setattr(grounding4, "_ST_STATE", {"tried": False, "ok": False})
+    monkeypatch.setattr(grounding4, "_load_model", broken)
+    assert grounding4._local_model() is False and grounding4._local_model() is False
+    assert len(calls) == 1
