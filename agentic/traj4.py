@@ -72,6 +72,24 @@ def acts_on(info: Any, rank: Any) -> str:
     return ""
 
 
+def acts_on_all(info: Any, rank: Any) -> list[str]:
+    """EVERY thing a recommendation's action names that is one of its own
+    two ends and can be tried, in the order the action names them (acts_on
+    is the first). [] when it names none."""
+    r = uiv.rec_of(info, rank)
+    if r is None:
+        return []
+    hz, victims = uiv._quad_ends(r)
+    can = {str(c.get("object_id")) for c in _list(_dict(info).get("candidates"))
+           if isinstance(c, dict)}
+    ends = {hz, *victims} & can
+    out: list[str] = []
+    for oid in re.findall(r"[a-z][a-z_]*_\d+", str(r.get("action") or "").lower()):
+        if oid in ends and oid not in out:
+            out.append(oid)
+    return out
+
+
 # ── B: one step, by itself ──────────────────────────────────────────────
 def step_data(run_dir: Any, runs_dir: Any) -> dict:
     """One step read from its saved files:
@@ -136,6 +154,7 @@ def try_rows(pairs: Any, cols: Any, runs_dir: Any) -> list[dict]:
             c = _dict(by_index.get(t.get("index")))
             img = Path(str(runs_dir)) / str(t.get("after_run") or "") / str(a.get("image_filename") or "")
             rows.append({"index": t.get("index"), "target": str(t.get("target") or ""),
+                         "also": [o for o in _list(t.get("also")) if isinstance(o, str)],
                          "kind": uiv.kind_of(t), "after_run": str(t.get("after_run") or ""),
                          "by": "auto" if t.get("edit_source") == "auto" else "hand",
                          "image": str(img) if a.get("image_filename") and img.is_file() else "",

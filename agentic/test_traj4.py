@@ -1192,3 +1192,99 @@ def test_try_rows_read_what_the_table_says_about_each_try(tmp_path):
     assert rows[1]["by"] == "hand" and rows[1]["image"] == "" and not rows[1]["unseen"]
     for bad in (None, 7, "x", [None], {}):
         assert traj4.try_rows(bad, bad, tmp_path) == []
+
+
+# ── a rec about several is tested, and shown done, with all of them out ──
+def _two_info():
+    from agentic import test_auto4 as ta
+    objs = [ta._obj("fire_1", "fire", [100, 100, 300, 300]),
+            ta._obj("house_1", "house", [0, 0, 900, 900]),
+            ta._obj("officer_1", "officer", [320, 200, 380, 400], "left of the pair"),
+            ta._obj("officer_2", "officer", [400, 200, 460, 400], "right of the pair"),
+            ta._obj("officer_3", "officer", [480, 200, 540, 400]),
+            ta._obj("officer_4", "officer", [560, 200, 620, 400]),
+            ta._obj("car_1", "car", [700, 700, 760, 760])]
+    recs = [ta._rec(1, "Pull officer_1 and officer_2 back from house_1.", "house_1",
+                    ["officer_1", "officer_2", "officer_3"]),
+            ta._rec(2, "Put out fire_1 to protect officer_1 and officer_2.", "fire_1",
+                    ["officer_1", "officer_2"]),
+            ta._rec(3, "Move officer_1, officer_2, officer_3 and officer_4 away from house_1.",
+                    "house_1", ["officer_1", "officer_2", "officer_3", "officer_4"])]
+    return ta._info(objs=objs, recs=recs, cands=[o["object_id"] for o in objs])
+
+
+def test_every_protected_one_the_action_names_goes_out_together():
+    from agentic import auto4
+    info = _two_info()
+    # tested through the ones it protects (a house is never removed): both it names, not the third
+    assert auto4.rec_target(info, 1) == ("officer_1", "house_1")
+    assert auto4.with_it(info, 1, "officer_1") == ["officer_2"]
+    # tested through its hazard: nobody goes with a fire
+    assert auto4.rec_target(info, 2)[0] == "fire_1" and auto4.with_it(info, 2, "fire_1") == []
+    # four named: three things in one edit at most
+    assert auto4.with_it(info, 3, "officer_1") == ["officer_2", "officer_3"]
+    rows = {r["rank"]: r for r in auto4.one_tests(info) if r["rank"]}
+    assert rows[1]["with"] == ["officer_2"] and rows[2]["with"] == []
+    todo = auto4.all_tests(info)
+    assert next(t for t in todo if t["target"] == "officer_1")["also"] == ["officer_2"]
+    assert "also" not in next(t for t in todo if t["target"] == "fire_1")
+
+
+def test_the_edit_line_names_each_thing_it_removes_in_one_line():
+    from agentic import auto4
+    info = _two_info()
+    line = auto4.edit_line(info, {"target": "officer_1", "also": ["officer_2"]})
+    assert line == ("Remove the officer (left of the pair) and the officer (right of the pair). "
+                    "Keep everything else the same.")
+    three = auto4.edit_line(info, {"target": "officer_1", "also": ["officer_2", "car_1"]})
+    assert three.startswith("Remove the officer (left of the pair), the officer (right of the pair) "
+                            "and the car.") and "\n" not in three and "_1" not in three
+    assert auto4.things_label({"target": "a_1", "also": ["b_1", "a_1", 7, None, ""]}) == "a_1 + b_1"
+    for bad in (None, 7, "x", {"also": ["b_1"]}, {"target": ""}):
+        assert auto4.edit_line(info, bad) == "" and auto4.things_of(bad) == []
+    assert auto4.things_of({"target": "a_1", "also": "b_1"}) == ["a_1"]
+
+
+@pytest.mark.parametrize("bad", [None, 7, "x", {}, [None]])
+def test_with_it_never_raises(bad):
+    from agentic import auto4
+    assert auto4.with_it(bad, bad, bad) == [] and auto4.with_it(_two_info(), bad, "officer_1") == []
+    assert auto4.with_it(_two_info(), True, "officer_1") == []
+    assert traj4.acts_on_all(bad, 1) == []
+
+
+def test_the_page_names_everything_a_removal_takes_out():
+    assert ui_traj._things({"target": "a_1", "also": ["b_1"]}) == "a_1 + b_1"
+    assert ui_traj._things({"target": "a_1", "also": [2, 3], "with": ["b_1"]}) == "a_1 + b_1"
+    assert ui_traj._things({"target": "a_1", "also": [2], "with": []}) == "a_1"
+    for bad in (None, 7, {"target": None, "also": "x"}):
+        assert ui_traj._things(bad) == ""
+    step = {"_info": _two_info()}
+    assert ui_traj._step_things(step, {"on": "officer_1", "rank": 1}) == "officer_1 + officer_2"
+    assert ui_traj._step_things({}, {"on": "fire_1", "rank": 2}) == "fire_1"
+    assert ui_traj._step_things(None, None) == ""
+
+
+def test_a_removal_of_two_is_started_with_both(tmp_path, monkeypatch):
+    """The try is recorded with the other thing too (the form's 'also')."""
+    import sys
+    import types
+    from agentic import auto4
+    (tmp_path / "runs" / "ui_r").mkdir(parents=True)
+    (tmp_path / "runs" / "ui_r" / "events.jsonl").write_text("")
+    pic = tmp_path / "p.png"
+    pic.write_bytes(b"x")
+    monkeypatch.setattr(auto4, "RUNS_DIR", tmp_path / "runs")
+    auto4.save_plan("ui_r", [{"n": 1, "target": "officer_1", "also": ["officer_2"],
+                              "status": "ready", "image": str(pic), "caption": "c",
+                              "modality": "image", "why": "rec #1"}], tmp_path)
+    got = {}
+    fake = types.SimpleNamespace(
+        start_replay=lambda p: "rid",
+        iv_start=lambda *a, **k: got.update(args=a, kw=k) or "",
+        iv_poll=lambda run: None)
+    monkeypatch.setitem(sys.modules, "agentic.ui", fake)
+    import agentic
+    monkeypatch.setattr(agentic, "ui", fake, raising=False)
+    auto4.stage_run("ui_r", tmp_path, say=lambda _t: None, wait=0)
+    assert got["args"][1] == "officer_1" and got["args"][9] == ["officer_2"]

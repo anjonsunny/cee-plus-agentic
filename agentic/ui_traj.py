@@ -302,7 +302,7 @@ def next_panel(step: dict, ctl: dict) -> Any:
         return html.Div([
             head,
             html.Div([html.B(f"Rec #{wait.get('step_rank')} done: "),
-                      f"{wait.get('target')} removed. Does the picture show that, and only that?"]),
+                      f"{_things(wait)} removed. Does the picture show that, and only that?"]),
             html.Div(wait.get("edit_line"), style={**SMALL, "margin": "2px 0 8px"}),
             html.Div([pic(before, f"step {n}"), pic(after, f"step {n + 1}, if you say yes")],
                      style={"display": "flex", "gap": "12px"}),
@@ -334,7 +334,7 @@ def next_panel(step: dict, ctl: dict) -> Any:
     mine.append(html.Div(row, className="tj-how",
                          style={"display": "flex", "gap": "8px", "flexWrap": "wrap"}))
     if todo:
-        mine.append(html.Div("removes: " + ", ".join(str(t["target"]) for t in todo)
+        mine.append(html.Div("removes: " + ", ".join(_things(t) for t in todo)
                              + " \u00b7 one at a time, the model asked each time",
                              className="tj-todo", style={**SMALL, "marginTop": "4px"}))
     if nxt.get("rank") is None:
@@ -358,7 +358,7 @@ def next_panel(step: dict, ctl: dict) -> Any:
                                  "so it cannot be shown as done. Choose another rec.",
                                  className="tj-cannot", style={"color": RED, "fontSize": "13px"}))
         else:
-            mine.append(button(f"Make step {n + 1} \u00b7 remove {nxt['on']} and show me the "
+            mine.append(button(f"Make step {n + 1} \u00b7 remove {_step_things(step, nxt)} and show me the "
                                "picture (about 3 min)", "edit", nxt["rank"], go=not todo))
 
     kids = [head,
@@ -367,6 +367,29 @@ def next_panel(step: dict, ctl: dict) -> Any:
             html.Div(f"the rule picks by {by} \u00b7 change it at the top, beside FULL AUTO",
                      className="tj-by-note", style={**SMALL, "marginTop": "10px"})]
     return html.Div(kids, className="tj-what-next", style=box)
+
+
+def _things(item: Any) -> str:
+    """'a_1 + b_1' for a removal of two (`also`, or a test row's `with`)."""
+    item = item if isinstance(item, dict) else {}
+    # a test row keeps them under "with" (its "also" lists other RECS)
+    more = item.get("with") if "with" in item else item.get("also")
+    out = [str(item.get("target") or "")]
+    out += [o for o in (more if isinstance(more, (list, tuple)) else [])
+            if isinstance(o, str) and o and o not in out]
+    return " + ".join(o for o in out if o)
+
+
+def _step_things(step: Any, nxt: Any) -> str:
+    """What 'Make step' takes out for the rec to follow: its thing, and the
+    others its action names with it."""
+    on = str((nxt or {}).get("on") or "")
+    try:
+        from agentic import auto4
+        more = auto4.with_it(step.get("_info"), (nxt or {}).get("rank"), on)
+    except Exception:
+        more = []
+    return " + ".join([on, *more])
 
 
 def rule_line(step: dict) -> Any:
@@ -401,7 +424,7 @@ def rec_buttons(step: dict, ctl: Any, rank: Any, tests: dict) -> Any:
     t = tests.get(rank)
     if t and not ctl.get("busy") and not ctl.get("pending") and ctl.get("act_id"):
         if t.get("tested"):
-            kids.append(html.Span(f"tested: {t.get('target')} was removed",
+            kids.append(html.Span(f"tested: {_things(t)} was removed",
                                   className="tj-test-done", style=SMALL))
         elif not t.get("target"):
             kids.append(html.Span("cannot be tested: nothing it names can realistically be removed",
@@ -413,7 +436,7 @@ def rec_buttons(step: dict, ctl: Any, rank: Any, tests: dict) -> Any:
                     f"tried once, not counted: the model still saw {t['target']}",
                     className="tj-test-lost", style={**SMALL, "color": AMBER, "marginRight": "8px"}))
             kids.append(html.Button(
-                f"test it{' again' if t.get('again') else ''} \u00b7 remove {t['target']}{also} \u00b7 9 min",
+                f"test it{' again' if t.get('again') else ''} \u00b7 remove {_things(t)}{also} \u00b7 9 min",
                 id=ctl["act_id"]("one", step["run"], rank, step["n"]), n_clicks=0,
                 className="tj-act tj-test-one", **{"data-do": "one"},
                 title="one picture, one run of the model"
@@ -518,7 +541,7 @@ def tries_fold(step: dict) -> Any:
             html.Img(src=img, style={"width": "110px", "borderRadius": "4px", "display": "block"})
             if img else html.Div(style={"width": "110px", "height": "62px", "borderRadius": "4px",
                                         "background": "#e2e8f0"}),
-            html.Div([html.Div(f"{r.get('target')} {r.get('kind') or 'removed'}",
+            html.Div([html.Div(f"{_things(r)} {r.get('kind') or 'removed'}",
                                style={"fontWeight": "600"}),
                       html.Div("edit by hand" if r.get("by") == "hand" else "auto edit",
                                style=SMALL)], style={"flex": "1", "minWidth": "0"}),
@@ -555,7 +578,7 @@ def live_list(step: dict, items: Any) -> Any:
             html.Img(src=img, style={"width": "110px", "borderRadius": "4px", "display": "block"})
             if img else html.Div(style={"width": "110px", "height": "62px", "borderRadius": "4px",
                                         "background": "#e2e8f0"}),
-            html.Div([html.Div(f"{x.get('target')} removed", style={"fontWeight": "600"}),
+            html.Div([html.Div(f"{_things(x)} removed", style={"fontWeight": "600"}),
                       html.Div(x.get("why"), style=SMALL)], style={"flex": "1", "minWidth": "0"}),
             html.Span(x.get("word"), className="tj-live-word",
                       style={"fontSize": "13px", "color": LIVE_COL.get(x.get("status"), GREY)}),

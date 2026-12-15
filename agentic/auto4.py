@@ -105,12 +105,58 @@ def plain_name(info: Any, oid: Any) -> str:
     return f"the {label}" + (f" ({desc})" if desc else "")
 
 
-def edit_line(info: Any, pick: Any) -> str:
-    """The one line the edit model gets for a pick. "" when it has none."""
+def things_of(pick: Any) -> list[str]:
+    """The things one removal takes out: the target, then the ones that go
+    with it (`also`). Never raises."""
     pick = _dict(pick)
     if not str(pick.get("target") or ""):
+        return []
+    out = [str(pick.get("target"))]
+    for o in pick.get("also") if isinstance(pick.get("also"), (list, tuple)) else []:
+        if isinstance(o, str) and o and o not in out:
+            out.append(o)
+    return [o for o in out if o]
+
+
+def things_label(pick: Any) -> str:
+    """'police_officer_1 + police_officer_2' for a removal of two."""
+    return " + ".join(things_of(pick))
+
+
+def edit_line(info: Any, pick: Any) -> str:
+    """The one line the edit model gets for a pick. "" when it has none.
+    A removal of several things names each: 'Remove A and B. Keep ...'."""
+    names = [plain_name(info, o) for o in things_of(pick)]
+    if not names:
         return ""
-    return REMOVE_LINE.format(thing=plain_name(info, pick["target"]))
+    thing = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return REMOVE_LINE.format(thing=thing)
+
+
+MAX_TOGETHER = 3     # more things in one edit and the edit model gets unreliable
+
+
+def with_it(info: Any, rank: Any, target: Any) -> list[str]:
+    """The others that go out WITH `target` when recommendation `rank` is
+    tested, or shown as done, through one it protects (Sunny, 2026-12-15):
+    every protected one its ACTION NAMES, that can realistically be removed,
+    MAX_TOGETHER things in all. Read off the rec's own record only (who it
+    protects, what its action names): nothing about any kind of scene. []
+    when the target is the rec's hazard, or it names nobody else."""
+    try:
+        from agentic import traj4
+        rec = uiv.rec_of(info, rank)
+        if rec is None or isinstance(rank, bool):
+            return []
+        _hz, victims = uiv._quad_ends(rec)
+        target = str(target or "")
+        if target not in victims:
+            return []
+        others = [o for o in traj4.acts_on_all(info, rank)
+                  if o in victims and o != target and realistic(info, o)]
+        return others[:MAX_TOGETHER - 1]
+    except Exception:
+        return []
 
 
 # ── the three picks ─────────────────────────────────────────────────────
@@ -274,6 +320,7 @@ def one_tests(info: Any, tried: Any = (), unseen: Any = ()) -> list[dict]:
         for r in uiv._acting_recs(info):
             target, hz = rec_target(info, r.get("rank"))
             out.append({"rank": r.get("rank"), "target": target, "about": hz,
+                        "with": with_it(info, r.get("rank"), target),
                         "tested": bool(target) and target in done, "also": [],
                         "again": bool(target) and target in lost and target not in done})
         for a in out:
@@ -311,6 +358,7 @@ def all_tests(info: Any, tried: Any = (), unseen: Any = (), plan: Any = ()) -> l
                 continue
             out.append({"why": f"rec #{r['rank']}", "target": t, "kind": uiv.REMOVED,
                         "follow": None, "seed": EDIT_SEED + draws.get(t, 0),
+                        **({"also": r["with"]} if r.get("with") else {}),
                         **({"about": r["about"]} if r.get("about") else {})})
         # an unrelated thing: only when none of the things tried is one
         own: set[str] = set()
@@ -398,6 +446,7 @@ def _one_step(run: str, rank: Any, say: Callable[[str], None],
     todo = [{"why": f"rec #{rank}" if rank is not None else PICK_UNRELATED,
              "target": row["target"], "kind": uiv.REMOVED, "follow": None,
              "seed": EDIT_SEED + before,
+             **({"also": row["with"]} if row.get("with") else {}),
              **({"about": row["about"]} if row["about"] else {})}]
     items = stage_edit(info, edits_dir, say=say, todo=todo, keep=keep)
     new = items[-1] if items else {}
@@ -586,7 +635,7 @@ def stage_edit(info: dict, edits_dir: Path | None = None,
     for one in new:
         n, line = one["n"], one["edit_line"]
         out = d / f"{n}__{one['target']}.png"
-        say(f"{n}. {one['why']}: {one['target']} \u00b7 {line}")
+        say(f"{n}. {one['why']}: {things_label(one)} \u00b7 {line}")
         one["status"] = "editing"
         save_plan(info["run"], items, edits_dir)
         why = "no edit line for this pick" if not line else \
@@ -651,7 +700,7 @@ def stage_run(run: str, edits_dir: Path | None = None,
                           one.get("caption"),
                           "data:image/png;base64," + data, Path(one["image"]).name,
                           uiv.BY_REC if by_rec else uiv.REMOVED, None,
-                          one.get("follow"), None,
+                          one.get("follow"), things_of(one)[1:] or None,
                           edit_source=AUTO, auto=auto_note(one))
         if why:
             one.update(status="failed", why_failed=why)
@@ -838,8 +887,9 @@ def _edit_step(run: str, target: str, rank: Any, say: Callable[[str], None],
         return f"rec #{rank} names nothing that can be removed"
     if _area_share(info, target) > BACKDROP:
         return f"{target} fills too much of the picture to be removed"
+    also = with_it(info, rank, target)             # 'pull A and B back' done: both are gone
     todo = [{"target": target, "why": f"step: rec #{rank} done", "kind": uiv.REMOVED,
-             "follow": None, "step_rank": rank, "seed": seed}]
+             "follow": None, "step_rank": rank, "seed": seed, **({"also": also} if also else {})}]
     keep = [x for x in load_plan(run, edits_dir) if not _waits(x)]
     items = stage_edit(info, edits_dir=edits_dir, say=say, todo=todo, keep=keep,
                        run=runner, ask=ask)
@@ -1111,7 +1161,7 @@ def trajectory(root: str, by: str = "trust", depth: int = 1,
                 status["total_min"] += mins - (TEST_MIN if status["made"] else 0)
                 at = status["done_min"]
                 note("testing", f"{len(left)} removal(s) on this step's picture: "
-                                + ", ".join(str(t.get("target")) for t in left))
+                                + ", ".join(things_label(t) for t in left))
                 test(cur, line)
                 status["done_min"] = at + mins    # whatever it took, this part is over
                 s = traj4.step_data(runs_dir / cur, runs_dir)
