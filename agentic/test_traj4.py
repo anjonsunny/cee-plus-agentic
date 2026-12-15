@@ -1405,13 +1405,21 @@ def test_box_a_shows_the_counts_and_each_kept_recs_way():
     step = {"n": 2, "came": {"rank": 1, "word": "ACT", "trust": 1.0,
                              "after": traj4.after_following(prev, {"index": 4}, 1)}}
     box = ui_traj.part_a(step)
-    text = _text(_all(box, "tj-sum")[0])
-    assert "4 → 4" in _text(_all(box, "tj-sum-recs")[0])
-    assert "1 done · 3 kept · 1 new" in text and "gone" not in text
-    ways_line = " ".join(_text(_all(box, "tj-sum-ways")[0]).split())
-    assert "1 eased \u00b7 1 escalated \u00b7 1 same" in ways_line
-    assert "1 → 2" in _text(_all(box, "tj-sum-now")[0])
-    assert "2 → 1" in _text(_all(box, "tj-sum-risk")[0])
+    num = lambda cls: [b.__dict__.get("data-n") for b in _all(_all(box, cls)[0], "tj-blocks")]  # noqa: E731
+    cols = lambda b: [k.style["background"] for k in b.children[1].children]                    # noqa: E731
+    recs = _all(box, "tj-sum-recs")[0]
+    assert num("tj-sum-recs") == ["4", "4"]
+    rows = _all(recs, "tj-blocks")
+    C = ui_traj.SUM_COL                      # a block per rec, in the colour of what became of it
+    assert cols(rows[0]) == [C["done"]] + [C["kept"]] * 3
+    assert cols(rows[1]) == [C["kept"]] * 3 + [C["new"]]
+    assert [_text(x) for x in _all(recs, "tj-pill")] == ["1 done", "3 kept", "1 new"]
+    assert [_text(x) for x in _all(_all(box, "tj-sum-ways")[0], "tj-pill")] == [
+        "\u2191 1 escalated", "\u2193 1 eased", "\u2192 1 same"]
+    assert num("tj-sum-now") == ["1", "2"] and num("tj-sum-risk") == ["2", "1"]
+    now = _all(_all(box, "tj-sum-now")[0], "tj-blocks")
+    assert cols(now[0]) == [ui_traj.AMBER] + [ui_traj.EMPTY] * 3      # 1 of the 4 recs says now
+    assert "\u2192 " not in _text(_all(box, "tj-sum-now")[0])          # no 'number arrow number'
     assert [x.__dict__.get("data-way") for x in _all(box, "tj-rec-line")] == [
         "", "escalated", "eased", "same", ""]
     ways = [_text(x) for x in _all(box, "tj-rec-way")]
@@ -1419,8 +1427,23 @@ def test_box_a_shows_the_counts_and_each_kept_recs_way():
     assert "overall" not in _text(box).lower()                 # counts, never one blended word
 
 
-@pytest.mark.parametrize("bad", [None, 7, "x", [], {}, {"recs": "x", "now": [1], "kept": True}])
+@pytest.mark.parametrize("bad", [None, 7, "x", [], {}, {"recs": "x", "now": [1], "kept": True},
+                                 {"recs": (-1, 99), "now": ("a", None), "at_risk": (3, True)}])
 def test_the_counts_take_any_value(bad):
     got = ui_traj.sum_lines(bad)
-    assert got is None or "– → –" in _text(got)
-    assert ui_traj._pair(bad) == "– → –" and ui_traj._pair((3, None)) == "3 → –"
+    assert got is None or _all(got, "tj-blocks")
+    row = ui_traj.blocks_row("before", bad, bad)
+    if bad != 7:                                  # 7 is a number; the rest are not
+        assert row.__dict__.get("data-n") == "" and "\u2013" in _text(row)
+    assert len(ui_traj.blocks_row("x", ["#fff"] * 40, 40).children[1].children) == 12
+
+
+def test_no_pill_for_a_count_of_zero():
+    got = ui_traj.sum_lines({"recs": (2, 1), "done": 1, "kept": 1, "gone": 0, "new": 0,
+                             "eased": 0, "escalated": 1, "same": 0, "now": (0, 1),
+                             "at_risk": (None, 2)})
+    assert [_text(x) for x in _all(got, "tj-pill")] == ["1 done", "1 kept", "\u2191 1 escalated"]
+    risk = _all(_all(got, "tj-sum-risk")[0], "tj-blocks")
+    assert [r.__dict__.get("data-n") for r in risk] == ["", "2"]         # unknown stays unknown
+    none = ui_traj.sum_lines({"recs": (1, 0), "done": 1})
+    assert _all(none, "tj-sum-ways") == []

@@ -186,34 +186,82 @@ def _pair(x: Any) -> str:
     return f"{one(a)} \u2192 {one(b)}"
 
 
+def _int(v: Any) -> Any:
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+
+
+def blocks_row(label: str, cols: Any, number: Any, cls: str = "") -> Any:
+    """One row of small blocks, one per thing, each in its own colour, and
+    the number: the same look as the danger level. `cols`: a colour per
+    block. A number that is not known shows '\u2013' and no blocks."""
+    cols = [c for c in cols if isinstance(c, str)][:12] if isinstance(cols, (list, tuple)) else []
+    known = _int(number) is not None
+    return html.Div([
+        html.Span(label, style={**SMALL, "width": "52px"}),
+        html.Span([html.Span(style={"display": "inline-block", "width": "16px", "height": "10px",
+                                    "borderRadius": "2px", "marginRight": "3px", "background": c})
+                   for c in (cols if known else [])], style={"minWidth": "60px"}),
+        html.Span(str(number) if known else "\u2013", style={"fontWeight": "600"}),
+    ], className="tj-blocks " + cls, **{"data-n": str(number) if known else ""},
+        style={"display": "flex", "alignItems": "center", "gap": "8px", "padding": "3px 0"})
+
+
+def _pill(text: str, col: str, cls: str = "") -> Any:
+    return html.Span(text, className="tj-pill " + cls,
+                     style={"display": "inline-block", "padding": "1px 9px", "borderRadius": "999px",
+                            "fontSize": "12px", "fontWeight": "600", "color": "#fff",
+                            "background": col, "marginRight": "6px", "marginTop": "4px"})
+
+
+EMPTY = "#e2e8f0"
+SUM_COL = {"done": BLUE, "kept": "#94a3b8", "gone": RED, "new": GREEN}
+
+
 def sum_lines(s: Any) -> Any:
     """Under the danger level: what following the rec did to the whole
-    list (Sunny, 2026-12-15), as counts, never one blended word:
-    how many recs, how the kept ones went, how many say 'now', and how
-    many the model lists at risk. None with nothing to read."""
+    list (Sunny, 2026-12-15), drawn the way the danger level is: blocks
+    before and after, and pills, in colour; never one blended word.
+      the recs      one block per rec, coloured done / kept / gone / new
+      the kept recs a pill each for escalated, eased, same (none at 0)
+      say "now"     one block per rec, filled for those that say now
+      at risk       one block per one the model lists at risk
+    None with nothing to read."""
     if not isinstance(s, dict) or not s:
         return None
-    n = lambda k: s.get(k) if isinstance(s.get(k), int) and not isinstance(s.get(k), bool) else 0  # noqa: E731
+    n = lambda k: _int(s.get(k)) or 0                                    # noqa: E731
+    two = lambda k: (tuple(s[k]) if isinstance(s.get(k), (list, tuple))  # noqa: E731
+                     and len(s[k]) == 2 else (None, None))
+    head = lambda t: html.Div(t, style={**SMALL, "margin": "12px 0 4px"})  # noqa: E731
+    rb, ra = two("recs")
+    before = [SUM_COL["done"]] * n("done") + [SUM_COL["kept"]] * n("kept") + [SUM_COL["gone"]] * n("gone")
+    after = [SUM_COL["kept"]] * n("kept") + [SUM_COL["new"]] * n("new")
+    pills = [_pill(f"{n(k)} {k}", SUM_COL[k], f"tj-pill-{k}")
+             for k in ("done", "kept", "gone", "new") if n(k)]
+    ways = [_pill(f"{mark} {n(k)} {k}", col, f"tj-pill-{k}")
+            for k, mark, col in (("escalated", "\u2191", RED), ("eased", "\u2193", GREEN),
+                                 ("same", "\u2192", "#94a3b8")) if n(k)]
+    nb, na = two("now")
+    kb, ka = two("at_risk")
 
-    def line(label: str, value: Any, note: Any = None, cls: str = "") -> Any:
-        return html.Div([html.Span(label, style={**SMALL, "width": "104px", "flex": "none"}),
-                         html.Span(value, style={"fontWeight": "600", "width": "52px",
-                                                 "flex": "none"}),
-                         html.Span(note, style={"fontSize": "12px"}) if note else None],
-                        className="tj-sum-line " + cls,
-                        style={"display": "flex", "alignItems": "baseline", "gap": "8px",
-                               "padding": "2px 0"})
-    parts = [f"{n(k)} {k}" for k in ("done", "kept", "gone", "new") if n(k)]
-    ways = [html.Span(f"{n('eased')} eased", style={"color": GREEN if n("eased") else GREY}),
-            " \u00b7 ",
-            html.Span(f"{n('escalated')} escalated", style={"color": RED if n("escalated") else GREY}),
-            " \u00b7 ", html.Span(f"{n('same')} same", style={"color": GREY})]
+    def fill(k: Any, of: Any, col: str) -> list:
+        k, of = _int(k), _int(of)
+        if k is None:
+            return []
+        return [col] * k + [EMPTY] * max(0, (of or 0) - k)
+    most = max([x for x in (_int(kb), _int(ka)) if x is not None] or [0])
     return html.Div([
-        line("Recs", _pair(s.get("recs")), " \u00b7 ".join(parts), "tj-sum-recs"),
-        line("The kept recs", str(n("kept")), ways, "tj-sum-ways") if n("kept") else None,
-        line("Say \u201cnow\u201d", _pair(s.get("now")), None, "tj-sum-now"),
-        line("At risk", _pair(s.get("at_risk")), "as the model lists them", "tj-sum-risk"),
-    ], className="tj-sum", style={"marginTop": "10px"})
+        html.Div([head("The recs"),
+                  blocks_row("before", before, rb), blocks_row("after", after, ra),
+                  html.Div(pills)], className="tj-sum-recs"),
+        html.Div([head("The kept recs became"), html.Div(ways)], className="tj-sum-ways")
+        if ways else None,
+        html.Div([head("Recs that say \u201cnow\u201d"),
+                  blocks_row("before", fill(nb, rb, AMBER), nb),
+                  blocks_row("after", fill(na, ra, AMBER), na)], className="tj-sum-now"),
+        html.Div([head("At risk, as the model lists them"),
+                  blocks_row("before", fill(kb, most, "#7c3aed"), kb),
+                  blocks_row("after", fill(ka, most, "#7c3aed"), ka)], className="tj-sum-risk"),
+    ], className="tj-sum")
 
 
 # ── B ───────────────────────────────────────────────────────────────────
